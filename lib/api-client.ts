@@ -4,7 +4,7 @@ import { supabaseBrowser } from "./supabase/client";
 import { canonicalChapter } from "./syllabus";
 import { makeQuestionId } from "./question-id";
 import { SUBJECTS, type Session, type Subject } from "./types";
-import type { ExtractedQuestion, PublishError, PublishResult, SolutionResult } from "./admin-types";
+import type { ExtractedQuestion, ExtractionDiagnostics, PublishError, PublishResult, SolutionResult } from "./admin-types";
 import type { SolutionStatus } from "./types";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -36,6 +36,7 @@ export async function extractPdf(form: FormData): Promise<{
   warnings: string[];
   model: string;
   count: number;
+  diagnostics?: ExtractionDiagnostics;
 }> {
   const headers = await authHeader();
   let res: Response;

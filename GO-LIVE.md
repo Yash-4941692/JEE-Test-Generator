@@ -100,5 +100,8 @@ deployment from branch `arena/ce05445b-jee-test-generator`.)
 | Admin extract says `GEMINI_API_KEY not configured` | Step 2, then redeploy |
 | `404 … no longer available to new users` | Google retired that model id. The app now falls back automatically; to pin it, set `GEMINI_MODEL` (current default `gemini-3.5-flash`, fallback `gemini-3.5-flash-lite`) and redeploy |
 | `503 … experiencing high demand` | Google-side capacity spike. The server retries with backoff across models and the browser retries once; wait 30–60 s and press the button again |
+| Admin extract says `No questions were detected` | Open the **Extraction report** under the toast: it shows the model, `finishReason`, token counts, page count and whether the PDF has a text layer. The server now retries automatically with a looser schema; if both passes come back empty, put a range in **Pages** (e.g. `1-15`) and extract the PDF in slices |
+| Extraction report says `no text layer (looks like a scan)` | The PDF is page images. Gemini still reads it, but if the slices keep failing, run the pages through any OCR/"searchable PDF" tool or re-export the PDF from the source |
+| Extraction report says `finishReason MAX_TOKENS` | The file is too big/dense for one pass — use the **Pages** box and extract in slices; drafts from every slice are appended |
 | Admin extract says `fetch failed` / network | Server couldn't reach Google — retry; browser-side publish + bulk JSON still work |
 | `/generate` produces an empty paper | Chapter has 0 questions — Step 5 |

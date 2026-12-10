@@ -154,6 +154,14 @@ the question paper and the printed PDFs **never** show the year, session, date o
    - emit LaTeX for all mathematics/chemistry (KaTeX-compatible, `$…$` / `$$…$$`);
    - use only printed official answers (blank when absent — nothing is guessed);
    - flag `requires_diagram` and report the source page number.
+   **If nothing comes back** the server has already retried automatically with a deliberately loose
+   schema (statements only). The admin UI then shows an **Extraction report** with the model, one line per
+   pass, `finishReason`, input/output/thinking token counts, the approximate page count and whether the PDF
+   has a text layer. Two escape hatches live there:
+   - **Pages (optional)** — put `1-15` (or `16-30`, …) to extract the PDF in slices. This is the fix for
+     `finishReason MAX_TOKENS`, for very dense layouts and for chapter files big enough that one pass cannot
+     hold every question. Drafts from each slice are appended to the review list and de-duplicated by id.
+   - a scanned PDF (no text layer) is still read by Gemini's vision, but OCR'ing it first is more reliable.
 2. **AI solutions (optional but recommended)** → **AI solutions (n)** in the review header, or **AI write &
    verify** per question. See §6.1.
 3. **Diagram cropper** (PDF.js) renders the PDF beside the extracted list. Click **Crop** on a question, drag a

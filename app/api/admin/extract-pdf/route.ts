@@ -134,6 +134,73 @@ const RESPONSE_SCHEMA = {
   required: ["questions"],
 } as const;
 
+/**
+ * Deliberately loose schema used by the rescue pass. Requiring every metadata field
+ * (year, session, concept, chapter, ...) can make the model give up and answer with an
+ * empty array on awkward PDFs, so the second attempt only insists on the statement.
+ */
+const RESCUE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    questions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          statement_latex: { type: Type.STRING },
+          options: {
+            type: Type.OBJECT,
+            nullable: true,
+            properties: {
+              A: { type: Type.STRING, nullable: true },
+              B: { type: Type.STRING, nullable: true },
+              C: { type: Type.STRING, nullable: true },
+              D: { type: Type.STRING, nullable: true },
+            },
+          },
+          correct_answer: { type: Type.STRING, nullable: true },
+          solution_latex: { type: Type.STRING, nullable: true },
+          year: { type: Type.INTEGER, nullable: true },
+          exam_date: { type: Type.STRING, nullable: true },
+          shift: { type: Type.STRING, nullable: true },
+          chapter: { type: Type.STRING, nullable: true },
+          concept: { type: Type.STRING, nullable: true },
+          concept_cluster: { type: Type.STRING, nullable: true },
+          requires_diagram: { type: Type.BOOLEAN, nullable: true },
+          diagram_description: { type: Type.STRING, nullable: true },
+          page_number: { type: Type.INTEGER, nullable: true },
+        },
+        required: ["statement_latex"],
+        propertyOrdering: [
+          "page_number",
+          "statement_latex",
+          "options",
+          "correct_answer",
+          "solution_latex",
+          "year",
+          "exam_date",
+          "shift",
+          "chapter",
+          "concept",
+          "concept_cluster",
+          "requires_diagram",
+          "diagram_description",
+        ],
+      },
+    },
+  },
+  required: ["questions"],
+} as const;
+
+/** Cheap structural probe of the raw PDF bytes: page count + whether a text layer exists. */
+function inspectPdf(bytes: Buffer): { pages: number | null; hasTextLayer: boolean; encrypted: boolean } {
+  const latin = bytes.toString("latin1");
+  const pages = (latin.match(/\/Type\s*\/Page[^s]/g) ?? []).length || null;
+  const hasFonts = /\/Font/.test(latin) || /\/FontFile\d?/.test(latin);
+  // A PDF with no fonts at all is almost always a scan (pure images) — vision only.
+  return { pages, hasTextLayer: hasFonts, encrypted: /\/Encrypt\s/.test(latin) };
+}
+
 /** Compact official chapter catalogue so the model can only pick real chapters. */
 function chapterCatalogue(): string {
   return SUBJECTS.map(
@@ -154,6 +221,39 @@ const RULES = `1. VERBATIM STATEMENTS. Reproduce each question exactly as printe
 12. If a question is illegible or missing options, skip it entirely rather than guessing.`;
 
 const CHAPTER_CATALOGUE = chapterCatalogue();
+
+function pageRangeNote(pageRange: string): string {
+  if (!pageRange) return "";
+  return `\n\nPAGE RANGE — IMPORTANT. Extract ONLY the questions that appear on PDF pages ${pageRange} (1-based, printed page numbers in the file footer may differ). Completely ignore questions on any other page, and do not mention the restriction in the output.`;
+}
+
+/**
+ * Rescue pass: used automatically when the careful pass returns zero questions.
+ * It drops the chapter catalogue and the per-question metadata rules, so the model
+ * has nothing left to fail on — it only has to transcribe what it can see.
+ */
+function buildRescuePrompt(args: { mode: "chapter" | "combined"; subject: string; chapter: string; fileName: string; pageRange: string }): string {
+  const scope =
+    args.mode === "chapter"
+      ? `This PDF is a chapter-wise collection of JEE Main previous-year questions for ${args.subject} — chapter "${args.chapter}".`
+      : `This PDF is a combined JEE Main previous-year question bank${args.subject === "Auto" ? "" : ` for ${args.subject}`}.`;
+  return `You are transcribing an exam PDF into JSON. ${scope} Source file: "${args.fileName}".
+
+The PDF may be a scan or a page of images: read the pages with your vision, do not complain about the lack of a text layer.
+
+TASK: output every question you can see, in reading order. This is the only goal — do not summarise, do not skip "hard" questions, do not explain, do not return an empty list.
+- statement_latex: the question text exactly as printed, watermarks/headers/logos removed, maths in KaTeX LaTeX ($...$ inline, $$...$$ display).
+- options: {"A":"...","B":"...","C":"...","D":"..."} for MCQ, null for numerical-value questions.
+- correct_answer: the answer printed in the key/bold/circled; "" if this PDF prints no answer.
+- solution_latex: only if the PDF prints a solution, otherwise "".
+- year / exam_date / shift: copy whatever is printed next to THAT question, otherwise leave blank.
+- chapter / concept: best guess, blank if unsure.
+- page_number: the PDF page (1-based) the question is on.
+
+Every field except statement_latex is optional. Returning one question is far better than returning none.${pageRangeNote(args.pageRange)}
+
+Return JSON only: {"questions":[...]}.`;
+}
 
 function buildChapterPrompt(args: {
   subject: string;
@@ -284,6 +384,11 @@ export async function POST(request: Request) {
   const shiftHint = String(form.get("shift") ?? "");
   const examDateHint = String(form.get("examDate") ?? "");
   const detectChapters = mode === "combined" || String(form.get("detectChapters") ?? "") === "true";
+  // Optional "1-15" / "3,4,9" restriction used when a big PDF has to be extracted in slices.
+  const pageRange = String(form.get("pages") ?? "")
+    .replace(/[^0-9,\-\s]/g, "")
+    .trim()
+    .slice(0, 40);
 
   if (!(file instanceof File)) return NextResponse.json({ error: "No PDF file uploaded." }, { status: 400 });
   if (subjectInput === "Auto" && mode !== "combined") {
@@ -308,14 +413,13 @@ export async function POST(request: Request) {
 
   const bytes = Buffer.from(await file.arrayBuffer());
   const base64 = bytes.toString("base64");
+  const pdf = inspectPdf(bytes);
 
-  let rawQuestions: ExtractedRaw[] = [];
-  let finishReason: string | undefined;
-  let model = activeModel();
+  const pdfPart = { inlineData: { mimeType: "application/pdf", data: base64 } };
 
-  const prompt =
+  const primaryPrompt =
     mode === "combined"
-      ? buildCombinedPrompt({ subject: subjectInput, fileName: file.name })
+      ? buildCombinedPrompt({ subject: subjectInput, fileName: file.name }) + pageRangeNote(pageRange)
       : buildChapterPrompt({
           subject: subjectInput as Subject,
           chapter,
@@ -324,30 +428,66 @@ export async function POST(request: Request) {
           shiftHint,
           examDateHint,
           fileName: file.name,
-        });
+        }) + pageRangeNote(pageRange);
 
-  try {
-    const result = await generateJson<{ questions?: ExtractedRaw[] }>({
-      parts: [{ inlineData: { mimeType: "application/pdf", data: base64 } }, { text: prompt }],
-      schema: RESPONSE_SCHEMA,
-      temperature: 0.1,
-      topP: 0.95,
-      maxOutputTokens: 65536,
-    });
-    model = result.model;
-    finishReason = result.finishReason;
-    if (!Array.isArray(result.data.questions)) {
-      return NextResponse.json(
-        { error: "Gemini returned no question list. The PDF may be scanned images without a text layer." },
-        { status: 502 },
-      );
+  const rescuePrompt = buildRescuePrompt({
+    mode,
+    subject: mode === "combined" ? "Auto" : (subjectInput as string),
+    chapter,
+    fileName: file.name,
+    pageRange,
+  });
+
+  const passes: Array<{
+    label: string;
+    prompt: string;
+    schema: unknown;
+    maxOutputTokens: number;
+  }> = [
+    { label: "primary", prompt: primaryPrompt, schema: RESPONSE_SCHEMA, maxOutputTokens: 65536 },
+    { label: "rescue", prompt: rescuePrompt, schema: RESCUE_SCHEMA, maxOutputTokens: 65536 },
+  ];
+
+  let rawQuestions: ExtractedRaw[] = [];
+  let finishReason: string | undefined;
+  let model = activeModel();
+  const passLog: Array<Record<string, unknown>> = [];
+
+  for (const pass of passes) {
+    try {
+      const result = await generateJson<{ questions?: ExtractedRaw[] }>({
+        parts: [pdfPart, { text: pass.prompt }],
+        schema: pass.schema as never,
+        temperature: pass.label === "rescue" ? 0.2 : 0.1,
+        topP: 0.95,
+        maxOutputTokens: pass.maxOutputTokens,
+      });
+      model = result.model;
+      finishReason = result.finishReason;
+      const found = Array.isArray(result.data?.questions) ? (result.data.questions as ExtractedRaw[]) : [];
+      passLog.push({
+        pass: pass.label,
+        model: result.model,
+        finishReason: result.finishReason ?? null,
+        returned: found.length,
+        promptTokens: result.usage?.promptTokens ?? null,
+        outputTokens: result.usage?.outputTokens ?? null,
+        thoughtTokens: result.usage?.thoughtTokens ?? null,
+      });
+      rawQuestions = pass.label === "rescue" ? [...rawQuestions, ...found] : found;
+      // Stop as soon as a pass produced something usable.
+      if (rawQuestions.some((q) => (q.statement_latex ?? "").trim().length > 4)) break;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Gemini extraction failed.";
+      passLog.push({ pass: pass.label, error: message });
+      // A failure on the careful pass is worth retrying with the loose one; a failure on
+      // the rescue pass is fatal and is surfaced to the admin.
+      if (pass.label === "rescue") {
+        const status =
+          error instanceof GeminiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
+        return NextResponse.json({ error: message, retryable: status === 503, diagnostics: { passes: passLog } }, { status });
+      }
     }
-    rawQuestions = result.data.questions;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Gemini extraction failed.";
-    const status =
-      error instanceof GeminiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
-    return NextResponse.json({ error: message, retryable: status === 503 }, { status });
   }
 
   const fallbackSession: Session = sessionHint.toLowerCase().includes("2") ? "Session 2" : "Session 1";
@@ -359,13 +499,20 @@ export async function POST(request: Request) {
 
   const questions: ExtractedQuestion[] = [];
   const seen = new Set<string>();
+  const rejected = { noStatement: 0, unknownSubject: 0, badOptions: 0, duplicate: 0 };
 
   for (const raw of rawQuestions) {
     const statement = cleanText(raw.statement_latex);
-    if (!statement || statement.length < 5) continue;
+    if (!statement || statement.length < 5) {
+      rejected.noStatement += 1;
+      continue;
+    }
 
     const subject = resolveSubject(raw.subject, subjectInput);
-    if (!subject) continue;
+    if (!subject) {
+      rejected.unknownSubject += 1;
+      continue;
+    }
 
     const yearNumber = Number(raw.year);
     const yearDetected = Number.isFinite(yearNumber) && yearNumber >= 2002 && yearNumber <= 2100;
@@ -378,7 +525,10 @@ export async function POST(request: Request) {
         const value = cleanText(raw.options?.[key]);
         if (value) options[key] = value;
       }
-      if (Object.keys(options).length < 2) continue; // reject malformed MCQ
+      if (Object.keys(options).length < 2) {
+        rejected.badOptions += 1;
+        continue; // reject malformed MCQ
+      }
     }
 
     let resolvedChapter: string = "";
@@ -390,7 +540,10 @@ export async function POST(request: Request) {
     }
 
     const id = makeId(subject, year, session, statement);
-    if (seen.has(id)) continue;
+    if (seen.has(id)) {
+      rejected.duplicate += 1;
+      continue;
+    }
     seen.add(id);
 
     const requiresDiagram = Boolean(raw.requires_diagram);
@@ -462,6 +615,24 @@ export async function POST(request: Request) {
     warnings.push(`Combined mode: ${questions.length} questions spanning ${years[0]}–${years[years.length - 1]} (${years.length} distinct years).`);
   }
 
+  let emptyReason: string | null = null;
+  if (!questions.length) {
+    if (!rawQuestions.length) {
+      if (pdf.encrypted) {
+        emptyReason = "This PDF is encrypted/password-protected, so its pages cannot be read. Save a copy without protection and upload that.";
+      } else if (!pdf.hasTextLayer) {
+        emptyReason =
+          "Gemini read the file twice and returned no questions. The PDF looks like a scan (no text layer, only images) — try a searchable/text PDF, or the page-range box to extract a few pages at a time.";
+      } else {
+        emptyReason =
+          "Gemini read the file twice and returned no questions. Use the page-range box (e.g. 1-10) to extract in slices — very large or densely typeset PDFs can defeat a single pass.";
+      }
+    } else {
+      emptyReason = `Gemini returned ${rawQuestions.length} question(s) but none survived validation (${rejected.noStatement} without text, ${rejected.badOptions} with unusable options). Re-run with the page-range box set to the pages that hold the questions.`;
+    }
+    warnings.push(emptyReason);
+  }
+
   return NextResponse.json({
     questions,
     model,
@@ -469,5 +640,19 @@ export async function POST(request: Request) {
     warnings,
     fileName: file.name,
     mode,
+    diagnostics: {
+      model,
+      passes: passLog,
+      kept: questions.length,
+      returnedByModel: rawQuestions.length,
+      rejected,
+      pdfBytes: bytes.length,
+      approxPages: pdf.pages,
+      hasTextLayer: pdf.hasTextLayer,
+      encrypted: pdf.encrypted,
+      pageRange: pageRange || null,
+      finishReason: finishReason ?? null,
+      emptyReason,
+    },
   });
 }

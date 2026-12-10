@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { extractPdf, generateSolutions, publishQuestions, uploadDiagram } from "@/lib/api-client";
-import type { ExtractedQuestion } from "@/lib/admin-types";
+import type { ExtractedQuestion, ExtractionDiagnostics } from "@/lib/admin-types";
 import { SYLLABUS, SUBJECT_SHORT } from "@/lib/syllabus";
 import { SOLUTION_STATUS_LABEL, type Difficulty, type Session, type SolutionStatus, type Subject } from "@/lib/types";
 import { cn, slugify } from "@/lib/utils";
@@ -20,6 +20,9 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
   const [autoSubject, setAutoSubject] = useState(false);
 
   const [file, setFile] = useState<File | null>(null);
+  // Optional "1-15" slice: the escape hatch for very large or awkward PDFs.
+  const [pageRange, setPageRange] = useState("");
+  const [diagnostics, setDiagnostics] = useState<ExtractionDiagnostics | null>(null);
   const [page, setPage] = useState(1);
   const [drafts, setDrafts] = useState<ExtractedQuestion[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -51,6 +54,7 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
     setError(null);
     setWarnings([]);
     setPublishMessage(null);
+    setDiagnostics(null);
     if (!file) {
       setError("Choose a chapter PDF first.");
       return;
@@ -65,8 +69,10 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
       form.append("subject", mixed ? "Auto" : subject);
       form.append("detectChapters", String(multiChapter));
       form.append("chapter", chapter);
+      if (pageRange.trim()) form.append("pages", pageRange.trim());
 
       const result = await extractPdf(form);
+      setDiagnostics(result.diagnostics ?? null);
       setDrafts((prev) => {
         const existing = new Set(prev.map((d) => d.id));
         return [...prev, ...result.questions.filter((q) => !existing.has(q.id))];
@@ -75,7 +81,7 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
       setToast(
         result.count
           ? `Extracted ${result.count} questions with ${result.model}. Review, crop diagrams, then publish.`
-          : "No questions were detected in this PDF.",
+          : result.diagnostics?.emptyReason ?? "No questions were detected in this PDF. Open the extraction report below for details.",
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Extraction failed.");
@@ -335,6 +341,24 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
           </label>
         </div>
 
+        <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,200px)_1fr] sm:items-end">
+          <div>
+            <label className="label" htmlFor="page-range">Pages (optional)</label>
+            <input
+              id="page-range"
+              className="input"
+              placeholder="All pages"
+              value={pageRange}
+              inputMode="numeric"
+              onChange={(e) => setPageRange(e.target.value)}
+            />
+          </div>
+          <p className="text-[11px] muted sm:pb-2">
+            Leave empty to read the whole PDF. If a big PDF fails or Gemini stops early, extract it in slices —
+            e.g. <code>1-15</code>, then <code>16-30</code> — and the drafts are added to the list below.
+          </p>
+        </div>
+
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button className="btn btn-primary" onClick={runExtraction} disabled={extracting || !file}>
             {extracting ? <Spinner size={15} /> : <Icon name="sparkles" size={15} />}
@@ -362,6 +386,40 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
         {warnings.map((w) => (
           <div key={w} className="mt-2"><Notice tone="warn" icon="info">{w}</Notice></div>
         ))}
+        {diagnostics && (
+          <details
+            className="mt-2 rounded-xl border p-3 text-[11px]"
+            style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}
+            open={diagnostics.kept === 0}
+          >
+            <summary className="cursor-pointer text-xs font-semibold">
+              Extraction report — {diagnostics.kept} kept from {diagnostics.returnedByModel} returned by the model
+            </summary>
+            <ul className="mt-2 space-y-1 muted">
+              <li>
+                PDF: {(diagnostics.pdfBytes / 1024 / 1024).toFixed(2)} MB ·{" "}
+                {diagnostics.approxPages ? `~${diagnostics.approxPages} pages` : "page count unknown"} ·{" "}
+                {diagnostics.hasTextLayer ? "has a text layer" : "no text layer (looks like a scan)"}
+                {diagnostics.encrypted ? " · encrypted" : ""}
+              </li>
+              {diagnostics.passes.map((p, i) => (
+                <li key={`${p.pass}-${i}`}>
+                  Pass {i + 1} ({p.pass ?? "retry"}): {p.error ? `failed — ${p.error}` : `${p.model} returned ${p.returned ?? 0}`}
+                  {p.finishReason ? ` · finishReason ${p.finishReason}` : ""}
+                  {p.promptTokens != null ? ` · ${p.promptTokens} in / ${p.outputTokens ?? 0} out / ${p.thoughtTokens ?? 0} thinking tokens` : ""}
+                </li>
+              ))}
+              <li>
+                Dropped while cleaning: {diagnostics.rejected.noStatement} empty, {diagnostics.rejected.badOptions} bad
+                options, {diagnostics.rejected.unknownSubject} unknown subject, {diagnostics.rejected.duplicate} duplicates
+              </li>
+              {diagnostics.pageRange && <li>Page range requested: {diagnostics.pageRange}</li>}
+            </ul>
+            <p className="mt-2">
+              Paste this report if you need help: it says exactly what Gemini saw and why nothing came back.
+            </p>
+          </details>
+        )}
         {publishMessage && <div className="mt-3"><Notice tone="success" icon="check">{publishMessage}</Notice></div>}
       </section>
 

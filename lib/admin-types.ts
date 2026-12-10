@@ -30,3 +30,28 @@ export interface PublishResult {
   updated: number;
   total: number;
 }
+
+/** Server-side facts about one extraction run — shown when Gemini finds nothing. */
+export interface ExtractionDiagnostics {
+  model: string;
+  passes: Array<{
+    pass?: string;
+    model?: string;
+    finishReason?: string | null;
+    returned?: number;
+    promptTokens?: number | null;
+    outputTokens?: number | null;
+    thoughtTokens?: number | null;
+    error?: string;
+  }>;
+  kept: number;
+  returnedByModel: number;
+  rejected: { noStatement: number; unknownSubject: number; badOptions: number; duplicate: number };
+  pdfBytes: number;
+  approxPages: number | null;
+  hasTextLayer: boolean;
+  encrypted: boolean;
+  pageRange: string | null;
+  finishReason: string | null;
+  emptyReason: string | null;
+}

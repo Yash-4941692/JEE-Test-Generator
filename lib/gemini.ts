@@ -72,6 +72,13 @@ export function isTransient(error: unknown): boolean {
   );
 }
 
+export interface GeminiUsage {
+  promptTokens: number;
+  outputTokens: number;
+  thoughtTokens: number;
+  totalTokens: number;
+}
+
 export class GeminiConfigError extends Error {}
 export class GeminiBusyError extends Error {}
 
@@ -95,7 +102,7 @@ export async function generateJson<T>({
   temperature = 0.1,
   topP = 0.95,
   maxOutputTokens = 65536,
-}: GenerateArgs): Promise<{ data: T; model: string; finishReason?: string }> {
+}: GenerateArgs): Promise<{ data: T; model: string; finishReason?: string; usage?: GeminiUsage }> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new GeminiConfigError(
@@ -125,10 +132,19 @@ export async function generateJson<T>({
         });
         workingModel = model;
         const text = response.text ?? "";
+        const usage = response.usageMetadata;
         return {
           data: (text.trim() ? JSON.parse(text) : {}) as T,
           model,
           finishReason: response.candidates?.[0]?.finishReason,
+          usage: usage
+            ? {
+                promptTokens: usage.promptTokenCount ?? 0,
+                outputTokens: usage.candidatesTokenCount ?? 0,
+                thoughtTokens: usage.thoughtsTokenCount ?? 0,
+                totalTokens: usage.totalTokenCount ?? 0,
+              }
+            : undefined,
         };
       } catch (error) {
         lastError = error;
