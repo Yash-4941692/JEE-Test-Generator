@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { Icon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
@@ -11,6 +11,10 @@ import { Spinner } from "@/components/ui";
  * Completes Supabase sign-in in the browser (PKCE code exchange or email OTP).
  * Keeping this client-side means it works behind any proxy/CDN and needs no
  * server-to-Supabase round trip.
+ *
+ * The browser client is created with `detectSessionInUrl: false`, so this page is
+ * the single owner of the exchange — the code is redeemed exactly once and the
+ * PKCE verifier is never consumed twice.
  */
 export default function AuthCallbackPage() {
   return (
@@ -29,13 +33,35 @@ function FallbackShell() {
   );
 }
 
+function describe(e: unknown): string {
+  const message = e instanceof Error ? e.message : String(e ?? "");
+  const low = message.toLowerCase();
+  if (low.includes("code verifier") || low.includes("code challenge") || low.includes("flow state")) {
+    return "This sign-in link has already been used or was opened in a different browser. Please sign in again.";
+  }
+  if (low.includes("expired")) {
+    return "This sign-in link has expired. Please request a new one.";
+  }
+  return message || "Sign-in could not be completed.";
+}
+
 function CallbackInner() {
   const params = useSearchParams();
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const handled = useRef(false);
 
   useEffect(() => {
+    // React 18/19 runs effects twice in dev (StrictMode) — never redeem twice.
+    if (handled.current) return;
+    handled.current = true;
+
     let cancelled = false;
+    const finish = (target: string) => {
+      if (cancelled) return;
+      router.replace(target);
+      router.refresh();
+    };
 
     (async () => {
       const code = params.get("code");
@@ -43,8 +69,7 @@ function CallbackInner() {
       const type = params.get("type");
       const nextParam = params.get("next") ?? "/dashboard";
       const next = nextParam.startsWith("/") ? nextParam : "/dashboard";
-      const description =
-        params.get("error_description") ?? params.get("error");
+      const description = params.get("error_description") ?? params.get("error");
 
       if (description) {
         setError(decodeURIComponent(description.replace(/\+/g, " ")));
@@ -55,13 +80,21 @@ function CallbackInner() {
       try {
         if (code) {
           const { error: exchangeError } = await sb.auth.exchangeCodeForSession(code);
-          if (exchangeError) throw exchangeError;
+          if (exchangeError) {
+            // Already redeemed elsewhere (link opened twice / another tab finished it).
+            // A live session means the sign-in did succeed — carry on.
+            const { data: existing } = await sb.auth.getSession();
+            if (!existing.session) throw exchangeError;
+          }
         } else if (tokenHash && type) {
           const { error: otpError } = await sb.auth.verifyOtp({
             token_hash: tokenHash,
             type: type as "email" | "magiclink" | "signup" | "recovery",
           });
-          if (otpError) throw otpError;
+          if (otpError) {
+            const { data: existing } = await sb.auth.getSession();
+            if (!existing.session) throw otpError;
+          }
         } else {
           const { data } = await sb.auth.getSession();
           if (!data.session) {
@@ -70,13 +103,9 @@ function CallbackInner() {
           }
         }
 
-        if (cancelled) return;
-        router.replace(next);
-        router.refresh();
+        finish(next);
       } catch (e) {
-        if (!cancelled) {
-          setError(e instanceof Error ? e.message : "Sign-in could not be completed.");
-        }
+        if (!cancelled) setError(describe(e));
       }
     })();
 

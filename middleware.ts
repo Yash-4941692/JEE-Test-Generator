@@ -3,6 +3,16 @@ import { NextResponse, type NextRequest } from "next/server";
 
 /** Refreshes the Supabase auth cookie on every request (App Router SSR). */
 export async function middleware(request: NextRequest) {
+  // Safety net: a PKCE `?code=` that lands anywhere else (e.g. Supabase falls back
+  // to the project Site URL) is handed to the single owner of the exchange, so the
+  // verifier is never left unused and the user is never stranded signed-out.
+  const { pathname, searchParams } = request.nextUrl;
+  if (pathname !== "/auth/callback" && !pathname.startsWith("/api/") && searchParams.has("code")) {
+    const target = request.nextUrl.clone();
+    target.pathname = "/auth/callback";
+    return NextResponse.redirect(target);
+  }
+
   let response = NextResponse.next({ request });
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
