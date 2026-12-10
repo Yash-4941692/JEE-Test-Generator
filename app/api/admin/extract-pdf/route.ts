@@ -412,6 +412,17 @@ export async function POST(request: Request) {
   }
 
   const bytes = Buffer.from(await file.arrayBuffer());
+  // A truncated upload (or a .pdf extension on something else) makes Gemini answer with an
+  // empty list, which used to look identical to "no questions in this PDF".
+  if (bytes.length < 1024 || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") {
+    return NextResponse.json(
+      {
+        error: `"${file.name}" (${(bytes.length / 1024).toFixed(0)} KB) is not a valid PDF — it does not start with %PDF. Re-save it from the original source and upload again.`,
+        diagnostics: { pdfBytes: bytes.length, looksLikePdf: false },
+      },
+      { status: 415 },
+    );
+  }
   const base64 = bytes.toString("base64");
   const pdf = inspectPdf(bytes);
 
