@@ -26,6 +26,8 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
   const [page, setPage] = useState(1);
   const [drafts, setDrafts] = useState<ExtractedQuestion[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
+  // A 280-question extraction must not try to lay out 280 KaTeX rows at once.
+  const [visibleCount, setVisibleCount] = useState(60);
   const [cropTarget, setCropTarget] = useState<string | null>(null);
   const [uploadingFor, setUploadingFor] = useState<string | null>(null);
 
@@ -606,7 +608,7 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
               </p>
             ) : (
               <div className="max-h-[70vh] space-y-2 overflow-y-auto pr-1 scrollbar-thin">
-                {drafts.map((draft, index) => {
+                {drafts.slice(0, visibleCount).map((draft, index) => {
                   const open = expanded === draft.id;
                   const needsAnswer = !draft.correct_answer.trim();
                   const needsDiagram = draft.requires_diagram && draft.diagram_urls.length === 0;
@@ -726,6 +728,13 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                     </div>
                   );
                 })}
+                {drafts.length > visibleCount && (
+                  <div className="pt-2 text-center">
+                    <button className="btn btn-secondary btn-sm" onClick={() => setVisibleCount((n) => n + 60)}>
+                      Show more ({drafts.length - visibleCount} left)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>
