@@ -1,0 +1,153 @@
+import {
+  MARKING,
+  type MarkingPattern,
+  type MockAttempt,
+  type Question,
+  type QuestionResult,
+  type Subject,
+  type SubjectScore,
+  SUBJECTS,
+} from "./types";
+import { sum } from "./utils";
+
+export function marksFor(
+  type: Question["type"],
+  pattern: MarkingPattern,
+  status: "correct" | "incorrect",
+): number {
+  const m = MARKING[pattern];
+  if (type === "MCQ") return status === "correct" ? m.mcqCorrect : m.mcqWrong;
+  return status === "correct" ? m.numericalCorrect : m.numericalWrong;
+}
+
+export function normalizeAnswer(value: string | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  return String(value).trim().toUpperCase().replace(/\s+/g, "");
+}
+
+/** Numerical answers are compared numerically when both sides parse as numbers. */
+export function answerMatches(given: string | null | undefined, correct: string): boolean {
+  const a = normalizeAnswer(given);
+  const b = normalizeAnswer(correct);
+  if (!a) return false;
+  if (a === b) return true;
+
+  const na = Number(a);
+  const nb = Number(b);
+  if (!Number.isNaN(na) && !Number.isNaN(nb)) {
+    return Math.abs(na - nb) <= 1e-6 * Math.max(1, Math.abs(nb));
+  }
+  return false;
+}
+
+export function evaluateQuestion(
+  question: Question,
+  selected: string | null,
+  pattern: MarkingPattern,
+): QuestionResult {
+  const answered = selected !== null && selected !== undefined && String(selected).trim() !== "";
+  const correct = answered && answerMatches(selected, question.correct_answer);
+  const status: QuestionResult["status"] = !answered ? "unattempted" : correct ? "correct" : "incorrect";
+
+  return {
+    question_id: question.id,
+    subject: question.subject,
+    chapter: question.chapter,
+    concept_cluster: question.concept_cluster,
+    type: question.type,
+    difficulty: question.difficulty,
+    selected_answer: answered ? String(selected) : null,
+    correct_answer: question.correct_answer,
+    status,
+    marks_awarded: status === "unattempted" ? 0 : marksFor(question.type, pattern, status as "correct" | "incorrect"),
+    year: question.year,
+    session: question.session,
+  };
+}
+
+export interface AttemptSummary {
+  total_marks: number;
+  max_marks: number;
+  correct: number;
+  incorrect: number;
+  unattempted: number;
+  accuracy: number;
+  subject_scores: Record<Subject, SubjectScore>;
+  question_results: QuestionResult[];
+}
+
+export function summarizeAttempt(
+  questions: Question[],
+  answers: Record<string, string | null>,
+  pattern: MarkingPattern,
+  isPartial: boolean,
+): AttemptSummary {
+  const results = questions.map((q) => evaluateQuestion(q, answers[q.id] ?? null, pattern));
+
+  const subjectScores = {} as Record<Subject, SubjectScore>;
+  for (const subject of SUBJECTS) {
+    const rs = results.filter((r) => r.subject === subject);
+    const attempted = rs.filter((r) => r.status !== "unattempted").length;
+    subjectScores[subject] = {
+      score: sum(rs.map((r) => r.marks_awarded)),
+      max: rs.length * 4,
+      correct: rs.filter((r) => r.status === "correct").length,
+      incorrect: rs.filter((r) => r.status === "incorrect").length,
+      unattempted: rs.length - attempted,
+    };
+  }
+
+  const attempted = results.filter((r) => r.status !== "unattempted").length;
+  const correct = results.filter((r) => r.status === "correct").length;
+  const incorrect = results.filter((r) => r.status === "incorrect").length;
+
+  return {
+    total_marks: sum(results.map((r) => r.marks_awarded)),
+    max_marks: isPartial ? questions.length * 4 : MARKING[pattern].total,
+    correct,
+    incorrect,
+    unattempted: results.length - attempted,
+    accuracy: attempted ? Math.round((correct / attempted) * 100) : 0,
+    subject_scores: subjectScores,
+    question_results: results,
+  };
+}
+
+/** Chapter-wise accuracy from attempt history, lowest accuracy first. */
+export interface ChapterAccuracy {
+  chapter: string;
+  subject: Subject;
+  attempts: number;
+  correct: number;
+  incorrect: number;
+  accuracy: number;
+}
+
+export function chapterAccuracy(attempts: MockAttempt[]): ChapterAccuracy[] {
+  const map = new Map<string, ChapterAccuracy>();
+
+  for (const attempt of attempts) {
+    for (const r of attempt.question_results ?? []) {
+      if (r.status === "unattempted") continue;
+      const key = `${r.subject}::${r.chapter}`;
+      const entry =
+        map.get(key) ??
+        ({ chapter: r.chapter, subject: r.subject, attempts: 0, correct: 0, incorrect: 0, accuracy: 0 } as ChapterAccuracy);
+      entry.attempts += 1;
+      if (r.status === "correct") entry.correct += 1;
+      else entry.incorrect += 1;
+      map.set(key, entry);
+    }
+  }
+
+  return [...map.values()]
+    .map((e) => ({ ...e, accuracy: e.attempts ? Math.round((e.correct / e.attempts) * 100) : 0 }))
+    .sort((a, b) => a.accuracy - b.accuracy || b.attempts - a.attempts);
+}
+
+export function subjectTrend(attempts: MockAttempt[], subject: Subject): number[] {
+  return attempts
+    .slice()
+    .reverse()
+    .map((a) => a.subject_scores?.[subject]?.score ?? 0);
+}

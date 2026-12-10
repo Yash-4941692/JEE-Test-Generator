@@ -1,0 +1,110 @@
+import { generatePaper, buildMockSelection, computeMockAvailability, selectQuestions, type PoolQuestion } from "../lib/generator";
+import { summarizeAttempt, answerMatches, marksFor } from "../lib/scoring";
+import { makeQuestionId } from "../lib/question-id";
+import type { Question, Subject } from "../lib/types";
+
+const subjects: Subject[] = ["Physics", "Chemistry", "Mathematics"];
+const difficulties = ["Easy", "Moderate", "Hard"] as const;
+
+function makePool(perSubject = 120): PoolQuestion[] {
+  const pool: PoolQuestion[] = [];
+  subjects.forEach((subject, si) => {
+    for (let i = 0; i < perSubject; i++) {
+      const isNum = i % 5 === 0; // 20% numerical
+      pool.push({
+        id: `${subject}-${i}`,
+        subject,
+        chapter: ["Kinematics", "Thermodynamics", "Calculus"][si],
+        type: isNum ? "NUMERICAL" : "MCQ",
+        difficulty: difficulties[i % 3],
+        year: 2015 + (i % 9),
+        session: i % 2 === 0 ? "Session 1" : "Session 2",
+        concept_cluster: `cluster-${i % 7}`,
+      });
+    }
+  });
+  return pool;
+}
+
+let failures = 0;
+function check(name: string, cond: boolean, extra?: unknown) {
+  if (!cond) { failures++; console.log("FAIL:", name, extra ?? ""); }
+  else console.log("ok  :", name);
+}
+
+const pool = makePool();
+
+// --- generator ---
+const revision = generatePaper({ pool, subjects, count: 30, mode: "revision", seed: 42 });
+check("revision delivers 30", revision.questions.length === 30, revision.questions.length);
+check("revision balanced 10/10/10", subjects.every(s => revision.perSubject[s] === 10), revision.perSubject);
+check("revision unique ids", new Set(revision.questions.map(q => q.id)).size === 30);
+
+const challenge = generatePaper({ pool, subjects, count: 30, mode: "challenge", seed: 7 });
+const hardShare = challenge.questions.filter(q => q.difficulty === "Hard").length / challenge.questions.length;
+check("challenge is hard-weighted", hardShare >= 0.5, hardShare);
+
+const weakAccuracy = { "Physics::Kinematics": { accuracy: 10, attempts: 5 }, "Chemistry::Thermodynamics": { accuracy: 90, attempts: 5 } };
+const weak = selectQuestions(pool.filter(q => q.subject === "Physics"), 20, "weak", { chapterAccuracy: weakAccuracy, rand: Math.random });
+check("weak mode pulls from weak chapter", weak.every(q => q.chapter === "Kinematics"));
+
+const single = generatePaper({ pool, subjects: ["Chemistry"], count: 25, mode: "practice", seed: 3 });
+check("single-subject delivers 25", single.questions.length === 25 && single.questions.every(q => q.subject === "Chemistry"));
+
+const tooMany = generatePaper({ pool, subjects, count: 400, mode: "practice", seed: 3 });
+check("oversized request caps at pool size", tooMany.questions.length === 360, tooMany.questions.length);
+
+// --- mock ---
+const availability = computeMockAvailability(pool, subjects);
+check("mock availability full", availability.every(a => a.enough), availability);
+const mock = buildMockSelection(pool, subjects, { allowPartial: false, seed: 11 });
+check("mock returns 75", mock.questions.length === 75, mock.questions.length);
+check("mock not partial", mock.isPartial === false);
+subjects.forEach(s => {
+  const qs = mock.questions.filter(q => q.subject === s);
+  check(`${s} 20 MCQ + 5 numerical`, qs.filter(q => q.type === "MCQ").length === 20 && qs.filter(q => q.type === "NUMERICAL").length === 5,
+    { mcq: qs.filter(q => q.type === "MCQ").length, num: qs.filter(q => q.type === "NUMERICAL").length });
+});
+
+const thinPool = pool.filter(q => q.subject !== "Mathematics" || q.type === "NUMERICAL");
+check("thin pool refuses full launch", buildMockSelection(thinPool, subjects, { allowPartial: false }).questions.length === 0);
+const partial = buildMockSelection(thinPool, subjects, { allowPartial: true, seed: 5 });
+check("partial launch produces fewer questions", partial.questions.length > 0 && partial.questions.length < 75 && partial.isPartial, partial.questions.length);
+
+// --- scoring ---
+const questions: Question[] = mock.questions.slice(0, 10).map((p, i) => ({
+  ...p, exam_date: "", shift: "", concept: "", statement_latex: "s", options_json: { A: "1", B: "2", C: "3", D: "4" },
+  correct_answer: p.type === "MCQ" ? "B" : "42", solution_latex: "", diagram_urls: [], diagram_status: "none", source_ref: "",
+}));
+
+const allCorrect = Object.fromEntries(questions.map(q => [q.id, q.correct_answer]));
+const correctSummary = summarizeAttempt(questions, allCorrect, "2025_2026", false);
+check("all correct = 4 each", correctSummary.total_marks === questions.length * 4, correctSummary.total_marks);
+check("accuracy 100", correctSummary.accuracy === 100);
+check("max marks 300", correctSummary.max_marks === 300);
+
+const allWrong = Object.fromEntries(questions.map(q => [q.id, q.type === "MCQ" ? "A" : "0"]));
+const wrong2025 = summarizeAttempt(questions, allWrong, "2025_2026", false);
+check("all wrong 2025 => -1 each", wrong2025.total_marks === -questions.length, wrong2025.total_marks);
+const wrongPre = summarizeAttempt(questions, allWrong, "pre_2025", false);
+const numCount = questions.filter(q => q.type === "NUMERICAL").length;
+const mcqCount = questions.length - numCount;
+check("pre-2025 numerical has no negative", wrongPre.total_marks === -mcqCount, { got: wrongPre.total_marks, expected: -mcqCount });
+check("unattempted scores zero", summarizeAttempt(questions, {}, "2025_2026", false).total_marks === 0);
+check("partial max marks recalcs", summarizeAttempt(questions.slice(0, 5), {}, "2025_2026", true).max_marks === 20);
+
+// --- answers ---
+check("numerical tolerance", answerMatches("42.0", "42") && answerMatches("3.14", "3.140000000"));
+check("mcq case-insensitive", answerMatches("b", "B"));
+check("empty is wrong", !answerMatches("", "B"));
+
+// --- marks ---
+check("marks mcq wrong", marksFor("MCQ", "2025_2026", "incorrect") === -1);
+check("marks numerical pre-2025", marksFor("NUMERICAL", "pre_2025", "incorrect") === 0);
+
+// --- ids ---
+check("ids stable", makeQuestionId("Physics", 2023, "Session 1", "A  ball   drops") === makeQuestionId("Physics", 2023, "Session 1", "A ball drops"));
+check("ids differ by subject", makeQuestionId("Physics", 2023, "Session 1", "same") !== makeQuestionId("Chemistry", 2023, "Session 1", "same"));
+
+console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
+process.exit(failures === 0 ? 0 : 1);

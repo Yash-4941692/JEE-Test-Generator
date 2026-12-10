@@ -1,0 +1,188 @@
+"use client";
+
+import { useState } from "react";
+import { MathText } from "./math-text";
+import { Icon } from "./icons";
+import { cn } from "@/lib/utils";
+import type { Question, QuestionResult } from "@/lib/types";
+
+const OPTION_KEYS = ["A", "B", "C", "D"] as const;
+
+function difficultyClass(difficulty: string): string {
+  if (difficulty === "Easy") return "badge-success";
+  if (difficulty === "Hard") return "badge-danger";
+  return "badge-warn";
+}
+
+export function SourceBadge({ question, compact = false }: { question: Question; compact?: boolean }) {
+  return (
+    <span className="badge badge-primary">
+      <Icon name="calendar" size={10} />
+      {question.year} · {question.session.replace("Session ", "S")}
+      {!compact && question.shift ? ` · ${question.shift}` : ""}
+    </span>
+  );
+}
+
+export function QuestionCard({
+  question,
+  index,
+  showAnswer = false,
+  result,
+  selectedAnswer,
+  defaultSolutionOpen = false,
+  compact = false,
+}: {
+  question: Question;
+  index: number;
+  showAnswer?: boolean;
+  result?: QuestionResult;
+  selectedAnswer?: string | null;
+  defaultSolutionOpen?: boolean;
+  compact?: boolean;
+}) {
+  const [solutionOpen, setSolutionOpen] = useState(defaultSolutionOpen);
+  const chosen = result?.selected_answer ?? selectedAnswer ?? null;
+  const isMcq = question.type === "MCQ";
+
+  return (
+    <article className={cn("card p-4 sm:p-5", compact && "p-3.5")} id={`q-${question.id}`}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className="grid h-6 min-w-6 place-items-center rounded-md px-1.5 text-xs font-bold tabular"
+          style={{ backgroundColor: "var(--surface-3)", color: "var(--fg-soft)" }}
+        >
+          {index}
+        </span>
+        <SourceBadge question={question} />
+        <span className="badge">{question.subject}</span>
+        <span className="badge">{question.type === "MCQ" ? "MCQ" : "Numerical"}</span>
+        <span className={cn("badge", difficultyClass(question.difficulty))}>{question.difficulty}</span>
+        {question.diagram_status === "missing_original" && (
+          <span className="badge badge-warn" title="The original diagram could not be recovered from the source PDF">
+            <Icon name="alert" size={10} /> Diagram missing
+          </span>
+        )}
+        {result && (
+          <span
+            className={cn(
+              "badge ml-auto",
+              result.status === "correct" ? "badge-success" : result.status === "incorrect" ? "badge-danger" : "badge",
+            )}
+          >
+            {result.status === "correct" ? "Correct" : result.status === "incorrect" ? "Incorrect" : "Unattempted"}
+            {result.marks_awarded !== 0 && ` · ${result.marks_awarded > 0 ? "+" : ""}${result.marks_awarded}`}
+          </span>
+        )}
+      </div>
+
+      <div className="mt-2 text-[11px] muted">
+        {question.chapter}
+        {question.concept_cluster ? ` · ${question.concept_cluster}` : ""}
+      </div>
+
+      <div className="mt-2.5 text-[15px] leading-relaxed">
+        <MathText text={question.statement_latex} as="div" />
+      </div>
+
+      {question.diagram_urls.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {question.diagram_urls.map((url) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              key={url}
+              src={url}
+              alt="Question diagram"
+              className="max-h-60 rounded-lg border bg-white object-contain p-1"
+              style={{ borderColor: "var(--border)" }}
+              loading="lazy"
+            />
+          ))}
+        </div>
+      )}
+
+      {isMcq ? (
+        <ul className="mt-3 space-y-1.5">
+          {OPTION_KEYS.map((key) => {
+            const text = question.options_json?.[key];
+            if (!text) return null;
+            const isCorrect = showAnswer && question.correct_answer?.toUpperCase() === key;
+            const isChosen = chosen?.toUpperCase() === key;
+            return (
+              <li
+                key={key}
+                className="flex items-start gap-2.5 rounded-lg border px-2.5 py-1.5 text-sm"
+                style={{
+                  borderColor: isCorrect ? "var(--success)" : isChosen ? "var(--primary)" : "var(--border)",
+                  backgroundColor: isCorrect
+                    ? "var(--success-soft)"
+                    : isChosen
+                      ? "var(--primary-soft)"
+                      : "transparent",
+                }}
+              >
+                <span
+                  className="mt-[1px] grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[11px] font-bold"
+                  style={{
+                    borderColor: isCorrect ? "var(--success)" : "var(--border-strong)",
+                    color: isCorrect ? "var(--success)" : "var(--fg-soft)",
+                  }}
+                >
+                  {key}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <MathText text={text} />
+                </span>
+                {isCorrect && <Icon name="check" size={14} className="mt-0.5" style={{ color: "var(--success)" }} />}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="mt-3 flex items-center gap-2 text-sm">
+          <span className="badge">Numerical answer</span>
+          {showAnswer ? (
+            <span className="font-semibold" style={{ color: "var(--success)" }}>
+              <MathText text={question.correct_answer} />
+            </span>
+          ) : (
+            <span className="text-xs muted">Round to the nearest integer, as per NTA instructions.</span>
+          )}
+          {chosen && showAnswer && (
+            <span className="text-xs muted">Your answer: <strong>{chosen}</strong></span>
+          )}
+        </div>
+      )}
+
+      {(showAnswer || result) && (
+        <div className="mt-3">
+          <button
+            className="btn btn-ghost btn-sm gap-1 px-0 text-xs"
+            onClick={() => setSolutionOpen((v) => !v)}
+            style={{ color: "var(--primary)" }}
+          >
+            <Icon name={solutionOpen ? "chevronDown" : "chevronRight"} size={13} />
+            {solutionOpen ? "Hide solution" : "Show step-by-step solution"}
+          </button>
+          {solutionOpen && (
+            <div
+              className="mt-2 rounded-lg border p-3 text-sm leading-relaxed"
+              style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}
+            >
+              {showAnswer && (
+                <p className="mb-1.5 text-xs font-semibold" style={{ color: "var(--success)" }}>
+                  Correct answer: {question.type === "MCQ" ? question.correct_answer : <MathText text={question.correct_answer} />}
+                </p>
+              )}
+              {question.solution_latex ? (
+                <MathText text={question.solution_latex} as="div" />
+              ) : (
+                <p className="text-xs muted">The original source did not include a worked solution for this question.</p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}

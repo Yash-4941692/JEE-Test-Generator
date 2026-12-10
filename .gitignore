@@ -1,0 +1,14 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+coverage/
+.env
+.env*.local
+*.tsbuildinfo
+next-env.d.ts
+public/pdf.worker.min.mjs
+.DS_Store
+npm-debug.log*
+.vercel

@@ -1,0 +1,307 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { adminSearchQuestions } from "@/lib/data";
+import { publishQuestions } from "@/lib/api-client";
+import { supabaseBrowser } from "@/lib/supabase/client";
+import { SUBJECT_ORDER } from "@/lib/syllabus";
+import type { Question, Subject } from "@/lib/types";
+import { Icon } from "@/components/icons";
+import { ConfirmModal, Modal, Notice, SectionHeader, Spinner, SubjectDot } from "@/components/ui";
+import { QuestionForm, type QuestionFormSeed } from "./question-form";
+
+const PAGE_SIZE = 20;
+
+export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
+  const [rows, setRows] = useState<Question[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [subject, setSubject] = useState<Subject | "all">("all");
+  const [type, setType] = useState("all");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [seed, setSeed] = useState<QuestionFormSeed | undefined>();
+  const [deleteTarget, setDeleteTarget] = useState<Question | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(search), 350);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await adminSearchQuestions({ search: debounced, subject, type, page, pageSize: PAGE_SIZE });
+      setRows(res.rows);
+      setTotal(res.total);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load questions.");
+    } finally {
+      setLoading(false);
+    }
+  }, [debounced, subject, type, page]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [debounced, subject, type]);
+
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const { error: delError } = await supabaseBrowser().from("questions").delete().eq("id", deleteTarget.id);
+      if (delError) throw new Error(delError.message);
+      setToast(`Deleted ${deleteTarget.id}`);
+      setDeleteTarget(null);
+      await load();
+      onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function handleImport() {
+    setImportMessage(null);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(importText);
+    } catch {
+      setImportMessage("Invalid JSON — expected an array of objects.");
+      return;
+    }
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    setImporting(true);
+    try {
+      const { result } = await publishQuestions(list as Record<string, unknown>[]);
+      setImportMessage(`Imported ${result.total} questions (${result.inserted} new, ${result.updated} updated).`);
+      setImportText("");
+      await load();
+      onChanged();
+    } catch (e) {
+      const err = e as Error & { errors?: { index: number; message: string }[] };
+      setImportMessage(
+        err.errors?.length
+          ? `${err.message} ${err.errors.slice(0, 3).map((x) => `#${x.index + 1}: ${x.message}`).join(" · ")}`
+          : err.message,
+      );
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <SectionHeader title="Question bank" subtitle={`${total.toLocaleString("en-IN")} published questions`} />
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-secondary btn-sm" onClick={() => setImportOpen(true)}>
+            <Icon name="upload" size={14} /> Bulk JSON import
+          </button>
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              setSeed(undefined);
+              setFormOpen(true);
+            }}
+          >
+            <Icon name="plus" size={14} /> Add manually
+          </button>
+        </div>
+      </div>
+
+      {toast && <Notice tone="success" icon="check">{toast}</Notice>}
+      {error && <Notice tone="danger" icon="alert">{error}</Notice>}
+
+      <div className="flex flex-wrap gap-2">
+        <div className="relative min-w-[220px] flex-1">
+          <Icon name="search" size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
+          <input
+            className="input pl-9"
+            placeholder="Search statement, chapter, concept or ID…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <select className="select w-auto" value={subject} onChange={(e) => setSubject(e.target.value as Subject | "all")}>
+          <option value="all">All subjects</option>
+          {SUBJECT_ORDER.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+        <select className="select w-auto" value={type} onChange={(e) => setType(e.target.value)}>
+          <option value="all">All types</option>
+          <option value="MCQ">MCQ</option>
+          <option value="NUMERICAL">Numerical</option>
+        </select>
+        <button className="btn btn-secondary btn-sm" onClick={() => void load()} disabled={loading}>
+          <Icon name="refresh" size={14} />
+        </button>
+      </div>
+
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Question ID</th>
+              <th>Subject / Chapter</th>
+              <th>Source</th>
+              <th>Type</th>
+              <th>Difficulty</th>
+              <th>Answer</th>
+              <th>Diagram</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr><td colSpan={8} className="py-8 text-center text-sm muted"><Spinner size={15} /></td></tr>
+            ) : rows.length === 0 ? (
+              <tr><td colSpan={8} className="py-8 text-center text-sm muted">No questions match this filter.</td></tr>
+            ) : (
+              rows.map((q) => (
+                <tr key={q.id}>
+                  <td className="max-w-[140px] truncate font-mono text-[11px]">{q.id}</td>
+                  <td>
+                    <p className="flex items-center gap-1.5 text-xs font-medium"><SubjectDot subject={q.subject} /> {q.subject}</p>
+                    <p className="text-[11px] muted">{q.chapter}</p>
+                  </td>
+                  <td className="whitespace-nowrap text-xs">
+                    {q.year} · {q.session.replace("Session ", "S")}
+                    {q.shift ? ` · ${q.shift}` : ""}
+                  </td>
+                  <td><span className="badge">{q.type}</span></td>
+                  <td>
+                    <span className={q.difficulty === "Hard" ? "badge badge-danger" : q.difficulty === "Easy" ? "badge badge-success" : "badge badge-warn"}>
+                      {q.difficulty}
+                    </span>
+                  </td>
+                  <td className="font-mono text-xs">{q.correct_answer}</td>
+                  <td>
+                    {q.diagram_status === "attached" ? (
+                      <span className="badge badge-success">attached</span>
+                    ) : q.diagram_status === "missing_original" ? (
+                      <span className="badge badge-warn">missing</span>
+                    ) : (
+                      <span className="badge">none</span>
+                    )}
+                  </td>
+                  <td>
+                    <div className="flex justify-end gap-1">
+                      <button
+                        className="btn btn-ghost btn-sm p-1.5"
+                        onClick={() => {
+                          setSeed(q);
+                          setFormOpen(true);
+                        }}
+                        title="Edit"
+                      >
+                        <Icon name="edit" size={14} />
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-sm p-1.5"
+                        onClick={() => setDeleteTarget(q)}
+                        title="Delete"
+                        style={{ color: "var(--danger)" }}
+                      >
+                        <Icon name="trash" size={14} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex items-center justify-between text-xs muted">
+        <span>Page {page + 1} of {pageCount}</span>
+        <div className="flex gap-2">
+          <button className="btn btn-secondary btn-sm" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>Previous</button>
+          <button className="btn btn-secondary btn-sm" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => p + 1)}>Next</button>
+        </div>
+      </div>
+
+      <QuestionForm
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        initial={seed}
+        onSaved={async (message) => {
+          setToast(message);
+          await load();
+          onChanged();
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete this question?"
+        description={deleteTarget ? `${deleteTarget.subject} · ${deleteTarget.chapter} · ${deleteTarget.year}` : ""}
+        confirmLabel="Delete permanently"
+        tone="danger"
+        loading={deleting}
+        onConfirm={handleDelete}
+      >
+        <p className="text-sm muted">
+          Papers and mock attempts that reference it will keep their stored results, but the question will
+          disappear from future papers.
+        </p>
+      </ConfirmModal>
+
+      <Modal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Bulk JSON import"
+        description="Paste an array of question objects. Existing IDs are updated; new IDs are inserted."
+        size="lg"
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setImportOpen(false)}>Close</button>
+            <button className="btn btn-primary" onClick={handleImport} disabled={importing || !importText.trim()}>
+              {importing ? <Spinner size={14} /> : <Icon name="upload" size={14} />} Import
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {importMessage && (
+            <Notice tone={importMessage.includes("Imported") ? "success" : "danger"} icon={importMessage.includes("Imported") ? "check" : "alert"}>
+              {importMessage}
+            </Notice>
+          )}
+          <p className="text-xs muted">
+            Required fields: <code>year, session, subject, chapter, type, difficulty, statement_latex, correct_answer</code>.
+            Optional: <code>options_json</code> (A–D), <code>solution_latex, concept, concept_cluster, diagram_urls,
+            diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the official NTA list.
+          </p>
+          <textarea
+            className="textarea font-mono text-[11px]"
+            rows={12}
+            placeholder='[{ "year": 2023, "session": "Session 1", "subject": "Physics", "chapter": "Kinematics", "type": "MCQ", "difficulty": "Moderate", "statement_latex": "…", "options_json": { "A": "…" }, "correct_answer": "B" }]'
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+          />
+        </div>
+      </Modal>
+    </div>
+  );
+}

@@ -1,0 +1,112 @@
+import katex from "katex";
+
+const cache = new Map<string, string>();
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderTex(tex: string, display: boolean): string {
+  const key = `${display ? "D" : "I"}:${tex}`;
+  const cached = cache.get(key);
+  if (cached) return cached;
+  let html: string;
+  try {
+    html = katex.renderToString(tex, {
+      displayMode: display,
+      throwOnError: false,
+      strict: false,
+      trust: false,
+      output: "html",
+      macros: {
+        "\\vec": "\\vec",
+        "\\pu": "\\mathrm",
+      },
+    });
+  } catch {
+    html = `<code>${escapeHtml(tex)}</code>`;
+  }
+  cache.set(key, html);
+  return html;
+}
+
+type Segment = { type: "text" | "math"; value: string; display?: boolean };
+
+const MATH_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\$[^$\n]+?\$|\\\([\s\S]+?\\\))/g;
+
+export function splitMath(input: string): Segment[] {
+  const segments: Segment[] = [];
+  let lastIndex = 0;
+  const text = input ?? "";
+  const re = new RegExp(MATH_RE.source, "g");
+  let match: RegExpExecArray | null;
+
+  while ((match = re.exec(text))) {
+    if (match.index > lastIndex) {
+      segments.push({ type: "text", value: text.slice(lastIndex, match.index) });
+    }
+    const raw = match[0];
+    if (raw.startsWith("$$")) {
+      segments.push({ type: "math", value: raw.slice(2, -2), display: true });
+    } else if (raw.startsWith("\\[")) {
+      segments.push({ type: "math", value: raw.slice(2, -2), display: true });
+    } else if (raw.startsWith("\\(")) {
+      segments.push({ type: "math", value: raw.slice(2, -2), display: false });
+    } else {
+      segments.push({ type: "math", value: raw.slice(1, -1), display: false });
+    }
+    lastIndex = match.index + raw.length;
+  }
+  if (lastIndex < text.length) segments.push({ type: "text", value: text.slice(lastIndex) });
+  return segments;
+}
+
+/**
+ * Renders mixed prose + LaTeX. Supports $...$, $$...$$, \(...\), \[...\].
+ * Also supports bare chemistry arrows and keeps newlines.
+ */
+export function MathText({
+  text,
+  className,
+  as = "span",
+}: {
+  text: string;
+  className?: string;
+  as?: "span" | "div" | "p";
+}) {
+  const segments = splitMath(text ?? "");
+  const Tag = as;
+
+  return (
+    <Tag className={className ? `math-text ${className}` : "math-text"}>
+      {segments.map((segment, i) =>
+        segment.type === "math" ? (
+          <span
+            key={i}
+            className={segment.display ? "block" : undefined}
+            suppressHydrationWarning
+            dangerouslySetInnerHTML={{ __html: renderTex(segment.value, Boolean(segment.display)) }}
+          />
+        ) : (
+          <span key={i} className="whitespace-pre-wrap">
+            {segment.value}
+          </span>
+        ),
+      )}
+    </Tag>
+  );
+}
+
+export function Tex({ tex, display = false, className }: { tex: string; display?: boolean; className?: string }) {
+  return (
+    <span
+      className={className}
+      suppressHydrationWarning
+      dangerouslySetInnerHTML={{ __html: renderTex(tex, display) }}
+    />
+  );
+}
