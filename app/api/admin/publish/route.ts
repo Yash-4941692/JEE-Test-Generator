@@ -3,6 +3,7 @@ import { authenticateRequest } from "@/lib/supabase/server";
 import { canonicalChapter } from "@/lib/syllabus";
 import { SUBJECTS, type Difficulty, type QuestionType, type Session, type Subject } from "@/lib/types";
 import { makeQuestionId } from "@/lib/question-id";
+import { normalizeQuestionType } from "@/lib/question-type";
 
 export const runtime = "nodejs";
 
@@ -73,8 +74,10 @@ export async function POST(request: Request) {
       errors.push({ index, id: q.id, message: "Statement is empty" });
       return;
     }
-    const type: QuestionType = q.type === "NUMERICAL" ? "NUMERICAL" : "MCQ";
     const options = (q.options_json ?? {}) as Record<string, string>;
+    // Accept "NUMERICAL", "Numerical", "NUM", "Numeric", "Integer", "NAT", … — anything the
+    // import format might plausibly call a numerical question.
+    const type: QuestionType = normalizeQuestionType(q.type, options);
     if (type === "MCQ" && Object.keys(options).filter((k) => ["A", "B", "C", "D"].includes(k) && options[k]).length < 2) {
       errors.push({ index, id: q.id, message: "MCQ needs at least two options" });
       return;

@@ -4,6 +4,7 @@ import { supabaseBrowser } from "./supabase/client";
 import { canonicalChapter } from "./syllabus";
 import { makeQuestionId } from "./question-id";
 import { SUBJECTS, type Session, type Subject } from "./types";
+import { normalizeQuestionType } from "./question-type";
 import type { ExtractedQuestion, ExtractionDiagnostics, PublishError, PublishResult, SolutionResult } from "./admin-types";
 import type { SolutionStatus } from "./types";
 
@@ -170,8 +171,9 @@ async function clientPublish(
     const year = Number(q.year);
     if (!Number.isFinite(year)) throw new Error(`#${index + 1}: invalid year`);
 
-    const type = q.type === "NUMERICAL" ? "NUMERICAL" : "MCQ";
-    const options = type === "MCQ" ? ((q.options_json ?? {}) as Record<string, string>) : {};
+    const rawOptions = (q.options_json ?? {}) as Record<string, string>;
+    const type = normalizeQuestionType(q.type, rawOptions);
+    const options = type === "MCQ" ? rawOptions : {};
     const session: Session = q.session === "Session 2" ? "Session 2" : "Session 1";
     const diagramUrls = Array.isArray(q.diagram_urls) ? (q.diagram_urls as string[]) : [];
     const diagramStatus =

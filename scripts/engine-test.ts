@@ -1,6 +1,7 @@
 import { generatePaper, buildMockSelection, computeMockAvailability, selectQuestions, type PoolQuestion } from "../lib/generator";
 import { summarizeAttempt, answerMatches, marksFor } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
+import { normalizeQuestionType } from "../lib/question-type";
 import type { Question, Subject } from "../lib/types";
 
 const subjects: Subject[] = ["Physics", "Chemistry", "Mathematics"];
@@ -105,6 +106,17 @@ check("marks numerical pre-2025", marksFor("NUMERICAL", "pre_2025", "incorrect")
 // --- ids ---
 check("ids stable", makeQuestionId("Physics", 2023, "Session 1", "A  ball   drops") === makeQuestionId("Physics", 2023, "Session 1", "A ball drops"));
 check("ids differ by subject", makeQuestionId("Physics", 2023, "Session 1", "same") !== makeQuestionId("Chemistry", 2023, "Session 1", "same"));
+
+// --- question type normalisation (the importer used to turn "Numerical" into MCQ) ---
+for (const label of ["NUMERICAL", "Numerical", "numerical", "NUM", "Numeric", "Integer", "NAT", "Subjective"]) {
+  check(`type "${label}" -> NUMERICAL`, normalizeQuestionType(label) === "NUMERICAL");
+}
+for (const label of ["MCQ", "mcq", "Multiple Choice", "Single Correct", "SCQ"]) {
+  check(`type "${label}" -> MCQ`, normalizeQuestionType(label, { A: "1", B: "2" }) === "MCQ");
+}
+check("missing type with options -> MCQ", normalizeQuestionType(undefined, { A: "1", B: "2" }) === "MCQ");
+check("missing type without options -> NUMERICAL", normalizeQuestionType(undefined, {}) === "NUMERICAL");
+check("unknown label with 4 options -> MCQ", normalizeQuestionType("xyz", { A: "1", B: "2", C: "3", D: "4" }) === "MCQ");
 
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
