@@ -58,8 +58,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .select("*")
         .maybeSingle();
       if (insertError) {
-        console.error("[auth] profile bootstrap failed", insertError.message);
-        setProfile(null);
+        // The signup trigger may have created the row concurrently — re-read once.
+        const { data: retry } = await sb.from("user_profiles").select("*").eq("id", u.id).maybeSingle();
+        if (retry) setProfile(mapProfile(retry as Record<string, unknown>));
+        else console.error("[auth] profile bootstrap failed", insertError.message);
         return;
       }
       const { data: created } = await sb.from("user_profiles").select("*").eq("id", u.id).maybeSingle();

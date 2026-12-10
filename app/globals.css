@@ -341,3 +341,28 @@ input[type="checkbox"] {
   z-index: -1;
   background: #ffffff;
 }
+
+/* Fallback: print a single export document using the live page styles */
+.print-root {
+  display: none;
+}
+@media print {
+  body.printing-doc > *:not(.print-root) {
+    display: none !important;
+  }
+  body.printing-doc .print-root {
+    display: block !important;
+    background: #ffffff;
+    color: #0f172a;
+  }
+  body.printing-doc .print-root .pdf-page {
+    width: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+  }
+  body.printing-doc .print-root [data-pdf-header],
+  body.printing-doc .print-root [data-pdf-block] {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

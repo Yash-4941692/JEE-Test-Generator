@@ -43,22 +43,25 @@ async function inlineImages(root: HTMLElement): Promise<void> {
 function fallbackPrint(docId: string): void {
   const el = document.getElementById(docId);
   if (!el) return;
-  const win = window.open("", "_blank", "width=900,height=1200");
-  if (!win) return;
-  win.document.write(
-    `<!doctype html><html><head><title>Print</title><style>
-      @page { size: A4; margin: 12mm; }
-      body { margin: 0; background: #fff; }
-      .pdf-page { width: auto !important; min-height: auto !important; padding: 0 !important; }
-      .pdf-block { break-inside: avoid; page-break-inside: avoid; }
-      img { max-width: 100%; }
-    </style></head><body>${el.innerHTML}</body></html>`,
-  );
-  win.document.close();
+
+  // Re-use the live document's own styles (KaTeX fonts included) and let the
+  // browser paginate with @page rules instead of rasterising.
+  const root = document.createElement("div");
+  root.className = "print-root";
+  root.innerHTML = el.innerHTML;
+  document.body.appendChild(root);
+  document.body.classList.add("printing-doc");
+
+  const cleanup = () => {
+    root.remove();
+    document.body.classList.remove("printing-doc");
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
   setTimeout(() => {
-    win.focus();
-    win.print();
-  }, 600);
+    window.print();
+    setTimeout(cleanup, 2000);
+  }, 350);
 }
 
 export interface ExportOptions {

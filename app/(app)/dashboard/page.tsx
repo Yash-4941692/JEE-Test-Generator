@@ -71,7 +71,7 @@ export default function DashboardPage() {
     const weeks = [...buckets.entries()].sort((a, b) => a[0] - b[0]).slice(-8);
     return {
       labels: weeks.map(([ts]) => new Date(ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })),
-      scores: weeks.map(([, b]) => Math.round(b.total / b.count)),
+      scores: weeks.map(([, b]) => Math.round((b.total / Math.max(1, b.max)) * 100)),
       accuracy: weeks.map(([, b]) => Math.round((b.total / Math.max(1, b.max)) * 100)),
       empty: weeks.length === 0,
     };
@@ -294,7 +294,7 @@ export default function DashboardPage() {
           <div className="mb-1 flex items-center justify-between">
             <div>
               <h2 className="font-semibold">Weekly score progression</h2>
-              <p className="text-xs muted">Average marks per mock, last 8 weeks</p>
+              <p className="text-xs muted">Average % of maximum, last 8 weeks</p>
             </div>
           </div>
           {weekly.empty ? (
@@ -307,8 +307,9 @@ export default function DashboardPage() {
           ) : (
             <LineChart
               labels={weekly.labels}
-              series={[{ label: "Average score", data: weekly.scores, color: "#4f46e5" }]}
-              yLabel="Marks"
+              series={[{ label: "Score %", data: weekly.scores, color: "#4f46e5" }]}
+              yMax={100}
+              yLabel="%"
               height={220}
             />
           )}
