@@ -110,8 +110,7 @@ function QuestionBlock({
         <span style={{ fontWeight: 700, width: 20, flexShrink: 0 }}>{index}.</span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 8.5, color: MUTED, letterSpacing: 0.3, textTransform: "uppercase", marginBottom: 2 }}>
-            {question.subject} · {question.chapter} · {question.year} {question.session}
-            {question.shift ? ` · ${question.shift}` : ""}
+            {question.subject} · {question.chapter}
             {question.diagram_status === "missing_original" ? " · [original diagram unavailable]" : ""}
           </div>
           <div style={{ fontSize: 11.5, lineHeight: 1.5 }}>
@@ -119,6 +118,11 @@ function QuestionBlock({
           </div>
           <Diagrams question={question} />
           {!withSolution && <Options question={question} />}
+          {withSolution && withAnswer && question.solution_status?.startsWith("ai_") && (
+            <div style={{ marginTop: 4, fontSize: 7.5, color: MUTED, letterSpacing: 0.3, textTransform: "uppercase" }}>
+              AI-written solution · verified against the official answer key
+            </div>
+          )}
           {withAnswer && (
             <div style={{ marginTop: 4, fontSize: 10.5 }}>
               <strong>Answer:</strong>{" "}
@@ -235,6 +239,12 @@ export function PaperPdfDocs({
             subtitle="Detailed Solutions"
             meta={[`${questions.length} solutions`, subjectScope, `Generated ${generatedAt}`]}
           />
+          {questions.some((q) => q.solution_status?.startsWith("ai_")) && (
+            <div data-pdf-block style={{ marginBottom: 10, fontSize: 8.5, color: MUTED }}>
+              Some solutions were written by AI and cross-checked against the official answer key — each such
+              solution is labelled in its header.
+            </div>
+          )}
           {questions.map((q, i) => (
             <QuestionBlock key={q.id} question={q} index={i + 1} withSolution withAnswer />
           ))}

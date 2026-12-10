@@ -22,9 +22,18 @@ interface IncomingQuestion {
   options_json?: Record<string, string>;
   correct_answer?: string;
   solution_latex?: string;
+  solution_status?: string;
   diagram_urls?: string[];
   diagram_status?: string;
   source_ref?: string;
+}
+
+const SOLUTION_STATUSES = ["none", "official", "ai_verified", "ai_unverified", "ai_mismatch"] as const;
+
+function normalizeSolutionStatus(value: string | undefined, solution: string): string {
+  const v = String(value ?? "");
+  if ((SOLUTION_STATUSES as readonly string[]).includes(v)) return v;
+  return solution.trim() ? "official" : "none";
 }
 
 export async function POST(request: Request) {
@@ -108,6 +117,7 @@ export async function POST(request: Request) {
       options_json: type === "MCQ" ? options : {},
       correct_answer: correct,
       solution_latex: String(q.solution_latex ?? ""),
+      solution_status: normalizeSolutionStatus(q.solution_status, String(q.solution_latex ?? "")),
       diagram_urls: diagrams,
       diagram_status: diagramStatus,
       source_ref: String(q.source_ref ?? "").slice(0, 400),

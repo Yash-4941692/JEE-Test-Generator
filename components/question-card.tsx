@@ -14,12 +14,16 @@ function difficultyClass(difficulty: string): string {
   return "badge-warn";
 }
 
-export function SourceBadge({ question, compact = false }: { question: Question; compact?: boolean }) {
+/**
+ * Question papers never reveal the source year/session — a student practising a
+ * "2024 Paper 1" clone should not be able to look up the answer by exam date.
+ * The year, date and shift stay in the database for analytics and admin views.
+ */
+export function SourceBadge({ question }: { question: Question; compact?: boolean }) {
   return (
     <span className="badge badge-primary">
-      <Icon name="calendar" size={10} />
-      {question.year} · {question.session.replace("Session ", "S")}
-      {!compact && question.shift ? ` · ${question.shift}` : ""}
+      <Icon name="book" size={10} />
+      {question.chapter}
     </span>
   );
 }

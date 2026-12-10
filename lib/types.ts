@@ -7,6 +7,18 @@ export type QuestionType = "MCQ" | "NUMERICAL";
 export type Difficulty = "Easy" | "Moderate" | "Hard";
 export type Session = "Session 1" | "Session 2";
 export type DiagramStatus = "none" | "attached" | "missing_original";
+/**
+ * Where the written solution came from.
+ * `ai_verified` = AI-written and consistent with the printed answer key.
+ */
+export type SolutionStatus = "none" | "official" | "ai_verified" | "ai_unverified" | "ai_mismatch";
+export const SOLUTION_STATUS_LABEL: Record<SolutionStatus, string> = {
+  none: "No solution",
+  official: "Official solution",
+  ai_verified: "AI solution · matches key",
+  ai_unverified: "AI solution · unverified",
+  ai_mismatch: "AI solution · disagrees with key",
+};
 export type MarkingPattern = "2025_2026" | "pre_2025";
 export type PaperMode = "revision" | "practice" | "challenge" | "weak";
 
@@ -28,6 +40,7 @@ export interface Question {
   options_json: OptionsMap;
   correct_answer: string;
   solution_latex: string;
+  solution_status?: SolutionStatus;
   diagram_urls: string[];
   diagram_status: DiagramStatus;
   source_ref: string;

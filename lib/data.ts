@@ -7,7 +7,7 @@ import { chapterKey } from "./types";
 import type { PoolQuestion } from "./generator";
 
 const QUESTION_COLUMNS =
-  "id,year,session,exam_date,shift,subject,chapter,concept,concept_cluster,type,difficulty,statement_latex,options_json,correct_answer,solution_latex,diagram_urls,diagram_status,source_ref,created_at";
+  "id,year,session,exam_date,shift,subject,chapter,concept,concept_cluster,type,difficulty,statement_latex,options_json,correct_answer,solution_latex,solution_status,diagram_urls,diagram_status,source_ref,created_at";
 
 const PAGE_SIZE = 1000;
 
@@ -53,6 +53,7 @@ export function mapQuestionRow(row: Record<string, unknown>): Question {
     options_json: options,
     correct_answer: String(row.correct_answer ?? ""),
     solution_latex: String(row.solution_latex ?? ""),
+    solution_status: (row.solution_status as Question["solution_status"]) ?? "none",
     diagram_urls: Array.isArray(diagrams) ? (diagrams as string[]) : [],
     diagram_status: (row.diagram_status as Question["diagram_status"]) ?? "none",
     source_ref: String(row.source_ref ?? ""),

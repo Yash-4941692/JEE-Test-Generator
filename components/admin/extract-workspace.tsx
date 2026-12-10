@@ -1,10 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { extractPdf, publishQuestions, uploadDiagram } from "@/lib/api-client";
+import { extractPdf, generateSolutions, publishQuestions, uploadDiagram } from "@/lib/api-client";
 import type { ExtractedQuestion } from "@/lib/admin-types";
 import { SYLLABUS, SUBJECT_SHORT } from "@/lib/syllabus";
-import type { Difficulty, Session, Subject } from "@/lib/types";
+import { SOLUTION_STATUS_LABEL, type Difficulty, type Session, type SolutionStatus, type Subject } from "@/lib/types";
 import { cn, slugify } from "@/lib/utils";
 import { Icon } from "@/components/icons";
 import { Notice, SectionHeader, Spinner, Toggle } from "@/components/ui";
@@ -13,7 +13,11 @@ import { PdfCanvas } from "./pdf-canvas";
 const CURRENT_YEAR = new Date().getFullYear();
 
 export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
+  // "combined" = one PDF holding many years/chapters (the common case); each question
+  // carries its own year/chapter, so no year is chosen up front.
+  const [mode, setMode] = useState<"chapter" | "combined">("combined");
   const [subject, setSubject] = useState<Subject>("Physics");
+  const [autoSubject, setAutoSubject] = useState(false);
   const [chapter, setChapter] = useState(SYLLABUS.Physics[0].name);
   const [year, setYear] = useState(String(CURRENT_YEAR - 1));
   const [session, setSession] = useState<Session>("Session 1");
@@ -29,6 +33,8 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
   const [uploadingFor, setUploadingFor] = useState<string | null>(null);
 
   const [extracting, setExtracting] = useState(false);
+  const [solving, setSolving] = useState(false);
+  const [solveProgress, setSolveProgress] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -60,13 +66,16 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
     try {
       const form = new FormData();
       form.append("file", file);
-      form.append("subject", subject);
-      form.append("chapter", chapter);
-      form.append("year", year);
-      form.append("session", session);
-      form.append("shift", shift);
-      form.append("examDate", examDate);
-      form.append("detectChapters", String(detectChapters));
+      form.append("mode", mode);
+      form.append("subject", mode === "combined" && autoSubject ? "Auto" : subject);
+      form.append("detectChapters", String(mode === "combined" || detectChapters));
+      if (mode === "chapter") {
+        form.append("chapter", chapter);
+        form.append("year", year);
+        form.append("session", session);
+        form.append("shift", shift);
+        form.append("examDate", examDate);
+      }
 
       const result = await extractPdf(form);
       setDrafts((prev) => {
@@ -122,6 +131,12 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
       setExpanded(invalid[0].id);
       return;
     }
+    const missingChapter = included.filter((d) => !d.chapter);
+    if (missingChapter.length) {
+      setError(`${missingChapter.length} question(s) still need an official chapter. Open them and pick one.`);
+      setExpanded(missingChapter[0].id);
+      return;
+    }
     if (!included.length) return;
 
     setPublishing(true);
@@ -143,6 +158,7 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
           options_json: d.options_json,
           correct_answer: d.correct_answer,
           solution_latex: d.solution_latex,
+          solution_status: d.solution_status ?? (d.solution_latex.trim() ? "official" : "none"),
           diagram_urls: d.diagram_urls,
           diagram_status: d.diagram_status,
           source_ref: d.source_ref,
@@ -167,65 +183,201 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
     }
   }
 
+  /**
+   * Writes an AI solution for every draft that has an answer key, then verifies the
+   * solution's final answer against that key. Runs in chunks of 10 (server limit) so
+   * progress is visible and one bad batch cannot sink the whole run.
+   */
+  async function runSolutions(onlyIds?: string[]) {
+    setError(null);
+    setToast(null);
+    const targets = drafts.filter(
+      (d) =>
+        d.correct_answer.trim() &&
+        d.statement_latex.trim() &&
+        (onlyIds ? onlyIds.includes(d.id) : !d.solution_latex.trim() || d.solution_status === "none"),
+    );
+    if (!targets.length) {
+      setToast("Every question with an answer key already has a solution.");
+      return;
+    }
+    setSolving(true);
+    setSolveProgress(`0 / ${targets.length}`);
+    const CHUNK = 10;
+    let verified = 0;
+    let mismatches = 0;
+    let unverified = 0;
+    try {
+      for (let i = 0; i < targets.length; i += CHUNK) {
+        const chunk = targets.slice(i, i + CHUNK);
+        const { results } = await generateSolutions(
+          chunk.map((d) => ({
+            id: d.id,
+            subject: d.subject,
+            chapter: d.chapter,
+            type: d.type,
+            statement_latex: d.statement_latex,
+            options_json: d.options_json,
+            correct_answer: d.correct_answer,
+          })),
+        );
+        for (const r of results) {
+          if (r.status === "ai_verified") verified += 1;
+          else if (r.status === "ai_mismatch") mismatches += 1;
+          else unverified += 1;
+          updateDraft(r.id, {
+            solution_latex: r.solution_latex || drafts.find((d) => d.id === r.id)?.solution_latex || "",
+            solution_status: r.status,
+          });
+        }
+        setSolveProgress(`${Math.min(i + CHUNK, targets.length)} / ${targets.length}`);
+      }
+      setToast(
+        `AI solutions written — ${verified} verified against the answer key` +
+          (mismatches ? `, ${mismatches} disagree with the key` : "") +
+          (unverified ? `, ${unverified} could not be verified automatically` : "") +
+          ". Review the flagged ones before publishing.",
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Solution generation failed.");
+    } finally {
+      setSolving(false);
+      setSolveProgress(null);
+    }
+  }
+
   const missingDiagramCount = drafts.filter(
     (d) => d.requires_diagram && d.diagram_urls.length === 0,
   ).length;
+  const needSolution = drafts.filter(
+    (d) => d.correct_answer.trim() && (!d.solution_latex.trim() || d.solution_status === "none"),
+  ).length;
+  const solutionMismatches = drafts.filter((d) => d.solution_status === "ai_mismatch");
+  const chapterMissing = drafts.filter((d) => !d.chapter);
 
   return (
     <div className="space-y-4">
       <section className="card p-5">
         <SectionHeader
-          title="1 · Upload a chapter PDF"
+          title="1 · Upload a PYQ PDF"
           subtitle="The PDF is sent to Gemini on the server only — your API key never reaches the browser."
         />
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label className="label">Subject</label>
-            <select className="select" value={subject} onChange={(e) => changeSubject(e.target.value as Subject)}>
-              {(["Physics", "Chemistry", "Mathematics"] as Subject[]).map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </div>
-          <div className="sm:col-span-2">
-            <label className="label">Official chapter</label>
-            <select className="select" value={chapter} onChange={(e) => setChapter(e.target.value)}>
-              {SYLLABUS[subject].map((c) => (
-                <option key={c.name} value={c.name}>{c.name}</option>
-              ))}
-            </select>
-          </div>
+        <div className="flex flex-wrap gap-2">
+          {([
+            { id: "combined" as const, label: "Combined PDF (all years)", hint: "One file, many years — each question keeps its own year/date" },
+            { id: "chapter" as const, label: "One chapter, one year", hint: "Chapter-wise PDF from a single paper" },
+          ]).map((option) => {
+            const active = mode === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setMode(option.id)}
+                className="flex-1 rounded-xl border px-3 py-2.5 text-left transition-colors"
+                style={{
+                  borderColor: active ? "var(--primary)" : "var(--border)",
+                  backgroundColor: active ? "var(--primary-soft)" : "var(--surface-2)",
+                }}
+              >
+                <span className="block text-sm font-semibold">{option.label}</span>
+                <span className="block text-[11px] muted">{option.hint}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="mt-3 grid gap-3 sm:grid-cols-4">
-          <div>
-            <label className="label">Year</label>
-            <input className="input" type="number" min={2002} max={2100} value={year} onChange={(e) => setYear(e.target.value)} />
-          </div>
-          <div>
-            <label className="label">Session</label>
-            <select className="select" value={session} onChange={(e) => setSession(e.target.value as Session)}>
-              <option value="Session 1">Session 1</option>
-              <option value="Session 2">Session 2</option>
-            </select>
-          </div>
-          <div>
-            <label className="label">Shift (optional)</label>
-            <input className="input" placeholder="Shift 1" value={shift} onChange={(e) => setShift(e.target.value)} />
-          </div>
-          <div>
-            <label className="label">Exam date (optional)</label>
-            <input className="input" placeholder="27 Jan 2024" value={examDate} onChange={(e) => setExamDate(e.target.value)} />
-          </div>
-        </div>
+        {mode === "combined" ? (
+          <>
+            <div className="mt-3">
+              <Notice tone="info" icon="info" title="No year needed">
+                Upload the master PDF. Gemini reads the year, date, shift, subject and chapter printed beside
+                each question and keeps them as hidden metadata — the question paper never shows them. Any
+                question without a printed year or a matching chapter is flagged for you to fix here.
+              </Notice>
+            </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-xs">
-            <Toggle checked={detectChapters} onChange={setDetectChapters} size="sm" label="Detect chapters" />
-            Use Gemini&apos;s detected chapter when it matches an official NTA chapter
-          </label>
-        </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label">Subject</label>
+                <select
+                  className="select"
+                  value={autoSubject ? "Auto" : subject}
+                  onChange={(e) => {
+                    if (e.target.value === "Auto") {
+                      setAutoSubject(true);
+                      return;
+                    }
+                    setAutoSubject(false);
+                    changeSubject(e.target.value as Subject);
+                  }}
+                >
+                  {(["Physics", "Chemistry", "Mathematics"] as Subject[]).map((subj) => (
+                    <option key={subj} value={subj}>{subj}</option>
+                  ))}
+                  <option value="Auto">Auto-detect per question (mixed)</option>
+                </select>
+              </div>
+              <div className="flex items-end">
+                <p className="pb-2 text-[11px] muted">
+                  {autoSubject
+                    ? "Each question is classified into Physics / Chemistry / Mathematics separately."
+                    : `Every question is treated as ${subject}; chapters are detected inside it.`}
+                </p>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="label">Subject</label>
+                <select className="select" value={subject} onChange={(e) => changeSubject(e.target.value as Subject)}>
+                  {(["Physics", "Chemistry", "Mathematics"] as Subject[]).map((subj) => (
+                    <option key={subj} value={subj}>{subj}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="label">Official chapter</label>
+                <select className="select" value={chapter} onChange={(e) => setChapter(e.target.value)}>
+                  {SYLLABUS[subject].map((c) => (
+                    <option key={c.name} value={c.name}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-4">
+              <div>
+                <label className="label">Year</label>
+                <input className="input" type="number" min={2002} max={2100} value={year} onChange={(e) => setYear(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Session</label>
+                <select className="select" value={session} onChange={(e) => setSession(e.target.value as Session)}>
+                  <option value="Session 1">Session 1</option>
+                  <option value="Session 2">Session 2</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Shift (optional)</label>
+                <input className="input" placeholder="Shift 1" value={shift} onChange={(e) => setShift(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Exam date (optional)</label>
+                <input className="input" placeholder="27 Jan 2024" value={examDate} onChange={(e) => setExamDate(e.target.value)} />
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-xs">
+                <Toggle checked={detectChapters} onChange={setDetectChapters} size="sm" label="Detect chapters" />
+                Use Gemini&apos;s detected chapter when it matches an official NTA chapter
+              </label>
+            </div>
+          </>
+        )}
 
         <div className="mt-4">
           <label
@@ -234,7 +386,7 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
           >
             <Icon name="upload" size={22} className="opacity-60" />
             <span className="text-sm font-medium">
-              {file ? file.name : "Click to choose a chapter PYQ PDF"}
+              {file ? file.name : mode === "combined" ? "Click to choose the combined PYQ PDF" : "Click to choose a chapter PYQ PDF"}
             </span>
             <span className="text-[11px] muted">
               {file ? `${(file.size / 1024 / 1024).toFixed(1)} MB · page preview enabled` : "PDF up to 20 MB"}
@@ -337,17 +489,46 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                 title={`3 · Review ${drafts.length} extracted question${drafts.length === 1 ? "" : "s"}`}
                 subtitle="Edit anything Gemini misread before publishing."
               />
-              <button className="btn btn-primary btn-sm" onClick={publish} disabled={publishing || !drafts.length}>
-                {publishing ? <Spinner size={14} /> : <Icon name="database" size={14} />}
-                Publish to database
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void runSolutions()}
+                  disabled={solving || extracting || !needSolution}
+                  title="Write a solution for each question and check its final answer against the printed key"
+                >
+                  {solving ? <Spinner size={14} /> : <Icon name="sparkles" size={14} />}
+                  {solving ? `Solving ${solveProgress}…` : `AI solutions (${needSolution})`}
+                </button>
+                <button className="btn btn-primary btn-sm" onClick={publish} disabled={publishing || !drafts.length}>
+                  {publishing ? <Spinner size={14} /> : <Icon name="database" size={14} />}
+                  Publish to database
+                </button>
+              </div>
             </div>
+
+            {chapterMissing.length > 0 && (
+              <div className="mb-3">
+                <Notice tone="danger" icon="alert">
+                  {chapterMissing.length} question(s) could not be mapped to an official NTA chapter. Open each one
+                  and pick its chapter — publishing is blocked until every chapter is valid.
+                </Notice>
+              </div>
+            )}
 
             {missingDiagramCount > 0 && (
               <div className="mb-3">
                 <Notice tone="warn" icon="alert">
                   {missingDiagramCount} question(s) need a figure. Crop the original from the PDF — missing
                   figures are flagged as <code>missing_original</code>, never redrawn.
+                </Notice>
+              </div>
+            )}
+
+            {solutionMismatches.length > 0 && (
+              <div className="mb-3">
+                <Notice tone="warn" icon="alert">
+                  {solutionMismatches.length} AI solution(s) end at a different answer than the printed key. Either the
+                  key or the AI is wrong — open the question, read the solution, then fix the answer key or regenerate.
                 </Notice>
               </div>
             )}
@@ -381,9 +562,26 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                             <span className={cn("badge", draft.difficulty === "Hard" ? "badge-danger" : draft.difficulty === "Easy" ? "badge-success" : "badge-warn")}>
                               {draft.difficulty}
                             </span>
+                            <span className={cn("badge", !draft.chapter && "badge-danger")}>
+                              {draft.chapter || "chapter?"}
+                            </span>
                             {needsAnswer && <span className="badge badge-danger">answer missing</span>}
                             {needsDiagram && <span className="badge badge-warn">diagram needed</span>}
                             {draft.diagram_urls.length > 0 && <span className="badge badge-success">diagram attached</span>}
+                            {draft.solution_status && draft.solution_status !== "none" && (
+                              <span
+                                className={cn(
+                                  "badge",
+                                  draft.solution_status === "ai_mismatch"
+                                    ? "badge-danger"
+                                    : draft.solution_status === "ai_verified" || draft.solution_status === "official"
+                                      ? "badge-success"
+                                      : "badge-warn",
+                                )}
+                              >
+                                {SOLUTION_STATUS_LABEL[draft.solution_status]}
+                              </span>
+                            )}
                           </p>
                           <p className="mt-1 line-clamp-2 text-xs leading-relaxed soft">
                             {draft.statement_latex.replace(/\$|\\/g, (m) => (m === "\\" ? "" : "$")).slice(0, 180)}
@@ -444,7 +642,12 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                       )}
 
                       {open && (
-                        <DraftEditor draft={draft} onChange={(patch) => updateDraft(draft.id, patch)} />
+                        <DraftEditor
+                          draft={draft}
+                          onChange={(patch) => updateDraft(draft.id, patch)}
+                          onGenerateSolution={() => void runSolutions([draft.id])}
+                          solving={solving}
+                        />
                       )}
                     </div>
                   );
@@ -461,12 +664,58 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
 function DraftEditor({
   draft,
   onChange,
+  onGenerateSolution,
+  solving,
 }: {
   draft: ExtractedQuestion;
   onChange: (patch: Partial<ExtractedQuestion>) => void;
+  onGenerateSolution?: () => void;
+  solving?: boolean;
 }) {
   return (
     <div className="mt-3 space-y-2.5 border-t pt-3" style={{ borderColor: "var(--border)" }}>
+      {draft.review_flags?.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {draft.review_flags.map((flag) => (
+            <span key={flag} className="badge badge-warn">{flag}</span>
+          ))}
+        </div>
+      )}
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div>
+          <label className="label">Subject</label>
+          <select
+            className="select text-xs"
+            value={draft.subject}
+            onChange={(e) => {
+              const next = e.target.value as Subject;
+              onChange({
+                subject: next,
+                chapter: SYLLABUS[next].some((c) => c.name === draft.chapter) ? draft.chapter : "",
+              });
+            }}
+          >
+            {(["Physics", "Chemistry", "Mathematics"] as Subject[]).map((subj) => (
+              <option key={subj} value={subj}>{subj}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="label">Official chapter</label>
+          <select
+            className="select text-xs"
+            value={draft.chapter}
+            onChange={(e) => onChange({ chapter: e.target.value })}
+          >
+            <option value="">— pick a chapter —</option>
+            {SYLLABUS[draft.subject].map((c) => (
+              <option key={c.name} value={c.name}>{c.name}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
       <div>
         <label className="label">Statement (LaTeX)</label>
         <textarea
@@ -528,12 +777,36 @@ function DraftEditor({
       </div>
 
       <div>
-        <label className="label">Official solution (leave blank if the PDF has none)</label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="label">
+            Solution (LaTeX) ·{" "}
+            <span className="font-normal muted">
+              {SOLUTION_STATUS_LABEL[(draft.solution_status ?? "none") as SolutionStatus]}
+            </span>
+          </label>
+          {onGenerateSolution && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onGenerateSolution}
+              disabled={solving || !draft.correct_answer.trim()}
+              title={
+                draft.correct_answer.trim()
+                  ? "Write this solution and verify it against the answer key"
+                  : "Add the official answer first — solutions are verified against it"
+              }
+            >
+              {solving ? <Spinner size={12} /> : <Icon name="sparkles" size={12} />}
+              AI write &amp; verify
+            </button>
+          )}
+        </div>
         <textarea
           className="textarea font-mono text-[11px]"
-          rows={4}
+          rows={5}
           value={draft.solution_latex}
           onChange={(e) => onChange({ solution_latex: e.target.value })}
+          placeholder="Official solution from the PDF, or generate one and check it against the key."
         />
       </div>
 

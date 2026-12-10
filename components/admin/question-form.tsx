@@ -23,6 +23,7 @@ export interface QuestionFormSeed {
   options_json?: Record<string, string>;
   correct_answer?: string;
   solution_latex?: string;
+  solution_status?: Question["solution_status"];
   diagram_urls?: string[];
   diagram_status?: Question["diagram_status"];
   source_ref?: string;
@@ -133,6 +134,9 @@ export function QuestionForm({
         options_json: type === "MCQ" ? options : {},
         correct_answer: answer,
         solution_latex: solution,
+        // Keep the original provenance when editing; a new solution typed by the admin
+        // is the admin's own transcription of the official one.
+        solution_status: initial?.solution_status ?? (solution.trim() ? "official" : "none"),
         diagram_urls: diagramUrls
           .split("\n")
           .map((s) => s.trim())

@@ -4,7 +4,8 @@ import { supabaseBrowser } from "./supabase/client";
 import { canonicalChapter } from "./syllabus";
 import { makeQuestionId } from "./question-id";
 import { SUBJECTS, type Session, type Subject } from "./types";
-import type { ExtractedQuestion, PublishError, PublishResult } from "./admin-types";
+import type { ExtractedQuestion, PublishError, PublishResult, SolutionResult } from "./admin-types";
+import type { SolutionStatus } from "./types";
 
 async function authHeader(): Promise<Record<string, string>> {
   const { data } = await supabaseBrowser().auth.getSession();
@@ -30,6 +31,29 @@ export async function extractPdf(form: FormData): Promise<{
   }
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(typeof json.error === "string" ? json.error : `Extraction failed (${res.status})`);
+  return json;
+}
+
+/**
+ * Writes one AI solution per question and cross-checks its final answer with the
+ * printed answer key. The server never publishes: it returns a verdict per question.
+ */
+export async function generateSolutions(
+  questions: Array<Record<string, unknown>>,
+): Promise<{ results: SolutionResult[]; counts: { verified: number; mismatches: number; unverified: number; total: number } }> {
+  const headers = await authHeader();
+  let res: Response;
+  try {
+    res = await fetch("/api/admin/solutions", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ questions }),
+    });
+  } catch {
+    throw new Error("The solution service is unreachable from this environment. Deploy the app or retry.");
+  }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof json.error === "string" ? json.error : `Solution generation failed (${res.status})`);
   return json;
 }
 
@@ -68,6 +92,16 @@ export async function publishQuestions(
     }
     throw e;
   }
+}
+
+const SOLUTION_STATUS_SET: SolutionStatus[] = ["none", "official", "ai_verified", "ai_unverified", "ai_mismatch"];
+
+function normalizeSolutionStatus(value: unknown, solution: string): SolutionStatus {
+  return SOLUTION_STATUS_SET.includes(value as SolutionStatus)
+    ? (value as SolutionStatus)
+    : solution.trim()
+      ? "official"
+      : "none";
 }
 
 async function clientPublish(
@@ -116,6 +150,7 @@ async function clientPublish(
       options_json: options,
       correct_answer: answer,
       solution_latex: String(q.solution_latex ?? ""),
+      solution_status: normalizeSolutionStatus(q.solution_status, String(q.solution_latex ?? "")),
       diagram_urls: diagramUrls,
       diagram_status: diagramStatus,
       source_ref: String(q.source_ref ?? ""),

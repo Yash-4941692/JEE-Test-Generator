@@ -129,21 +129,65 @@ any time from the account menu (**Edit my name**).
 
 ---
 
-## 6. Admin Panel → how a chapter gets published
+## 6. Admin Panel → how questions get published
 
-1. **Upload & Extract** tab: pick *Subject* + *Official Chapter*, fill year/session/shift (optional), choose the chapter PYQ PDF (≤ 20 MB).
-2. **Extract questions** → server posts the PDF to Gemini with a strict JSON schema. The model is instructed to:
+### Two upload modes
+
+| Mode | Use it when | What you pick |
+| --- | --- | --- |
+| **Combined PDF (all years)** — default | You have one master PDF of PYQs with year/date printed beside each question | Subject (or *Auto-detect per question* for mixed files). **No year, no chapter.** |
+| **One chapter, one year** | You have a chapter-wise PDF from a single paper | Subject + chapter + year/session/shift/date |
+
+In combined mode Gemini reads the year, date, shift, subject and chapter **per question** and keeps them as
+metadata. A question whose year is missing or whose chapter does not match one of the 54 official NTA units
+is returned with `review_flags` and a red badge, and publishing is blocked until you fix it (chapter picker
+inside each draft). `source_ref` keeps `year · date · shift · page · file` for admin/analytics only — the
+question paper and the printed PDFs **never** show the year, session, date or shift.
+
+### Steps
+
+1. **Upload & Extract** tab → choose a mode → select the PDF (≤ 20 MB) → **Extract questions**.
+   The server posts the PDF to Gemini with a strict JSON schema. The model is instructed to:
    - transcribe statements **verbatim**, never invent or paraphrase;
    - strip coaching logos, tiled background text, headers/footers, QR codes and page numbers;
    - emit LaTeX for all mathematics/chemistry (KaTeX-compatible, `$…$` / `$$…$$`);
-   - use only printed official answers and solutions (blank when absent — nothing is guessed);
+   - use only printed official answers (blank when absent — nothing is guessed);
    - flag `requires_diagram` and report the source page number.
-3. **Diagram cropper** (PDF.js) renders the PDF beside the extracted list. Click **Crop** on a question, drag a box on the original figure, optionally enable **Clean faint watermark** (high-contrast threshold with slider + live preview), then **Crop & attach**. The crop is compressed to **WebP**, uploaded to `question-diagrams`, and the public URL is attached with `diagram_status: "attached"`.
-4. **Review** each extracted question inline (statement, options, answer, solution, difficulty, concept/cluster, year/session/shift).
-5. **Publish to database** → `POST /api/admin/publish` (JWT-verified + `is_admin`), **de-duplicated by question ID**, with validation (official chapter, answer required, marks-ready shape).
+2. **AI solutions (optional but recommended)** → **AI solutions (n)** in the review header, or **AI write &
+   verify** per question. See §6.1.
+3. **Diagram cropper** (PDF.js) renders the PDF beside the extracted list. Click **Crop** on a question, drag a
+   box on the original figure, optionally enable **Clean faint watermark**, then **Crop & attach**. The crop is
+   compressed to **WebP**, uploaded to `question-diagrams`, and attached with `diagram_status: "attached"`.
+4. **Review** each extracted question inline (statement, options, answer, solution, chapter, difficulty,
+   concept/cluster, year/session/shift).
+5. **Publish to database** → `POST /api/admin/publish` (JWT-verified + `is_admin`), de-duplicated by question
+   ID, with validation (official chapter, answer required, year 2002–2100).
 6. **Manage Questions** tab: search/paginate, edit, delete, add manually, or **Bulk JSON import**.
 
 Missing figures are flagged `missing_original` and are **never** replaced with AI-drawn illustrations.
+
+### 6.1 AI solutions + answer-key verification
+
+Solutions may be AI-written — questions never are. `POST /api/admin/solutions` (batches of 10):
+
+1. the model writes a step-by-step KaTeX solution and returns a **machine-comparable `final_answer`**
+   (option letter for MCQ, bare number for numerical);
+2. the server first compares that answer to the **printed answer key** deterministically (letter match,
+   numeric tolerance 1 %, fraction parsing);
+3. only when that fails does a second, stricter model call judge whether the two forms are mathematically
+   equivalent (`0.5` vs `1/2`, `2√3` vs `3.464`);
+4. every solution is stored with `solution_status`:
+
+| `solution_status` | Meaning | UI badge |
+| --- | --- | --- |
+| `official` | transcribed from the PDF's own solution | green |
+| `ai_verified` | AI-written, agrees with the printed key | green |
+| `ai_unverified` | AI-written, comparison inconclusive → check by hand | amber |
+| `ai_mismatch` | AI-written, final answer differs from the key | red, warned before publishing |
+| `none` | no solution stored | — |
+
+The solutions PDF labels AI-written solutions and adds a note that they were cross-checked against the key.
+A mismatch is never hidden and never auto-published as if it were official.
 
 ### Bulk import shape
 
@@ -168,7 +212,8 @@ Missing figures are flagged `missing_original` and are **never** replaced with A
 
 ## 7. Database
 
-Migration: [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) (already applied to the project above).
+Migrations (all applied to the project above):
+`0001_init.sql` (schema, RLS, views, storage), `0002_admin_allowlist_and_display_name.sql` (email-based admins, display names), `0003_profile_insert_hardening.sql`, `0004_solution_status.sql`.
 
 ### Tables
 
@@ -216,7 +261,8 @@ PDF upload + Gemini extraction, PDF.js cropper with watermark cleaner, WebP uplo
 
 - The platform **never generates fake PYQs** and never publishes a question that is not in an official paper.
 - The platform **never redraws a missing diagram**. If the original figure can't be recovered, the question is flagged `missing_original` and the UI shows “Diagram missing”.
-- Answers and solutions are only taken from what the PDF prints. If the answer key is absent, publishing is blocked until the admin fills the official answer from the paper.
+- Answers are only taken from what the PDF prints. If the answer key is absent, publishing is blocked until the admin fills the official answer from the paper.
+- **Solutions may be AI-written, answers may not.** An AI solution is only labelled `ai_verified` after its final answer matches the printed key (deterministic check + equivalence judge); otherwise it is `ai_unverified` or `ai_mismatch`, surfaced to the admin and flagged in the UI. Solutions PDFs label AI-written solutions. Nothing is silently passed off as official.
 - The question bank starts empty on purpose — empty-state screens explain what to do next.
 
 ---

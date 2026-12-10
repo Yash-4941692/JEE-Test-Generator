@@ -165,7 +165,7 @@ export default function PaperPage() {
         <ul className="mt-1.5 list-inside list-disc space-y-0.5">
           <li>{questions.length} questions · {marks} marks · each question carries 4 marks.</li>
           <li>Marking scheme: {MARKING[marking].description}</li>
-          <li>All questions are verbatim previous-year questions; the year, session and shift are shown on each question.</li>
+          <li>All questions are verbatim previous-year questions from the chapters you selected. Source year, date and shift are kept hidden so you can attempt the paper blind.</li>
           <li>Use the PDF exports for a printable exam layout (no question is split across pages).</li>
         </ul>
       </div>
