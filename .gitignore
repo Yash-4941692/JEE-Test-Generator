@@ -12,3 +12,6 @@ public/pdf.worker.min.mjs
 .DS_Store
 npm-debug.log*
 .vercel
+
+# Local reference PDFs used for extraction debugging (never committed)
+.pdf-samples/
