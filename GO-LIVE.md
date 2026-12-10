@@ -1,0 +1,90 @@
+# 🚀 Go-live sheet — JEE PYQ Platform (`jeepyq`)
+
+**Live site: https://jeepyq-omega.vercel.app**
+
+| Thing | Value |
+| --- | --- |
+| Vercel project | `jeepyq` (team *yash4941692-9255's projects*, hobby, region `iad1`) |
+| Project ID | `prj_wtO9wdKlO2fZdIFD1y5KwgQiz49t` |
+| Production deployment | `dpl_BAUFZic1FmwNPaLGetmN52PR16jp` → **READY** (18/18 routes built) |
+| Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
+| GitHub repo | `Yash-4941692/JEE-Test-Generator` |
+
+> `jeepyq.vercel.app` is globally taken by another Vercel account, so Vercel issued the next free
+> variant: **`jeepyq-omega.vercel.app`**. That URL is now the project's production domain.
+
+Already done for you: project created, env vars (`NEXT_PUBLIC_SUPABASE_URL`,
+`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_MODEL`, empty `GEMINI_API_KEY` slot), production deploy,
+Supabase site URL + redirect allow list now include `https://jeepyq-omega.vercel.app/**`.
+
+---
+
+## Your steps (in order)
+
+### 1. Open the site
+https://jeepyq-omega.vercel.app — try **Continue as guest** first; everything except cloud sync works
+with no account.
+
+If a Vercel login wall appears instead of the app:
+Vercel → project `jeepyq` → **Settings → Deployment Protection → Vercel Authentication → Disabled → Save**.
+(Do this anyway if you want to share the link with friends.)
+
+### 2. Paste your Gemini key (needed for PDF → question extraction)
+1. Get a free key: https://aistudio.google.com/apikey → *Create API key*.
+2. Vercel → `jeepyq` → **Settings → Environment Variables** → `GEMINI_API_KEY` → **Edit** → paste → **Save**.
+3. Vercel → **Deployments** → newest deployment → `⋯` → **Redeploy** (env changes only apply to a new deployment).
+
+### 3. Turn on "Sign in with Google"
+1. https://console.cloud.google.com → **New project** (name: `JEE PYQ Platform`).
+2. **APIs & Services → OAuth consent screen** → *External* → app name, your email, developer email → Save.
+   While the app is in *Testing*, add your Gmail under **Test users**.
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application**
+   - Authorised JavaScript origins: `https://jeepyq-omega.vercel.app`
+   - Authorised redirect URI (**must match exactly**):
+     `https://vrjelxrbuvynpbcjwmcn.supabase.co/auth/v1/callback`
+   - Create → copy **Client ID** and **Client secret**.
+4. Supabase → project `JEE-Main-Paper-Generator` → **Authentication → Sign In / Providers → Google**
+   → toggle **Enable**, paste Client ID + Secret → **Save**.
+
+Email magic links also exist on the login page, but Supabase's built-in mailer is rate-limited
+(a few mails per hour) until you add your own SMTP under *Authentication → Emails*.
+
+### 4. Make yourself the admin
+1. Sign in on the live site with Google.
+2. Open **Admin Panel** → click **Claim admin access** (works only while zero admins exist).
+
+Equivalent SQL if you prefer: `update public.user_profiles set is_admin = true where email = 'you@example.com';`
+
+### 5. Fill the question bank (the app starts empty on purpose)
+Nothing is ever AI-invented, so papers stay empty until real PYQs are loaded.
+
+- **Admin → Extract from PDF**: choose subject + chapter → upload the official paper PDF → Gemini
+  returns strict JSON → crop any diagram (PDF.js, WebP → Supabase Storage `question-diagrams`) →
+  review → **Publish**.
+- **Admin → Bulk import**: paste/upload a JSON array of already-verified questions (no Gemini needed).
+- **Admin → Manual entry**: type a single question.
+
+Once a chapter has ≥1 question it unlocks on `/chapters`; the other 53 units show "Not Uploaded Yet".
+
+### 6. Optional – nicer domain
+Vercel → `jeepyq` → **Settings → Domains → Add** → e.g. `jeepyq.in` → point the DNS records Vercel
+shows. Then add `https://your-domain/**` to Supabase → Authentication → **URL Configuration →
+Redirect URLs** and set **Site URL** to it (or ask me and I'll do it).
+
+### 7. Future code changes
+Automatic Git deployments are **off** on this project. After a push:
+Vercel → **Deployments** → latest → `⋯` → **Redeploy**. (Or just ask me — I can build the
+deployment from branch `arena/ce05445b-jee-test-generator`.)
+
+---
+
+## Quick troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| Google button → `redirect_uri_mismatch` | Google console redirect must be exactly `https://vrjelxrbuvynpbcjwmcn.supabase.co/auth/v1/callback` |
+| Google button → `provider is not enabled` | Step 3.4 not saved |
+| Sign-in returns to a blank/404 page | Supabase → Auth → URL Configuration must list `https://jeepyq-omega.vercel.app/**` |
+| Admin extract says `GEMINI_API_KEY not configured` | Step 2, then redeploy |
+| Admin extract says `fetch failed` / network | Server couldn't reach Google — retry; browser-side publish + bulk JSON still work |
+| `/generate` produces an empty paper | Chapter has 0 questions — Step 5 |
