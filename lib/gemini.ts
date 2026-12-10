@@ -23,6 +23,13 @@ export const DEFAULT_MODEL_CHAIN = [
 const MAX_TRIES_PER_MODEL = 2;
 const BACKOFF_MS = [900, 2200];
 
+/** A per-minute quota rejection needs seconds, not milliseconds, before it clears. */
+function isQuotaError(error: unknown): boolean {
+  const status = errorStatus(error);
+  if (status === 429) return true;
+  return /429|RESOURCE_EXHAUSTED|rate limit|quota|per minute|tokens per/i.test(errorText(error));
+}
+
 let workingModel: string | null = null;
 
 export function configuredModel(): string | null {
@@ -151,14 +158,16 @@ export async function generateJson<T>({
         if (isModelUnavailable(error)) break; // retired id → next model, no retry
         if (!isTransient(error)) throw error; // real config error → surface it
         sawBusy = true;
-        if (attempt + 1 < MAX_TRIES_PER_MODEL) await sleep(BACKOFF_MS[attempt] ?? 2000);
+        if (attempt + 1 < MAX_TRIES_PER_MODEL) {
+          await sleep(isQuotaError(error) ? 4000 : (BACKOFF_MS[attempt] ?? 2000));
+        }
       }
     }
   }
 
   if (sawBusy) {
     throw new GeminiBusyError(
-      "Gemini is temporarily overloaded on Google's side (503 “high demand” / quota spike) — nothing is wrong with your setup. " +
+      "Gemini is temporarily overloaded or rate-limited on Google's side (503 “high demand” / 429 quota) — nothing is wrong with your setup. " +
         `Models tried: ${tried.join(", ")}. Wait 30–60 seconds and press the button again; ` +
         "extraction and solution generation both retry automatically. If it keeps happening, set GEMINI_MODEL to a different model in Vercel.",
     );

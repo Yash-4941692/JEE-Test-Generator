@@ -4,6 +4,7 @@ import { Type } from "@google/genai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { canonicalChapter, SUBJECT_SHORT, SYLLABUS } from "@/lib/syllabus";
 import { activeModel, generateJson, GeminiBusyError } from "@/lib/gemini";
+import { countPdfPages, slicePdf } from "@/lib/pdf/slice";
 import type { Difficulty, QuestionType, Session, SolutionStatus, Subject } from "@/lib/types";
 import { SUBJECTS } from "@/lib/types";
 
@@ -241,11 +242,19 @@ function pageRangeNote(pageRange: string): string {
 }
 
 /**
+ * Used instead of pageRangeNote when the window really is a 10-page extract: the model must still
+ * report the ORIGINAL page number so diagram cropping and the review list line up.
+ */
+function slicedPageNote(offset: number, count: number): string {
+  return `\n\nPAGE OFFSET — IMPORTANT. This file is an extract of original pages ${offset}-${offset + count - 1} from a larger PDF: its page 1 is original page ${offset}. Everything in the file is in scope. Report page_number as the ORIGINAL page number (add ${offset - 1} to the page you are looking at).`;
+}
+
+/**
  * Rescue pass: used automatically when the careful pass returns zero questions.
  * It drops the chapter catalogue and the per-question metadata rules, so the model
  * has nothing left to fail on — it only has to transcribe what it can see.
  */
-function buildRescuePrompt(args: { mode: "chapter" | "combined"; subject: string; chapter: string; fileName: string; pageRange: string }): string {
+function buildRescuePrompt(args: { mode: "chapter" | "combined"; subject: string; chapter: string; fileName: string; pageNote: string }): string {
   const scope =
     args.mode === "chapter"
       ? `This PDF is a chapter-wise collection of JEE Main previous-year questions for ${args.subject} — chapter "${args.chapter}".`
@@ -263,7 +272,7 @@ TASK: output every question you can see, in reading order. This is the only goal
 - chapter / concept: best guess, blank if unsure.
 - page_number: the PDF page (1-based) the question is on.
 
-Every field except statement_latex is optional. Returning one question is far better than returning none.${pageRangeNote(args.pageRange)}
+Every field except statement_latex is optional. Returning one question is far better than returning none.${args.pageNote}
 
 Return JSON only: {"questions":[...]}.`;
 }
@@ -499,7 +508,7 @@ export async function POST(request: Request) {
 
   const pdfPart = { inlineData: { mimeType: "application/pdf", data: base64 } };
 
-  const detailedPrompt = (range: string) =>
+  const detailedPrompt = (note: string) =>
     (mode === "combined"
       ? buildCombinedPrompt({ subject: subjectInput, fileName: file.name })
       : buildChapterPrompt({
@@ -510,18 +519,40 @@ export async function POST(request: Request) {
           shiftHint,
           examDateHint,
           fileName: file.name,
-        })) + pageRangeNote(range);
+        })) + note;
 
-  const loosePrompt = (range: string) =>
+  const loosePrompt = (note: string) =>
     buildRescuePrompt({
       mode,
       subject: mode === "combined" ? "Auto" : (subjectInput as string),
       chapter,
       fileName: file.name,
-      pageRange: range,
+      pageNote: note,
     });
 
-  const pageCount = pdf.pages ?? 0;
+  const sliceCache = new Map<string, Buffer | null>();
+  /**
+   * The PDF part for a window. A window gets its own 10-page extract — sending the whole 64-page
+   * file to every window burned the model's per-minute token budget, which is why five of seven
+   * windows used to come back empty.
+   */
+  async function pdfForRange(range: string): Promise<{ part: unknown; note: string }> {
+    if (!range) return { part: pdfPart, note: "" };
+    const [from, to] = range.split("-").map((value) => Number(value));
+    if (!from || !to || to < from) return { part: pdfPart, note: pageRangeNote(range) };
+    let sliced = sliceCache.get(range);
+    if (sliced === undefined) {
+      sliced = await slicePdf(bytes, from, to);
+      sliceCache.set(range, sliced);
+    }
+    if (!sliced) return { part: pdfPart, note: pageRangeNote(range) };
+    return {
+      part: { inlineData: { mimeType: "application/pdf", data: sliced.toString("base64") } },
+      note: slicedPageNote(from, to),
+    };
+  }
+
+  const pageCount = (await countPdfPages(bytes)) ?? pdf.pages ?? 0;
   const SLICE_PAGES = 10;
   const MAX_SLICES = 10;
   const CONCURRENCY = 4;
@@ -541,20 +572,21 @@ export async function POST(request: Request) {
    * Attempt 1 is the careful prompt; attempt 2 is the loose "just transcribe it" prompt, so a
    * slice that comes back empty is automatically re-tried by a second, weaker-rules call.
    */
-  async function extractRange(range: string): Promise<ExtractedRaw[]> {
-    const label = range ? `pages ${range}` : "whole file";
+  async function extractRange(range: string, round = 1): Promise<ExtractedRaw[]> {
+    const label = (range ? `pages ${range}` : "whole file") + (round > 1 ? ` (round ${round})` : "");
     if (Date.now() - startedAt > DEADLINE_MS) {
       passLog.push({ pass: label, skipped: "time budget reached" });
       return [];
     }
+    const { part, note } = await pdfForRange(range);
     const attempts = [
-      { prompt: detailedPrompt(range), schema: RESPONSE_SCHEMA, temperature: 0.1, retry: false },
-      { prompt: loosePrompt(range), schema: RESCUE_SCHEMA, temperature: 0.2, retry: true },
+      { prompt: detailedPrompt(note), schema: RESPONSE_SCHEMA, temperature: 0.1, retry: false },
+      { prompt: loosePrompt(note), schema: RESCUE_SCHEMA, temperature: 0.2, retry: true },
     ];
     for (const attempt of attempts) {
       try {
         const result = await generateJson<{ questions?: ExtractedRaw[] }>({
-          parts: [pdfPart, { text: attempt.prompt }],
+          parts: [part, { text: attempt.prompt }],
           schema: attempt.schema as never,
           temperature: attempt.temperature,
           topP: 0.95,
@@ -604,8 +636,15 @@ export async function POST(request: Request) {
   async function extractAnswerKey(): Promise<Map<number, string>> {
     const map = new Map<number, string>();
     try {
+      // The key sits at the back of the file: send only the last pages, not the whole PDF.
+      let keyPart: unknown = pdfPart;
+      if (pageCount > 12) {
+        const keyFrom = Math.max(1, pageCount - 7);
+        const tail = await slicePdf(bytes, keyFrom, pageCount);
+        if (tail) keyPart = { inlineData: { mimeType: "application/pdf", data: tail.toString("base64") } };
+      }
       const result = await generateJson<{ items?: { question_number?: number; answer?: string }[] }>({
-        parts: [pdfPart, { text: buildAnswerKeyPrompt(fileName) }],
+        parts: [keyPart, { text: buildAnswerKeyPrompt(fileName) }],
         schema: ANSWER_KEY_SCHEMA,
         temperature: 0,
         topP: 0.9,
@@ -664,7 +703,19 @@ export async function POST(request: Request) {
     }
   }
 
-  // Last resort: nothing came back from any slice — give the whole file one loose try.
+  // Second round, one window at a time: windows that were rate-limited during the parallel burst
+  // almost always succeed when asked again on their own.
+  const windowsToRetry = ranges.filter((_, index) => (sliceResults[index] ?? []).length === 0);
+  if (windowsToRetry.length) {
+    for (const range of windowsToRetry) {
+      if (Date.now() - startedAt > DEADLINE_MS - 25_000) break;
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const recovered = await extractRange(range, 2);
+      if (recovered.length) rawQuestions.push(...recovered);
+    }
+  }
+
+  // Last resort: nothing came back from any window — give the whole file one try.
   if (!rawQuestions.length && ranges.length > 1 && Date.now() - startedAt < DEADLINE_MS - 45_000) {
     rawQuestions = await extractRange("");
   }

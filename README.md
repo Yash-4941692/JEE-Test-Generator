@@ -181,11 +181,15 @@ One question never depends on a single model call:
 
 | Stage | Endpoint | What it does | If it comes back empty |
 | --- | --- | --- | --- |
-| 1. Slice scanner | `/api/admin/extract-pdf` | a PDF over 10 pages is split into 10-page windows; up to 10 windows run **4 at a time**, each asking for only that page range | that window is re-tried with the loose "transcribe whatever you can see" prompt |
+| 1. Slice scanner | `/api/admin/extract-pdf` | a PDF over 10 pages is **physically split** (`pdf-lib`) into 10-page extracts; up to 10 run **4 at a time**, each sending only its own extract (~0.5 MB instead of the whole file) | that window is re-tried with the loose "transcribe whatever you can see" prompt, then once more on its own in a second round |
 | 2. Whole-file sweep | same route | run only when every window came back empty | — |
 | 2b. Answer-key reader | same route | runs **in parallel with the windows** over the whole PDF and returns `{question number → printed answer}`, which the server maps onto the drafts | unmatched questions stay blank and flagged |
 | 3. Formatter | `/api/admin/polish` | repairs LaTeX, spacing, OCR artefacts and leftover page chrome in batches of 12 | a rewrite is **discarded** unless every digit of the question survives |
 | 4. Solutions + verifier | `/api/admin/solutions` | writes solutions, then checks each final answer against the printed key (§6.1) | `ai_unverified` instead of a silent pass |
+
+Sending the *whole* file to every window was a real bug: each call carried ~64 page-images, so four
+concurrent windows blew through the model's tokens-per-minute budget and came back empty (five of seven
+in one run). Slicing makes each window a genuinely small request and lets failures be retried one at a time.
 
 Why slicing matters: a 64-page chapter PDF holds ~280 questions. One response cannot carry them, and a
 model asked for everything at once quietly returns a handful. Ten-page windows keep each answer inside the
