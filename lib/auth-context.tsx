@@ -13,7 +13,9 @@ interface AuthContextValue {
   isAdmin: boolean;
   store: Store;
   refreshProfile: () => Promise<void>;
-  updateProfile: (patch: Partial<Pick<UserProfile, "selected_chapters" | "marking_pattern">>) => Promise<void>;
+  updateProfile: (
+    patch: Partial<Pick<UserProfile, "selected_chapters" | "marking_pattern" | "display_name">>,
+  ) => Promise<void>;
   signOut: () => Promise<void>;
   claimAdmin: () => Promise<void>;
 }
@@ -26,6 +28,7 @@ function mapProfile(row: Record<string, unknown>): UserProfile {
   return {
     id: String(row.id),
     email: (row.email as string) ?? null,
+    display_name: ((row.display_name as string | null) ?? null) || null,
     is_admin: Boolean(row.is_admin),
     selected_chapters: selected,
     marking_pattern: marking as MarkingPattern,
@@ -106,7 +109,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [loadProfile]);
 
   const updateProfile = useCallback(
-    async (patch: Partial<Pick<UserProfile, "selected_chapters" | "marking_pattern">>) => {
+    async (
+      patch: Partial<Pick<UserProfile, "selected_chapters" | "marking_pattern" | "display_name">>,
+    ) => {
       const sb = supabaseBrowser();
       const { data: auth } = await sb.auth.getUser();
       if (!auth.user) return;

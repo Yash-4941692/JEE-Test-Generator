@@ -49,11 +49,20 @@ Vercel → project `jeepyq` → **Settings → Deployment Protection → Vercel 
 Email magic links also exist on the login page, but Supabase's built-in mailer is rate-limited
 (a few mails per hour) until you add your own SMTP under *Authentication → Emails*.
 
-### 4. Make yourself the admin
-1. Sign in on the live site with Google.
-2. Open **Admin Panel** → click **Claim admin access** (works only while zero admins exist).
+### 4. Admin — already done, nothing to click
+`yash4941692@gmail.com` is seeded in `public.admin_allowlist` and your profile already has
+`is_admin = true`, so the **Admin Panel** tab is in the sidebar as soon as you reload.
+New allow-listed emails become admins automatically (`bootstrap_admin` trigger).
 
-Equivalent SQL if you prefer: `update public.user_profiles set is_admin = true where email = 'you@example.com';`
+Add a co-admin later from the Supabase SQL editor:
+
+```sql
+insert into public.admin_allowlist (email) values ('friend@example.com') on conflict do nothing;
+update public.user_profiles set is_admin = true where lower(email) = 'friend@example.com';
+```
+
+Your **display name** comes from Google (`Yash Sharma`). Change what the app calls you in the
+account menu (top-right) → **Edit my name** → e.g. `Yash`.
 
 ### 5. Fill the question bank (the app starts empty on purpose)
 Nothing is ever AI-invented, so papers stay empty until real PYQs are loaded.

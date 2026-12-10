@@ -11,12 +11,13 @@ import type { GeneratedPaper, MockAttempt, MockState } from "@/lib/types";
 import { MARKING } from "@/lib/types";
 import { SUBJECT_ORDER } from "@/lib/syllabus";
 import { formatDuration, nextSunday, relativeTime, formatDate } from "@/lib/utils";
+import { firstName } from "@/lib/user-name";
 import { Icon } from "@/components/icons";
 import { EmptyState, Notice, Progress, Spinner, Stat, SubjectDot } from "@/components/ui";
 import { LineChart } from "@/components/charts";
 
 export default function DashboardPage() {
-  const { store, profile, user, loading: authLoading } = useAuth();
+  const { store, profile, user, isAdmin, loading: authLoading } = useAuth();
   const chapters = useChapterData();
   const [attempts, setAttempts] = useState<MockAttempt[]>([]);
   const [papers, setPapers] = useState<GeneratedPaper[]>([]);
@@ -103,7 +104,9 @@ export default function DashboardPage() {
             {new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}
           </p>
           <h1 className="mt-0.5 text-2xl font-bold tracking-tight">
-            {profile?.email ? `Welcome back, ${profile.email.split("@")[0]}` : "Your JEE Main workspace"}
+            {user || profile
+              ? `Welcome back, ${firstName(user, profile)}${isAdmin ? " — Admin" : ""} 👋`
+              : "Your JEE Main workspace"}
           </h1>
           <p className="mt-1 text-sm muted">
             {user ? "Synced to your account" : "Guest mode — progress is saved in this browser"} ·{" "}

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { guestStore } from "@/lib/local-store";
 import { mergeGuestDataIntoCloud } from "@/lib/store";
+import { displayName, initials } from "@/lib/user-name";
 import { cn } from "@/lib/utils";
 import { Icon, type IconName } from "./icons";
 import { ThemeToggle } from "./theme-provider";
@@ -26,10 +27,11 @@ const NAV: NavItem[] = [
   { href: "/mock", label: "Sunday Mock", icon: "timer", short: "Mock" },
   { href: "/performance", label: "Performance", icon: "chart", short: "Stats" },
   { href: "/analytics", label: "Coverage & Frequency", icon: "database", short: "Coverage" },
+  { href: "/admin", label: "Admin Panel", icon: "shield", short: "Admin", adminOnly: true },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, profile, loading, isAdmin, signOut, refreshProfile } = useAuth();
+  const { user, profile, loading, isAdmin, signOut, refreshProfile, updateProfile } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -37,6 +39,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mergeOpen, setMergeOpen] = useState(false);
   const [merging, setMerging] = useState(false);
   const [mergeResult, setMergeResult] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [savingName, setSavingName] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+
+  const me = displayName(user, profile);
+
+  async function saveName(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = nameDraft.trim().replace(/\s+/g, " ");
+    if (clean.length < 1) {
+      setNameError("Enter a name.");
+      return;
+    }
+    setSavingName(true);
+    setNameError(null);
+    try {
+      await updateProfile({ display_name: clean.slice(0, 40) });
+      setEditingName(false);
+    } catch (err) {
+      setNameError(err instanceof Error ? err.message : "Could not save your name.");
+    } finally {
+      setSavingName(false);
+    }
+  }
 
   const nav = useMemo(() => NAV.filter((n) => !n.adminOnly || isAdmin), [isAdmin]);
 
@@ -228,9 +255,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   style={{ borderColor: "var(--border)" }}
                 >
                   <span className="grid h-6 w-6 place-items-center rounded-full bg-brand-600 text-[10px] font-bold text-white">
-                    {(profile.email ?? "U").slice(0, 1).toUpperCase()}
+                    {initials(user, profile)}
                   </span>
-                  <span className="hidden max-w-[140px] truncate sm:block">{profile.email}</span>
+                  <span className="hidden max-w-[140px] truncate sm:block">{me}</span>
                   <Icon name="chevronDown" size={13} />
                 </button>
                 {menuOpen && (
@@ -240,10 +267,58 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       className="absolute right-0 z-20 mt-2 w-56 animate-fade-in overflow-hidden rounded-xl border shadow-xl"
                       style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
                     >
-                      <div className="border-b px-3 py-2.5 text-xs" style={{ borderColor: "var(--border)" }}>
-                        <p className="truncate font-semibold">{profile.email}</p>
-                        <p className="muted">{isAdmin ? "Administrator" : "Student account"}</p>
+                      <div className="border-b px-3 py-2.5" style={{ borderColor: "var(--border)" }}>
+                        <p className="truncate text-sm font-semibold">{me}</p>
+                        <p className="truncate text-xs muted">{profile.email}</p>
+                        <p className="mt-0.5 text-[11px] muted">{isAdmin ? "Administrator" : "Student account"}</p>
                       </div>
+                      {editingName ? (
+                        <form onSubmit={saveName} className="border-b px-3 py-2.5" style={{ borderColor: "var(--border)" }}>
+                          <label htmlFor="display-name" className="text-[11px] font-semibold">
+                            What should we call you?
+                          </label>
+                          <input
+                            id="display-name"
+                            className="input mt-1 h-8 text-sm"
+                            value={nameDraft}
+                            onChange={(e) => setNameDraft(e.target.value)}
+                            maxLength={40}
+                            placeholder="e.g. Yash"
+                            autoFocus
+                          />
+                          {nameError && (
+                            <p className="mt-1 text-[11px]" style={{ color: "var(--danger)" }}>
+                              {nameError}
+                            </p>
+                          )}
+                          <div className="mt-2 flex gap-2">
+                            <button type="submit" className="btn btn-primary btn-sm flex-1" disabled={savingName}>
+                              {savingName ? <Spinner size={12} /> : <Icon name="check" size={13} />} Save
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => {
+                                setEditingName(false);
+                                setNameError(null);
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <button
+                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[var(--surface-3)]"
+                          onClick={() => {
+                            setNameDraft(me);
+                            setNameError(null);
+                            setEditingName(true);
+                          }}
+                        >
+                          <Icon name="edit" size={15} /> Edit my name
+                        </button>
+                      )}
                       <button className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[var(--surface-3)]" onClick={handleSignOut}>
                         <Icon name="logout" size={15} /> Sign out
                       </button>

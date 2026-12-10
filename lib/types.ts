@@ -37,6 +37,7 @@ export interface Question {
 export interface UserProfile {
   id: string;
   email: string | null;
+  display_name: string | null;
   is_admin: boolean;
   selected_chapters: string[];
   marking_pattern: MarkingPattern;

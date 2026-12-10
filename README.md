@@ -93,15 +93,39 @@ On first sign-in the app detects local guest data and offers a one-click **“Me
 
 ## 5. Admin access
 
-1. Sign in with the account that should be the administrator.
-2. Open **Admin Panel**. If no admin exists yet, click **Claim admin access** (calls the `claim_admin()` RPC — allowed only while zero admins exist).
-3. Alternatively run in the SQL editor:
+Adminship is driven by an **email allow list**, not by a manual RPC:
+
+| Piece | What it does |
+| --- | --- |
+| `public.admin_allowlist(email, note, created_at)` | Emails that are always administrators |
+| `bootstrap_admin` trigger | Sets `is_admin = true` on profile insert when the email is allow-listed |
+| `tg_guard_profile_admin` | Keeps `is_admin` read-only for ordinary users |
+
+The owner account `yash4941692@gmail.com` is seeded in `supabase/migrations/0002_admin_allowlist_and_display_name.sql`
+and is already admin.
+
+To add another admin (you must already be one), in the SQL editor:
+
+```sql
+insert into public.admin_allowlist (email, note) values ('friend@example.com', 'co-admin') on conflict (email) do nothing;
+update public.user_profiles set is_admin = true where lower(email) = 'friend@example.com';
+```
+
+Or promote an existing profile directly:
 
 ```sql
 update public.user_profiles set is_admin = true where email = 'you@example.com';
 ```
 
-Only `is_admin = true` users see the Admin Panel tab, and **RLS rejects** all question/storage writes from everyone else.
+Only `is_admin = true` users see the **Admin Panel** tab, and **RLS rejects** all
+question/storage writes from everyone else. The `/admin` page still offers a one-time
+**“Claim admin access”** fallback (`claim_admin()` RPC) for a brand-new project with zero admins.
+
+### Display name
+
+`user_profiles.display_name` is what the UI calls you. The app falls back to the Google
+`full_name`, then to a tidied email local part (`yash4941692@…` → `Yash`). Users can change it
+any time from the account menu (**Edit my name**).
 
 ---
 
