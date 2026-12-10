@@ -5,6 +5,8 @@ export interface ExtractedQuestion extends Omit<Question, "created_at"> {
   requires_diagram: boolean;
   diagram_description: string;
   page_number: number;
+  /** Printed Q-number from the PDF — review only, never published. */
+  question_number: number;
   /** Reasons this draft needs a human look before publishing (server-computed). */
   review_flags: string[];
 }
@@ -53,6 +55,8 @@ export interface ExtractionDiagnostics {
   encrypted: boolean;
   pageRange: string | null;
   slicesAttempted?: number;
+  answerKeyEntries?: number;
+  answersFromKey?: number;
   finishReason: string | null;
   emptyReason: string | null;
 }

@@ -30,6 +30,7 @@ interface ExtractedRaw {
   requires_diagram?: boolean;
   diagram_description?: string;
   page_number?: number;
+  question_number?: number;
 }
 
 export interface ExtractedQuestion {
@@ -55,6 +56,8 @@ export interface ExtractedQuestion {
   requires_diagram: boolean;
   diagram_description: string;
   page_number: number;
+  /** Number printed beside the question in the PDF (0 when not printed). Used to match the answer key. */
+  question_number: number;
   /** Human-readable reasons this draft needs a look before publishing. */
   review_flags: string[];
 }
@@ -93,8 +96,10 @@ const RESPONSE_SCHEMA = {
           requires_diagram: { type: Type.BOOLEAN },
           diagram_description: { type: Type.STRING },
           page_number: { type: Type.INTEGER },
+          question_number: { type: Type.INTEGER },
         },
         required: [
+          "question_number",
           "statement_latex",
           "correct_answer",
           "solution_latex",
@@ -108,8 +113,10 @@ const RESPONSE_SCHEMA = {
           "requires_diagram",
           "diagram_description",
           "page_number",
+          "question_number",
         ],
         propertyOrdering: [
+          "question_number",
           "statement_latex",
           "options",
           "correct_answer",
@@ -127,6 +134,7 @@ const RESPONSE_SCHEMA = {
           "requires_diagram",
           "diagram_description",
           "page_number",
+          "question_number",
         ],
       },
     },
@@ -169,9 +177,11 @@ const RESCUE_SCHEMA = {
           requires_diagram: { type: Type.BOOLEAN, nullable: true },
           diagram_description: { type: Type.STRING, nullable: true },
           page_number: { type: Type.INTEGER, nullable: true },
+          question_number: { type: Type.INTEGER, nullable: true },
         },
         required: ["statement_latex"],
         propertyOrdering: [
+          "question_number",
           "page_number",
           "statement_latex",
           "options",
@@ -212,7 +222,8 @@ const RULES = `1. VERBATIM STATEMENTS. Reproduce each question exactly as printe
 2. REMOVE ALL WATERMARK / BACKGROUND ARTEFACTS. Coaching-institute logos, faint diagonal or tiled watermarks, repeated background words, page headers/footers, "visit our website", QR codes, page numbers and store branding must NOT appear anywhere in statements, options, answers or solutions. If a watermark overlaps content, transcribe only the underlying question text.
 3. MATHEMATICS & SCIENCE NOTATION. Write every formula, symbol, equation, chemical formula and reaction in LaTeX. Inline math must be wrapped in $...$ (single dollar). Display math must be wrapped in $$...$$. Use standard KaTeX-supported commands only (e.g. \\frac{}{}, \\sqrt{}, \\times, \\rightarrow, \\mathrm{H_2SO_4}, \\ce is NOT supported so write reactions as \\mathrm{...} \\rightarrow \\mathrm{...}). Escape backslashes correctly inside JSON. Do not use Markdown, HTML or Unicode maths symbols.
 4. OPTIONS. For MCQ, keep all four options A–D verbatim (with their LaTeX). If the original prints options as (1)(2)(3)(4), map them to A,B,C,D. For numerical-value questions, set "options" to null and "type" to "NUMERICAL"; the statement must still end with the original numerical answer instruction.
-5. ANSWERS. Use the official answer printed in the PDF (answer key / bold / circled). If no answer is printed anywhere in the PDF, set correct_answer to "" — never guess. For numerical questions give the exact number as printed.
+5. QUESTION NUMBERS. Set question_number to the number printed beside the question ("Q12." -> 12, "12." -> 12). Use 0 only when the PDF prints no numbers. Question numbers are what the answer key is matched against, so never guess and never renumber.
+5b. ANSWERS. Use the official answer printed in the PDF (answer key / bold / circled). If no answer is printed anywhere in the PDF, set correct_answer to "" — never guess. For numerical questions give the exact number as printed.
 6. SOLUTIONS. If the PDF includes official solutions, reproduce them step by step in LaTeX. If there are no printed solutions, set solution_latex to "" — DO NOT write your own solution here.
 8. DIFFICULTY. Classify as "Easy", "Moderate" or "Hard" using JEE Main norms (Hard = multi-concept, lengthy algebra).
 9. CONCEPT TAGGING. concept = the single tested concept in 3–6 words. concept_cluster = a reusable recurring-concept label (2–4 words) that would group similar questions across years, e.g. "Projectile on incline", "Buffer pH", "Definite integral property".
@@ -303,6 +314,43 @@ ${CHAPTER_CATALOGUE}
    If no chapter fits confidently, still choose the closest official name — never invent a chapter name, never write a topic or sub-topic name.
 
 Return JSON only, matching the provided schema. The source file is "${args.fileName}".`;
+}
+
+const ANSWER_KEY_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    items: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          question_number: { type: Type.INTEGER },
+          answer: { type: Type.STRING },
+        },
+        required: ["question_number", "answer"],
+        propertyOrdering: ["question_number", "answer"],
+      },
+    },
+  },
+  required: ["items"],
+} as const;
+
+/**
+ * Dedicated answer-key reader. These PDFs print the key as a plain table at the back, which the
+ * per-page extractors never see, so a separate agent transcribes it and the server maps it onto
+ * the questions by their printed number. Nothing is guessed: an entry the PDF does not print
+ * stays missing and is flagged.
+ */
+function buildAnswerKeyPrompt(fileName: string): string {
+  return `The attached PDF ("${fileName}") is a chapter-wise JEE Main question bank. Its last pages contain the printed ANSWER KEY (a table like "1. B 2. A 3. C ..." and a separate numerical list).
+
+Transcribe that key exactly. Return one item per numbered answer:
+- question_number = the number printed before the answer (1, 2, 3, ...).
+- answer = the printed answer, trimmed: an option letter "A"|"B"|"C"|"D" for MCQ, or the exact printed value for a numerical question (e.g. "1.3", "-2", "25").
+
+Rules: copy only what is printed — never solve a question yourself, never invent an entry, never renumber. Skip entries whose answer is not printed (e.g. "Scan QR"). If the PDF has no answer key at all, return an empty list.
+
+Return JSON only: {"items":[...]}.`;
 }
 
 function normalizeSession(value: string | undefined, fallback: string): Session {
@@ -433,6 +481,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Only PDF files are accepted." }, { status: 415 });
   }
 
+  const fileName = file.name;
   const bytes = Buffer.from(await file.arrayBuffer());
   // A truncated upload (or a .pdf extension on something else) makes Gemini answer with an
   // empty list, which used to look identical to "no questions in this PDF".
@@ -551,8 +600,69 @@ export async function POST(request: Request) {
   }
   slicesAttempted = ranges.filter((range) => range !== "").length;
 
-  const results = await mapLimit(ranges, pageRange ? 1 : CONCURRENCY, (range) => extractRange(range));
-  rawQuestions = results.flat();
+  /** Reads the printed answer key at the back of the PDF (runs alongside the page slices). */
+  async function extractAnswerKey(): Promise<Map<number, string>> {
+    const map = new Map<number, string>();
+    try {
+      const result = await generateJson<{ items?: { question_number?: number; answer?: string }[] }>({
+        parts: [pdfPart, { text: buildAnswerKeyPrompt(fileName) }],
+        schema: ANSWER_KEY_SCHEMA,
+        temperature: 0,
+        topP: 0.9,
+        maxOutputTokens: 16384,
+      });
+      anySuccess = true;
+      const items = Array.isArray(result.data?.items) ? result.data.items : [];
+      for (const item of items) {
+        const number = Number(item.question_number);
+        const answer = (item.answer ?? "").trim();
+        if (!Number.isFinite(number) || number < 1 || !answer) continue;
+        map.set(number, answer);
+      }
+      passLog.push({
+        pass: "answer key",
+        model: result.model,
+        finishReason: result.finishReason ?? null,
+        returned: map.size,
+        promptTokens: result.usage?.promptTokens ?? null,
+        outputTokens: result.usage?.outputTokens ?? null,
+        thoughtTokens: result.usage?.thoughtTokens ?? null,
+      });
+    } catch (error) {
+      passLog.push({
+        pass: "answer key",
+        error: error instanceof Error ? error.message : "answer-key reader failed",
+      });
+    }
+    return map;
+  }
+
+  const [sliceResults, answerKey] = await Promise.all([
+    mapLimit(ranges, pageRange ? 1 : CONCURRENCY, (range) => extractRange(range)),
+    extractAnswerKey(),
+  ]);
+  rawQuestions = sliceResults.flat();
+
+  // Fill answers from the printed key by question number. The key is authoritative: when a
+  // slice already had an answer that disagrees, the printed key wins and the question is flagged.
+  let answersFromKey = 0;
+  let answersOverridden = 0;
+  if (answerKey.size) {
+    for (const raw of rawQuestions) {
+      const number = Number(raw.question_number);
+      if (!Number.isFinite(number) || number < 1) continue;
+      const printed = answerKey.get(number);
+      if (!printed) continue;
+      const current = (raw.correct_answer ?? "").trim();
+      if (!current) {
+        raw.correct_answer = printed;
+        answersFromKey += 1;
+      } else if (current.toUpperCase() !== printed.toUpperCase()) {
+        raw.correct_answer = printed;
+        answersOverridden += 1;
+      }
+    }
+  }
 
   // Last resort: nothing came back from any slice — give the whole file one loose try.
   if (!rawQuestions.length && ranges.length > 1 && Date.now() - startedAt < DEADLINE_MS - 45_000) {
@@ -673,8 +783,18 @@ export async function POST(request: Request) {
       requires_diagram: requiresDiagram,
       diagram_description: cleanText(raw.diagram_description),
       page_number: Number(raw.page_number) || 0,
+      question_number: Number(raw.question_number) || 0,
       review_flags: reviewFlags,
     });
+  }
+
+  if (answersOverridden) {
+    warnings.push(
+      `${answersOverridden} question(s) had an answer that disagreed with the printed key — the key was kept. Check them before publishing.`,
+    );
+  }
+  if (questions.length && answersFromKey) {
+    warnings.push(`${answersFromKey} answer(s) were filled from the printed answer key at the end of the PDF.`);
   }
 
   const missingAnswers = questions.filter((q) => !q.correct_answer).length;
@@ -750,6 +870,8 @@ export async function POST(request: Request) {
       encrypted: pdf.encrypted,
       pageRange: pageRange || null,
       slicesAttempted,
+      answerKeyEntries: answerKey.size,
+      answersFromKey,
       finishReason: finishReason ?? null,
       emptyReason,
     },

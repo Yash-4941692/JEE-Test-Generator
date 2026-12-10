@@ -472,6 +472,12 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                 options, {diagnostics.rejected.unknownSubject} unknown subject, {diagnostics.rejected.duplicate} duplicates
               </li>
               {diagnostics.pageRange && <li>Page range requested: {diagnostics.pageRange}</li>}
+              {diagnostics.answerKeyEntries != null && (
+                <li>
+                  Answer key: {diagnostics.answerKeyEntries} printed answer(s) read
+                  {diagnostics.answersFromKey ? ` · ${diagnostics.answersFromKey} question(s) filled from it` : ""}
+                </li>
+              )}
               {!diagnostics.pageRange && Boolean(diagnostics.slicesAttempted) && (
                 <li>
                   The whole file came back empty, so the server also walked it in {diagnostics.slicesAttempted} page
@@ -654,6 +660,7 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                             {draft.statement_latex.length > 320 ? "…" : ""}
                           </p>
                           <p className="mt-0.5 text-[10px] muted">
+                            {draft.question_number ? `Q${draft.question_number} · ` : ""}
                             {draft.chapter} · page {draft.page_number || "?"} · {draft.source_ref}
                           </p>
                         </div>

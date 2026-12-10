@@ -183,12 +183,18 @@ One question never depends on a single model call:
 | --- | --- | --- | --- |
 | 1. Slice scanner | `/api/admin/extract-pdf` | a PDF over 10 pages is split into 10-page windows; up to 10 windows run **4 at a time**, each asking for only that page range | that window is re-tried with the loose "transcribe whatever you can see" prompt |
 | 2. Whole-file sweep | same route | run only when every window came back empty | — |
+| 2b. Answer-key reader | same route | runs **in parallel with the windows** over the whole PDF and returns `{question number → printed answer}`, which the server maps onto the drafts | unmatched questions stay blank and flagged |
 | 3. Formatter | `/api/admin/polish` | repairs LaTeX, spacing, OCR artefacts and leftover page chrome in batches of 12 | a rewrite is **discarded** unless every digit of the question survives |
 | 4. Solutions + verifier | `/api/admin/solutions` | writes solutions, then checks each final answer against the printed key (§6.1) | `ai_unverified` instead of a silent pass |
 
 Why slicing matters: a 64-page chapter PDF holds ~280 questions. One response cannot carry them, and a
 model asked for everything at once quietly returns a handful. Ten-page windows keep each answer inside the
 output budget, and because every window is independent, a bad window costs 10 pages instead of the whole file.
+
+The answer key is the one thing a per-page window can never see (it lives on the last pages), so a
+dedicated agent reads it on its own and the server matches it by the question number printed in the PDF.
+A slice answer that disagrees with the printed key is replaced by the key and reported, never the other
+way round.
 
 The **Extraction report** under the review list shows every pass: model, page range, `finishReason`,
 input/output/thinking tokens, plus the PDF's page count and whether it has a text layer. Page ranges that
