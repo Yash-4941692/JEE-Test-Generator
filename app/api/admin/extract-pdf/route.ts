@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { Type } from "@google/genai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { canonicalChapter, SUBJECT_SHORT, SYLLABUS } from "@/lib/syllabus";
-import { activeModel, generateJson } from "@/lib/gemini";
+import { activeModel, generateJson, GeminiBusyError } from "@/lib/gemini";
 import type { Difficulty, QuestionType, Session, SolutionStatus, Subject } from "@/lib/types";
 import { SUBJECTS } from "@/lib/types";
 
@@ -345,8 +345,9 @@ export async function POST(request: Request) {
     rawQuestions = result.data.questions;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gemini extraction failed.";
-    const status = /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
-    return NextResponse.json({ error: message }, { status });
+    const status =
+      error instanceof GeminiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
+    return NextResponse.json({ error: message, retryable: status === 503 }, { status });
   }
 
   const fallbackSession: Session = sessionHint.toLowerCase().includes("2") ? "Session 2" : "Session 1";

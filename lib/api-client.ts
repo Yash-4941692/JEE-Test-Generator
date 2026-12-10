@@ -7,6 +7,23 @@ import { SUBJECTS, type Session, type Subject } from "./types";
 import type { ExtractedQuestion, PublishError, PublishResult, SolutionResult } from "./admin-types";
 import type { SolutionStatus } from "./types";
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Retries once after a short pause when the server reports a transient failure
+ * (Gemini "high demand" 503 / gateway 502). The server already retries internally;
+ * this covers longer spikes without making the admin click again.
+ */
+async function fetchWithRetry(url: string, init: RequestInit, retries = 1): Promise<Response> {
+  let response = await fetch(url, init);
+  for (let attempt = 0; attempt < retries; attempt++) {
+    if (response.status !== 502 && response.status !== 503) return response;
+    await sleep(2500 * (attempt + 1));
+    response = await fetch(url, init);
+  }
+  return response;
+}
+
 async function authHeader(): Promise<Record<string, string>> {
   const { data } = await supabaseBrowser().auth.getSession();
   const token = data.session?.access_token;
@@ -23,7 +40,7 @@ export async function extractPdf(form: FormData): Promise<{
   const headers = await authHeader();
   let res: Response;
   try {
-    res = await fetch("/api/admin/extract-pdf", { method: "POST", headers, body: form });
+    res = await fetchWithRetry("/api/admin/extract-pdf", { method: "POST", headers, body: form });
   } catch {
     throw new Error(
       "The extraction API is unreachable from this environment. Server-side extraction needs outbound access to Supabase and Gemini — deploy the app or run it with network access. Manual entry and bulk JSON import still work.",
@@ -44,7 +61,7 @@ export async function generateSolutions(
   const headers = await authHeader();
   let res: Response;
   try {
-    res = await fetch("/api/admin/solutions", {
+    res = await fetchWithRetry("/api/admin/solutions", {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ questions }),

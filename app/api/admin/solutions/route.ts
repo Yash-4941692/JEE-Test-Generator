@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { Type } from "@google/genai";
 import { authenticateRequest } from "@/lib/supabase/server";
-import { generateJson } from "@/lib/gemini";
+import { GeminiBusyError, generateJson } from "@/lib/gemini";
 import type { SolutionStatus } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -237,8 +237,9 @@ export async function POST(request: Request) {
     drafts = Array.isArray(result.data.solutions) ? result.data.solutions : [];
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gemini solution generation failed.";
-    const status = /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
-    return NextResponse.json({ error: message }, { status });
+    const status =
+      error instanceof GeminiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
+    return NextResponse.json({ error: message, retryable: status === 503 }, { status });
   }
 
   const byId = new Map(drafts.map((d) => [String(d.id).trim(), d]));
@@ -292,6 +293,7 @@ export async function POST(request: Request) {
         note: v.reason ?? "",
       }));
     } catch {
+      // Judge unavailable → those rows stay "ai_unverified" and the UI says so.
       verdicts = [];
     }
 

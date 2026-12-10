@@ -98,5 +98,7 @@ deployment from branch `arena/ce05445b-jee-test-generator`.)
 | Sign-in returns to a blank/404 page | Supabase → Auth → URL Configuration must list `https://jeepyq-omega.vercel.app/**` |
 | `PKCE code verifier not found in storage` | Fixed in `a026240` (the code is now exchanged exactly once). If you still see it, hard-refresh once and sign in again |
 | Admin extract says `GEMINI_API_KEY not configured` | Step 2, then redeploy |
+| `404 … no longer available to new users` | Google retired that model id. The app now falls back automatically; to pin it, set `GEMINI_MODEL` (current default `gemini-3.5-flash`, fallback `gemini-3.5-flash-lite`) and redeploy |
+| `503 … experiencing high demand` | Google-side capacity spike. The server retries with backoff across models and the browser retries once; wait 30–60 s and press the button again |
 | Admin extract says `fetch failed` / network | Server couldn't reach Google — retry; browser-side publish + bulk JSON still work |
 | `/generate` produces an empty paper | Chapter has 0 questions — Step 5 |

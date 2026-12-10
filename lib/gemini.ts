@@ -1,13 +1,14 @@
 import { GoogleGenAI } from "@google/genai";
 
 /**
- * Model selection with automatic fallback.
+ * Model selection with retries and automatic fallback.
  *
- * Google retires model ids for new API keys — e.g. `models/gemini-2.5-flash` answers
- * 404 "no longer available to new users". That used to surface as a raw 404 in the
- * admin panel. Here we try the configured model first, then the current generation,
- * then a lite / last-resort alias, and remember whichever one actually answered so
- * later calls skip the dead ids.
+ * Two failure modes show up in practice:
+ *  - RETIRED MODEL (`404 models/… is no longer available to new users`) → never retry
+ *    that id, move to the next one in the chain and remember the winner.
+ *  - OVERLOADED (`503 UNAVAILABLE`, `429 RESOURCE_EXHAUSTED`, "high demand") → retry
+ *    the same model with backoff, then try the next model, so a Google-side spike
+ *    never surfaces as a hard failure on the first click.
  *
  * Override the preferred model with the `GEMINI_MODEL` env var (server side only).
  */
@@ -17,6 +18,10 @@ export const DEFAULT_MODEL_CHAIN = [
   "gemini-2.5-flash",
   "gemini-flash-latest",
 ] as const;
+
+/** Attempts per model for transient (capacity) errors, with backoff between them. */
+const MAX_TRIES_PER_MODEL = 2;
+const BACKOFF_MS = [900, 2200];
 
 let workingModel: string | null = null;
 
@@ -39,16 +44,38 @@ export function activeModel(): string {
   return workingModel ?? configuredModel() ?? DEFAULT_MODEL_CHAIN[0];
 }
 
-/** True for "this model does not exist / is retired for you" style failures. */
-export function isModelUnavailable(error: unknown): boolean {
-  const err = error as { status?: number; code?: number; message?: string } | undefined;
+function errorText(error: unknown): string {
+  if (error instanceof Error) return `${error.message} ${(error as { statusText?: string }).statusText ?? ""}`;
+  return String(error ?? "");
+}
+
+function errorStatus(error: unknown): number | undefined {
+  const err = error as { status?: number; code?: number } | undefined;
   const status = err?.status ?? err?.code;
-  if (status === 404) return true;
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  return /404|NOT_FOUND|no longer available|not found|does not exist|unsupported model|not supported for/i.test(message);
+  return typeof status === "number" ? status : undefined;
+}
+
+/** "This model does not exist / is retired for your key" — do not retry it. */
+export function isModelUnavailable(error: unknown): boolean {
+  if (errorStatus(error) === 404) return true;
+  return /404|NOT_FOUND|no longer available|not found|does not exist|unsupported model|not supported for/i.test(
+    errorText(error),
+  );
+}
+
+/** Google-side capacity / quota hiccup — worth another try. */
+export function isTransient(error: unknown): boolean {
+  const status = errorStatus(error);
+  if (status && [429, 500, 502, 503, 504].includes(status)) return true;
+  return /503|UNAVAILABLE|overloaded|high demand|spikes in demand|429|RESOURCE_EXHAUSTED|rate limit|quota|temporarily|timeout|ETIMEDOUT|ECONNRESET/i.test(
+    errorText(error),
+  );
 }
 
 export class GeminiConfigError extends Error {}
+export class GeminiBusyError extends Error {}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface GenerateArgs {
   parts: unknown[];
@@ -62,11 +89,13 @@ interface GenerateArgs {
  * Sends one JSON-mode request, walking the model chain until one answers.
  * Returns the parsed JSON plus the model that produced it.
  */
-export async function generateJson<T>({ parts, schema, temperature = 0.1, topP = 0.95, maxOutputTokens = 65536 }: GenerateArgs): Promise<{
-  data: T;
-  model: string;
-  finishReason?: string;
-}> {
+export async function generateJson<T>({
+  parts,
+  schema,
+  temperature = 0.1,
+  topP = 0.95,
+  maxOutputTokens = 65536,
+}: GenerateArgs): Promise<{ data: T; model: string; finishReason?: string }> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new GeminiConfigError(
@@ -77,33 +106,46 @@ export async function generateJson<T>({ parts, schema, temperature = 0.1, topP =
   const ai = new GoogleGenAI({ apiKey });
   const tried: string[] = [];
   let lastError: unknown;
+  let sawBusy = false;
 
   for (const model of candidateModels()) {
     tried.push(model);
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        // `parts` are protobuf-ish shapes accepted by the SDK.
-        contents: [{ role: "user", parts: parts as never }],
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: schema as never,
-          temperature,
-          topP,
-          maxOutputTokens,
-        },
-      });
-      workingModel = model;
-      const text = response.text ?? "";
-      return {
-        data: (text.trim() ? JSON.parse(text) : {}) as T,
-        model,
-        finishReason: response.candidates?.[0]?.finishReason,
-      };
-    } catch (error) {
-      lastError = error;
-      if (!isModelUnavailable(error)) throw error;
+    for (let attempt = 0; attempt < MAX_TRIES_PER_MODEL; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [{ role: "user", parts: parts as never }],
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: schema as never,
+            temperature,
+            topP,
+            maxOutputTokens,
+          },
+        });
+        workingModel = model;
+        const text = response.text ?? "";
+        return {
+          data: (text.trim() ? JSON.parse(text) : {}) as T,
+          model,
+          finishReason: response.candidates?.[0]?.finishReason,
+        };
+      } catch (error) {
+        lastError = error;
+        if (isModelUnavailable(error)) break; // retired id → next model, no retry
+        if (!isTransient(error)) throw error; // real config error → surface it
+        sawBusy = true;
+        if (attempt + 1 < MAX_TRIES_PER_MODEL) await sleep(BACKOFF_MS[attempt] ?? 2000);
+      }
     }
+  }
+
+  if (sawBusy) {
+    throw new GeminiBusyError(
+      "Gemini is temporarily overloaded on Google's side (503 “high demand” / quota spike) — nothing is wrong with your setup. " +
+        `Models tried: ${tried.join(", ")}. Wait 30–60 seconds and press the button again; ` +
+        "extraction and solution generation both retry automatically. If it keeps happening, set GEMINI_MODEL to a different model in Vercel.",
+    );
   }
 
   const detail = lastError instanceof Error ? ` Last error: ${lastError.message}` : "";
