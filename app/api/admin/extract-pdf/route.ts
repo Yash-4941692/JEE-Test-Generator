@@ -451,7 +451,9 @@ export async function POST(request: Request) {
   let rawQuestions: ExtractedRaw[] = [];
   let finishReason: string | undefined;
   let model = activeModel();
+  let slicesAttempted = 0;
   const passLog: Array<Record<string, unknown>> = [];
+  const hasUsable = (list: ExtractedRaw[]) => list.some((q) => (q.statement_latex ?? "").trim().length > 4);
 
   for (const pass of passes) {
     try {
@@ -476,7 +478,7 @@ export async function POST(request: Request) {
       });
       rawQuestions = pass.label === "rescue" ? [...rawQuestions, ...found] : found;
       // Stop as soon as a pass produced something usable.
-      if (rawQuestions.some((q) => (q.statement_latex ?? "").trim().length > 4)) break;
+      if (hasUsable(rawQuestions)) break;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Gemini extraction failed.";
       passLog.push({ pass: pass.label, error: message });
@@ -486,6 +488,61 @@ export async function POST(request: Request) {
         const status =
           error instanceof GeminiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
         return NextResponse.json({ error: message, retryable: status === 503, diagnostics: { passes: passLog } }, { status });
+      }
+    }
+  }
+
+  // Third line of defence: a big or dense PDF can defeat both whole-file passes, so walk it
+  // in page slices and merge whatever each slice yields. Bounded so the function always
+  // returns inside its 300 s budget instead of being killed mid-flight.
+  if (!hasUsable(rawQuestions) && !pageRange && pdf.pages && pdf.pages > 12) {
+    const SLICE_PAGES = 12;
+    const MAX_SLICES = 8;
+    const BUDGET_MS = 180_000;
+    const startedAt = Date.now();
+    for (let index = 0; index < MAX_SLICES; index++) {
+      const start = index * SLICE_PAGES + 1;
+      if (start > pdf.pages) break;
+      if (Date.now() - startedAt > BUDGET_MS) break;
+      const end = Math.min(pdf.pages, start + SLICE_PAGES - 1);
+      const range = `${start}-${end}`;
+      slicesAttempted += 1;
+      try {
+        const result = await generateJson<{ questions?: ExtractedRaw[] }>({
+          parts: [
+            pdfPart,
+            {
+              text: buildRescuePrompt({
+                mode,
+                subject: mode === "combined" ? "Auto" : (subjectInput as string),
+                chapter,
+                fileName: file.name,
+                pageRange: range,
+              }),
+            },
+          ],
+          schema: RESCUE_SCHEMA as never,
+          temperature: 0.2,
+          topP: 0.95,
+          maxOutputTokens: 65536,
+        });
+        const found = Array.isArray(result.data?.questions) ? (result.data.questions as ExtractedRaw[]) : [];
+        model = result.model;
+        finishReason = result.finishReason;
+        passLog.push({
+          pass: `pages ${range}`,
+          model: result.model,
+          finishReason: result.finishReason ?? null,
+          returned: found.length,
+          promptTokens: result.usage?.promptTokens ?? null,
+          outputTokens: result.usage?.outputTokens ?? null,
+          thoughtTokens: result.usage?.thoughtTokens ?? null,
+        });
+        if (found.length) rawQuestions = [...rawQuestions, ...found];
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Gemini extraction failed.";
+        passLog.push({ pass: `pages ${range}`, error: message });
+        if (error instanceof GeminiBusyError) break;
       }
     }
   }
@@ -621,11 +678,9 @@ export async function POST(request: Request) {
       if (pdf.encrypted) {
         emptyReason = "This PDF is encrypted/password-protected, so its pages cannot be read. Save a copy without protection and upload that.";
       } else if (!pdf.hasTextLayer) {
-        emptyReason =
-          "Gemini read the file twice and returned no questions. The PDF looks like a scan (no text layer, only images) — try a searchable/text PDF, or the page-range box to extract a few pages at a time.";
+        emptyReason = `Gemini read the file${slicesAttempted ? ` and ${slicesAttempted} page slice(s)` : " twice"} and returned no questions. The PDF looks like a scan (no text layer, only images) — an OCR'd/searchable copy of the PDF usually fixes this.`;
       } else {
-        emptyReason =
-          "Gemini read the file twice and returned no questions. Use the page-range box (e.g. 1-10) to extract in slices — very large or densely typeset PDFs can defeat a single pass.";
+        emptyReason = `Gemini read the file${slicesAttempted ? ` and ${slicesAttempted} page slice(s)` : " twice"} and returned no questions. Use the Pages box (e.g. 1-10) to target the pages that actually hold the questions.`;
       }
     } else {
       emptyReason = `Gemini returned ${rawQuestions.length} question(s) but none survived validation (${rejected.noStatement} without text, ${rejected.badOptions} with unusable options). Re-run with the page-range box set to the pages that hold the questions.`;
@@ -651,6 +706,7 @@ export async function POST(request: Request) {
       hasTextLayer: pdf.hasTextLayer,
       encrypted: pdf.encrypted,
       pageRange: pageRange || null,
+      slicesAttempted,
       finishReason: finishReason ?? null,
       emptyReason,
     },

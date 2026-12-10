@@ -414,6 +414,12 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                 options, {diagnostics.rejected.unknownSubject} unknown subject, {diagnostics.rejected.duplicate} duplicates
               </li>
               {diagnostics.pageRange && <li>Page range requested: {diagnostics.pageRange}</li>}
+              {!diagnostics.pageRange && Boolean(diagnostics.slicesAttempted) && (
+                <li>
+                  The whole file came back empty, so the server also walked it in {diagnostics.slicesAttempted} page
+                  slice(s) — see the pass list above for each slice.
+                </li>
+              )}
             </ul>
             <p className="mt-2">
               Paste this report if you need help: it says exactly what Gemini saw and why nothing came back.

@@ -52,6 +52,7 @@ export interface ExtractionDiagnostics {
   hasTextLayer: boolean;
   encrypted: boolean;
   pageRange: string | null;
+  slicesAttempted?: number;
   finishReason: string | null;
   emptyReason: string | null;
 }
