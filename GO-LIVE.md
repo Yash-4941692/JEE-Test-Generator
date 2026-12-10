@@ -85,6 +85,7 @@ deployment from branch `arena/ce05445b-jee-test-generator`.)
 | Google button → `redirect_uri_mismatch` | Google console redirect must be exactly `https://vrjelxrbuvynpbcjwmcn.supabase.co/auth/v1/callback` |
 | Google button → `provider is not enabled` | Step 3.4 not saved |
 | Sign-in returns to a blank/404 page | Supabase → Auth → URL Configuration must list `https://jeepyq-omega.vercel.app/**` |
+| `PKCE code verifier not found in storage` | Fixed in `a026240` (the code is now exchanged exactly once). If you still see it, hard-refresh once and sign in again |
 | Admin extract says `GEMINI_API_KEY not configured` | Step 2, then redeploy |
 | Admin extract says `fetch failed` / network | Server couldn't reach Google — retry; browser-side publish + bulk JSON still work |
 | `/generate` produces an empty paper | Chapter has 0 questions — Step 5 |
