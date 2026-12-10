@@ -208,6 +208,13 @@ returned nothing are named in the warnings, so you can retry exactly those with 
 > formulas and options are drawn as images. That is why the extractor is told to read the page visually and
 > rebuild each symbol in LaTeX rather than trusting the selectable text.
 
+### 6.0b Bulk JSON import
+
+If questions are produced anywhere else (another model, a script, a spreadsheet), skip extraction and
+paste them into **Manage Questions → Bulk JSON import**. The full contract — exact `type` values,
+required fields, chapter names and error messages — is in **[docs/BULK-JSON.md](docs/BULK-JSON.md)**,
+with the official chapter list in **[docs/CHAPTERS.md](docs/CHAPTERS.md)**.
+
 ### 6.1 AI solutions + answer-key verification
 
 Solutions may be AI-written — questions never are. `POST /api/admin/solutions` (batches of 10):

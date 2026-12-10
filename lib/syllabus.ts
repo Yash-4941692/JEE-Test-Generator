@@ -104,10 +104,25 @@ export function isOfficialChapter(chapter: string): boolean {
   return ALL_CHAPTERS.some((c) => c.chapter.toLowerCase() === needle);
 }
 
+/** Loose key so "Units & Measurements", "units and measurement" and "UNITS-AND-MEASUREMENTS" all match. */
+function chapterKey(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 export function canonicalChapter(subject: Subject, chapter: string): string | null {
-  const needle = chapter.trim().toLowerCase();
-  const hit = SYLLABUS[subject].find((c) => c.name.toLowerCase() === needle);
-  return hit ? hit.name : null;
+  const needle = chapterKey(chapter);
+  if (!needle) return null;
+  const chapters = SYLLABUS[subject];
+  const exact = chapters.find((c) => chapterKey(c.name) === needle);
+  if (exact) return exact.name;
+  // "Units and Measurement" (singular) or "Units & Measurements" both hit "Units and Measurements".
+  const singular = needle.replace(/s\b/g, "");
+  const nearMiss = chapters.find((c) => chapterKey(c.name).replace(/s\b/g, "") === singular);
+  return nearMiss ? nearMiss.name : null;
 }
 
 export function chapterTopics(subject: Subject, chapter: string): string[] {
