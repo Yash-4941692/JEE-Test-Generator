@@ -10,20 +10,14 @@ import { Icon } from "@/components/icons";
 import { Notice, SectionHeader, Spinner, Toggle } from "@/components/ui";
 import { PdfCanvas } from "./pdf-canvas";
 
-const CURRENT_YEAR = new Date().getFullYear();
-
 export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
-  // "combined" = one PDF holding many years/chapters (the common case); each question
-  // carries its own year/chapter, so no year is chosen up front.
-  const [mode, setMode] = useState<"chapter" | "combined">("combined");
+  // A chapter PDF that spans many years: you pick the subject + chapter, Gemini reads each
+  // question's own year/date/shift from the file. No year is ever chosen up front.
   const [subject, setSubject] = useState<Subject>("Physics");
-  const [autoSubject, setAutoSubject] = useState(false);
   const [chapter, setChapter] = useState(SYLLABUS.Physics[0].name);
-  const [year, setYear] = useState(String(CURRENT_YEAR - 1));
-  const [session, setSession] = useState<Session>("Session 1");
-  const [shift, setShift] = useState("");
-  const [examDate, setExamDate] = useState("");
-  const [detectChapters, setDetectChapters] = useState(false);
+  // Advanced: one PDF that mixes chapters (optionally subjects) — tag each question instead.
+  const [multiChapter, setMultiChapter] = useState(false);
+  const [autoSubject, setAutoSubject] = useState(false);
 
   const [file, setFile] = useState<File | null>(null);
   const [page, setPage] = useState(1);
@@ -65,17 +59,12 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
     setToast(null);
     try {
       const form = new FormData();
+      const mixed = multiChapter && autoSubject;
       form.append("file", file);
-      form.append("mode", mode);
-      form.append("subject", mode === "combined" && autoSubject ? "Auto" : subject);
-      form.append("detectChapters", String(mode === "combined" || detectChapters));
-      if (mode === "chapter") {
-        form.append("chapter", chapter);
-        form.append("year", year);
-        form.append("session", session);
-        form.append("shift", shift);
-        form.append("examDate", examDate);
-      }
+      form.append("mode", multiChapter ? "combined" : "chapter");
+      form.append("subject", mixed ? "Auto" : subject);
+      form.append("detectChapters", String(multiChapter));
+      form.append("chapter", chapter);
 
       const result = await extractPdf(form);
       setDrafts((prev) => {
@@ -263,120 +252,61 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
           subtitle="The PDF is sent to Gemini on the server only — your API key never reaches the browser."
         />
 
-        <div className="flex flex-wrap gap-2">
-          {([
-            { id: "combined" as const, label: "Combined PDF (all years)", hint: "One file, many years — each question keeps its own year/date" },
-            { id: "chapter" as const, label: "One chapter, one year", hint: "Chapter-wise PDF from a single paper" },
-          ]).map((option) => {
-            const active = mode === option.id;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                onClick={() => setMode(option.id)}
-                className="flex-1 rounded-xl border px-3 py-2.5 text-left transition-colors"
-                style={{
-                  borderColor: active ? "var(--primary)" : "var(--border)",
-                  backgroundColor: active ? "var(--primary-soft)" : "var(--surface-2)",
-                }}
-              >
-                <span className="block text-sm font-semibold">{option.label}</span>
-                <span className="block text-[11px] muted">{option.hint}</span>
-              </button>
-            );
-          })}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="label">Subject</label>
+            <select
+              className="select"
+              value={multiChapter && autoSubject ? "Auto" : subject}
+              onChange={(e) => {
+                if (e.target.value === "Auto") {
+                  setAutoSubject(true);
+                  return;
+                }
+                setAutoSubject(false);
+                changeSubject(e.target.value as Subject);
+              }}
+            >
+              {(["Physics", "Chemistry", "Mathematics"] as Subject[]).map((subj) => (
+                <option key={subj} value={subj}>{subj}</option>
+              ))}
+              {multiChapter && <option value="Auto">Auto-detect per question (mixed subjects)</option>}
+            </select>
+          </div>
+          <div>
+            <label className="label">Official chapter</label>
+            <select
+              className="select"
+              value={chapter}
+              onChange={(e) => setChapter(e.target.value)}
+              disabled={multiChapter && autoSubject}
+            >
+              {SYLLABUS[subject].map((c) => (
+                <option key={c.name} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] muted">
+              {multiChapter
+                ? "Each question is tagged with the closest official chapter and you can correct it in review."
+                : "Every question in the PDF belongs to this chapter."}
+            </p>
+          </div>
         </div>
 
-        {mode === "combined" ? (
-          <>
-            <div className="mt-3">
-              <Notice tone="info" icon="info" title="No year needed">
-                Upload the master PDF. Gemini reads the year, date, shift, subject and chapter printed beside
-                each question and keeps them as hidden metadata — the question paper never shows them. Any
-                question without a printed year or a matching chapter is flagged for you to fix here.
-              </Notice>
-            </div>
+        <div className="mt-3">
+          <Notice tone="info" icon="calendar" title="No year to choose">
+            The PDF can hold any number of years — Gemini reads the year, date and shift printed beside each
+            question and keeps them as hidden metadata. Question papers never show them.
+          </Notice>
+        </div>
 
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="label">Subject</label>
-                <select
-                  className="select"
-                  value={autoSubject ? "Auto" : subject}
-                  onChange={(e) => {
-                    if (e.target.value === "Auto") {
-                      setAutoSubject(true);
-                      return;
-                    }
-                    setAutoSubject(false);
-                    changeSubject(e.target.value as Subject);
-                  }}
-                >
-                  {(["Physics", "Chemistry", "Mathematics"] as Subject[]).map((subj) => (
-                    <option key={subj} value={subj}>{subj}</option>
-                  ))}
-                  <option value="Auto">Auto-detect per question (mixed)</option>
-                </select>
-              </div>
-              <div className="flex items-end">
-                <p className="pb-2 text-[11px] muted">
-                  {autoSubject
-                    ? "Each question is classified into Physics / Chemistry / Mathematics separately."
-                    : `Every question is treated as ${subject}; chapters are detected inside it.`}
-                </p>
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <div>
-                <label className="label">Subject</label>
-                <select className="select" value={subject} onChange={(e) => changeSubject(e.target.value as Subject)}>
-                  {(["Physics", "Chemistry", "Mathematics"] as Subject[]).map((subj) => (
-                    <option key={subj} value={subj}>{subj}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="label">Official chapter</label>
-                <select className="select" value={chapter} onChange={(e) => setChapter(e.target.value)}>
-                  {SYLLABUS[subject].map((c) => (
-                    <option key={c.name} value={c.name}>{c.name}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="mt-3 grid gap-3 sm:grid-cols-4">
-              <div>
-                <label className="label">Year</label>
-                <input className="input" type="number" min={2002} max={2100} value={year} onChange={(e) => setYear(e.target.value)} />
-              </div>
-              <div>
-                <label className="label">Session</label>
-                <select className="select" value={session} onChange={(e) => setSession(e.target.value as Session)}>
-                  <option value="Session 1">Session 1</option>
-                  <option value="Session 2">Session 2</option>
-                </select>
-              </div>
-              <div>
-                <label className="label">Shift (optional)</label>
-                <input className="input" placeholder="Shift 1" value={shift} onChange={(e) => setShift(e.target.value)} />
-              </div>
-              <div>
-                <label className="label">Exam date (optional)</label>
-                <input className="input" placeholder="27 Jan 2024" value={examDate} onChange={(e) => setExamDate(e.target.value)} />
-              </div>
-            </div>
-
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-              <label className="flex items-center gap-2 text-xs">
-                <Toggle checked={detectChapters} onChange={setDetectChapters} size="sm" label="Detect chapters" />
-                Use Gemini&apos;s detected chapter when it matches an official NTA chapter
-              </label>
-            </div>
-          </>
+        {drafts.length === 0 && (
+          <div className="mt-3">
+            <label className="flex items-center gap-2 text-xs">
+              <Toggle checked={multiChapter} onChange={setMultiChapter} size="sm" label="PDF covers many chapters" />
+              This PDF mixes chapters — tag every question automatically
+            </label>
+          </div>
         )}
 
         <div className="mt-4">
@@ -386,7 +316,7 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
           >
             <Icon name="upload" size={22} className="opacity-60" />
             <span className="text-sm font-medium">
-              {file ? file.name : mode === "combined" ? "Click to choose the combined PYQ PDF" : "Click to choose a chapter PYQ PDF"}
+              {file ? file.name : multiChapter ? "Click to choose the mixed-chapter PYQ PDF" : "Click to choose the chapter PYQ PDF"}
             </span>
             <span className="text-[11px] muted">
               {file ? `${(file.size / 1024 / 1024).toFixed(1)} MB · page preview enabled` : "PDF up to 20 MB"}

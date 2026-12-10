@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { GoogleGenAI, Type } from "@google/genai";
+import { Type } from "@google/genai";
 import { authenticateRequest } from "@/lib/supabase/server";
+import { generateJson } from "@/lib/gemini";
 import type { SolutionStatus } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -222,27 +223,21 @@ export async function POST(request: Request) {
     );
   }
 
-  const ai = new GoogleGenAI({ apiKey });
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-
   let drafts: SolutionDraft[] = [];
+  let model = "unknown";
   try {
-    const response = await ai.models.generateContent({
-      model,
-      contents: [{ role: "user", parts: [{ text: solutionPrompt(incoming) }] }],
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: SOLUTION_SCHEMA,
-        temperature: 0.2,
-        topP: 0.95,
-        maxOutputTokens: 32768,
-      },
+    const result = await generateJson<{ solutions?: SolutionDraft[] }>({
+      parts: [{ text: solutionPrompt(incoming) }],
+      schema: SOLUTION_SCHEMA,
+      temperature: 0.2,
+      topP: 0.95,
+      maxOutputTokens: 32768,
     });
-    const parsed = JSON.parse(response.text ?? "{}") as { solutions?: SolutionDraft[] };
-    drafts = Array.isArray(parsed.solutions) ? parsed.solutions : [];
+    model = result.model;
+    drafts = Array.isArray(result.data.solutions) ? result.data.solutions : [];
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gemini solution generation failed.";
-    const status = /api key|permission|unauthor/i.test(message) ? 401 : 502;
+    const status = /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
     return NextResponse.json({ error: message }, { status });
   }
 
@@ -284,21 +279,14 @@ export async function POST(request: Request) {
   if (needsJudge.length) {
     let verdicts: (Verdict & { reason?: string })[] = [];
     try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: [{ role: "user", parts: [{ text: verdictPrompt(needsJudge) }] }],
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: VERDICT_SCHEMA,
-          temperature: 0,
-          topP: 0.9,
-          maxOutputTokens: 8192,
-        },
+      const result = await generateJson<{ verdicts?: { id: string; equivalent: boolean; reason: string }[] }>({
+        parts: [{ text: verdictPrompt(needsJudge) }],
+        schema: VERDICT_SCHEMA,
+        temperature: 0,
+        topP: 0.9,
+        maxOutputTokens: 8192,
       });
-      const parsed = JSON.parse(response.text ?? "{}") as {
-        verdicts?: { id: string; equivalent: boolean; reason: string }[];
-      };
-      verdicts = (parsed.verdicts ?? []).map((v) => ({
+      verdicts = (result.data.verdicts ?? []).map((v) => ({
         id: String(v.id).trim(),
         status: v.equivalent ? "ai_verified" : "ai_mismatch",
         note: v.reason ?? "",

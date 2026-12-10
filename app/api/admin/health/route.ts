@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateRequest } from "@/lib/supabase/server";
+import { activeModel, candidateModels, configuredModel } from "@/lib/gemini";
 
 export const runtime = "nodejs";
 
@@ -10,6 +11,8 @@ export async function GET(request: Request) {
   return NextResponse.json({
     isAdmin: auth.isAdmin,
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
-    model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+    model: activeModel(),
+    modelConfigured: configuredModel(),
+    modelCandidates: candidateModels(),
   });
 }

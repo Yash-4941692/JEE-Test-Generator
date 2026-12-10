@@ -67,11 +67,11 @@ account menu (top-right) → **Edit my name** → e.g. `Yash`.
 ### 5. Fill the question bank (the app starts empty on purpose)
 Nothing is ever AI-invented, so papers stay empty until real PYQs are loaded.
 
-- **Admin → Upload & Extract → Combined PDF (all years)**: pick the subject (or *Auto-detect per
-  question*), upload your one master PDF — **no year needed**, Gemini reads year/date/shift/chapter
-  from beside each question → fix anything flagged (red chapter/year badges) → crop diagrams (PDF.js
-  → WebP → Supabase Storage) → **AI solutions (n)** writes and verifies every solution against the
-  printed answer key → **Publish**. Year/date stay as hidden metadata and never appear in a paper.
+- **Admin → Upload & Extract**: pick the subject + chapter (your PDF may span any number of years —
+  there is **no year field**), upload it → Gemini reads each question's year/date/shift from beside
+  the question → fix anything flagged → crop diagrams (PDF.js → WebP → Supabase Storage) →
+  **AI solutions (n)** writes and verifies every solution against the printed answer key → **Publish**.
+  Year/date stay hidden metadata and never appear in a paper.
 - **Admin → Bulk import**: paste/upload a JSON array of already-verified questions (no Gemini needed).
 - **Admin → Manual entry**: type a single question.
 

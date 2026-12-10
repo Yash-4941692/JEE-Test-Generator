@@ -48,7 +48,7 @@ npm run dev                  # http://localhost:3000
 NEXT_PUBLIC_SUPABASE_URL=https://vrjelxrbuvynpbcjwmcn.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon / publishable key>
 GEMINI_API_KEY=<your key>          # server only — never NEXT_PUBLIC_
-GEMINI_MODEL=gemini-2.5-flash      # optional
+GEMINI_MODEL=gemini-3.5-flash      # optional; auto-falls back if your key cannot use it
 ```
 
 Production build:
@@ -131,18 +131,19 @@ any time from the account menu (**Edit my name**).
 
 ## 6. Admin Panel → how questions get published
 
-### Two upload modes
+### Upload modes
 
-| Mode | Use it when | What you pick |
+The common case — a chapter compilation that spans **many years** — needs no year at all:
+
+| Mode | You pick | Gemini decides per question |
 | --- | --- | --- |
-| **Combined PDF (all years)** — default | You have one master PDF of PYQs with year/date printed beside each question | Subject (or *Auto-detect per question* for mixed files). **No year, no chapter.** |
-| **One chapter, one year** | You have a chapter-wise PDF from a single paper | Subject + chapter + year/session/shift/date |
+| **Chapter PDF (default)** | Subject + official chapter | year, session, exam date, shift |
+| *Advanced:* “PDF covers many chapters” | Subject (or auto-detect) | those **plus** the official chapter of each question |
 
-In combined mode Gemini reads the year, date, shift, subject and chapter **per question** and keeps them as
-metadata. A question whose year is missing or whose chapter does not match one of the 54 official NTA units
-is returned with `review_flags` and a red badge, and publishing is blocked until you fix it (chapter picker
-inside each draft). `source_ref` keeps `year · date · shift · page · file` for admin/analytics only — the
-question paper and the printed PDFs **never** show the year, session, date or shift.
+`review_flags` mark anything the model had to guess (no printed year, chapter it could not map, missing
+answer, diagram to crop). Publishing is blocked until every question has a valid official chapter and an
+answer from the printed key. `source_ref` keeps `year · date · shift · page · file` for admin/analytics only —
+the question paper and the printed PDFs **never** show the year, session, date or shift.
 
 ### Steps
 

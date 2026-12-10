@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { GoogleGenAI, Type } from "@google/genai";
+import { Type } from "@google/genai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { canonicalChapter, SUBJECT_SHORT, SYLLABUS } from "@/lib/syllabus";
+import { activeModel, generateJson } from "@/lib/gemini";
 import type { Difficulty, QuestionType, Session, SolutionStatus, Subject } from "@/lib/types";
 import { SUBJECTS } from "@/lib/types";
 
@@ -169,7 +170,10 @@ Extract EVERY question in the PDF into structured data. Follow these rules witho
 
 ${RULES}
 
-7. METADATA. Determine year, session ("Session 1" or "Session 2"), exam_date (e.g. "27 Jan 2024"), shift (e.g. "Shift 1") from the paper headings, question tags or answer key. Use these fallbacks when a value is not printed: year=${args.yearHint || "the year in the PDF heading"}, session=${args.sessionHint || "Session 1"}, shift=${args.shiftHint || ""}, exam_date=${args.examDateHint || ""}. Chapter: only one of the official NTA chapters if clearly identifiable, otherwise "${args.chapter}".
+7. PER-QUESTION METADATA. This file is a chapter compilation that spans MANY years, so every question has its OWN year: read it from the tag, heading, table column or footnote printed beside THAT question (e.g. "JEE Main 2023 (Jan 25, Shift 2)", "AIEEE 2015"). Never copy a neighbour's year and never apply one year to the whole file.
+   - year = the 4-digit exam year of that question; session = "Session 1" (January paper) or "Session 2" (April paper); exam_date = the printed date like "25 Jan 2023" when present else ""; shift = the printed shift like "Shift 2" else "".
+   - Fallbacks only when nothing is printed: year=${args.yearHint || "the year of the closest printed tag"}, session=${args.sessionHint || "Session 1"}, shift=${args.shiftHint || ""}, exam_date=${args.examDateHint || ""}. The server flags any question whose year had to be guessed.
+   - Chapter: "${args.chapter}" unless a question clearly belongs to another official NTA chapter of the same subject, in which case name that chapter exactly.
 
 Return JSON only, matching the provided schema. The source file is "${args.fileName}".`;
 }
@@ -305,56 +309,43 @@ export async function POST(request: Request) {
   const bytes = Buffer.from(await file.arrayBuffer());
   const base64 = bytes.toString("base64");
 
-  const ai = new GoogleGenAI({ apiKey });
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-
   let rawQuestions: ExtractedRaw[] = [];
   let finishReason: string | undefined;
+  let model = activeModel();
+
+  const prompt =
+    mode === "combined"
+      ? buildCombinedPrompt({ subject: subjectInput, fileName: file.name })
+      : buildChapterPrompt({
+          subject: subjectInput as Subject,
+          chapter,
+          yearHint,
+          sessionHint,
+          shiftHint,
+          examDateHint,
+          fileName: file.name,
+        });
 
   try {
-    const prompt =
-      mode === "combined"
-        ? buildCombinedPrompt({ subject: subjectInput, fileName: file.name })
-        : buildChapterPrompt({
-            subject: subjectInput as Subject,
-            chapter,
-            yearHint,
-            sessionHint,
-            shiftHint,
-            examDateHint,
-            fileName: file.name,
-          });
-
-    const response = await ai.models.generateContent({
-      model,
-      contents: [
-        {
-          role: "user",
-          parts: [{ inlineData: { mimeType: "application/pdf", data: base64 } }, { text: prompt }],
-        },
-      ],
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: RESPONSE_SCHEMA,
-        temperature: 0.1,
-        topP: 0.95,
-        maxOutputTokens: 65536,
-      },
+    const result = await generateJson<{ questions?: ExtractedRaw[] }>({
+      parts: [{ inlineData: { mimeType: "application/pdf", data: base64 } }, { text: prompt }],
+      schema: RESPONSE_SCHEMA,
+      temperature: 0.1,
+      topP: 0.95,
+      maxOutputTokens: 65536,
     });
-
-    finishReason = response.candidates?.[0]?.finishReason;
-    const text = response.text ?? "";
-    if (!text.trim()) {
+    model = result.model;
+    finishReason = result.finishReason;
+    if (!Array.isArray(result.data.questions)) {
       return NextResponse.json(
-        { error: "Gemini returned an empty response. The PDF may be scanned images without a text layer." },
+        { error: "Gemini returned no question list. The PDF may be scanned images without a text layer." },
         { status: 502 },
       );
     }
-    const parsed = JSON.parse(text) as { questions?: ExtractedRaw[] };
-    rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
+    rawQuestions = result.data.questions;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gemini extraction failed.";
-    const status = /api key|permission|unauthor/i.test(message) ? 401 : 502;
+    const status = /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
     return NextResponse.json({ error: message }, { status });
   }
 
