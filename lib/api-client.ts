@@ -53,6 +53,35 @@ export async function extractPdf(form: FormData): Promise<{
 }
 
 /**
+ * Formatting agent: repairs LaTeX, spacing and OCR artefacts without changing any content.
+ * The server refuses any rewrite whose digits differ from the original.
+ */
+export async function polishQuestions(
+  questions: Array<{
+    id: string;
+    type: "MCQ" | "NUMERICAL";
+    statement_latex: string;
+    options_json?: Record<string, string>;
+    correct_answer?: string;
+  }>,
+): Promise<{
+  items: Array<{ id: string; changed: boolean; statement_latex: string; options_json: Record<string, string>; notes: string }>;
+  count: number;
+  model: string;
+  warnings: string[];
+}> {
+  const headers = await authHeader();
+  const res = await fetchWithRetry("/api/admin/polish", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ questions }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof json.error === "string" ? json.error : `Formatting failed (${res.status})`);
+  return json;
+}
+
+/**
  * Writes one AI solution per question and cross-checks its final answer with the
  * printed answer key. The server never publishes: it returns a verdict per question.
  */

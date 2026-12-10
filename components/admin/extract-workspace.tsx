@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { extractPdf, generateSolutions, publishQuestions, uploadDiagram } from "@/lib/api-client";
+import { extractPdf, generateSolutions, polishQuestions, publishQuestions, uploadDiagram } from "@/lib/api-client";
 import type { ExtractedQuestion, ExtractionDiagnostics } from "@/lib/admin-types";
 import { SYLLABUS, SUBJECT_SHORT } from "@/lib/syllabus";
 import { SOLUTION_STATUS_LABEL, type Difficulty, type Session, type SolutionStatus, type Subject } from "@/lib/types";
@@ -31,6 +31,8 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
 
   const [extracting, setExtracting] = useState(false);
   const [solving, setSolving] = useState(false);
+  const [polishing, setPolishing] = useState(false);
+  const [polishProgress, setPolishProgress] = useState<string | null>(null);
   const [solveProgress, setSolveProgress] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -124,6 +126,14 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
         `${invalid.length} question(s) have no official answer. Fill them in from the PDF's answer key — answers are never guessed.`,
       );
       setExpanded(invalid[0].id);
+      return;
+    }
+    const missingOptions = included.filter((d) => d.type === "MCQ" && Object.keys(d.options_json).length < 2);
+    if (missingOptions.length) {
+      setError(
+        `${missingOptions.length} MCQ(s) still have missing options. Open them and copy the four options from the PDF — a paper cannot ask a question without its choices.`,
+      );
+      setExpanded(missingOptions[0].id);
       return;
     }
     const missingChapter = included.filter((d) => !d.chapter);
@@ -238,6 +248,54 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
     } finally {
       setSolving(false);
       setSolveProgress(null);
+    }
+  }
+
+  /**
+   * Formatting agent: repairs LaTeX/spacing on every draft. The server swaps in a rewrite only
+   * when every digit of the question survives, so this cannot change what a question asks.
+   */
+  async function runPolish() {
+    setError(null);
+    setToast(null);
+    if (!drafts.length) return;
+    setPolishing(true);
+    setPolishProgress(`0 / ${drafts.length}`);
+    const CHUNK = 12;
+    let changed = 0;
+    let kept = 0;
+    try {
+      for (let i = 0; i < drafts.length; i += CHUNK) {
+        const batch = drafts.slice(i, i + CHUNK);
+        const result = await polishQuestions(
+          batch.map((d) => ({
+            id: d.id,
+            type: d.type,
+            statement_latex: d.statement_latex,
+            options_json: d.options_json,
+            correct_answer: d.correct_answer,
+          })),
+        );
+        for (const item of result.items) {
+          if (item.changed) changed += 1;
+          else if (item.notes) kept += 1;
+          updateDraft(item.id, {
+            statement_latex: item.statement_latex,
+            options_json: item.options_json,
+          });
+        }
+        setPolishProgress(`${Math.min(i + CHUNK, drafts.length)} / ${drafts.length}`);
+      }
+      setToast(
+        `Formatting pass done — ${changed} question(s) tidied` +
+          (kept ? `, ${kept} left exactly as extracted (a change would have altered a number)` : "") +
+          ". Nothing else was touched.",
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Formatting failed.");
+    } finally {
+      setPolishing(false);
+      setPolishProgress(null);
     }
   }
 
@@ -493,6 +551,15 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                   {solving ? <Spinner size={14} /> : <Icon name="sparkles" size={14} />}
                   {solving ? `Solving ${solveProgress}…` : `AI solutions (${needSolution})`}
                 </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void runPolish()}
+                  disabled={polishing || solving || drafts.length === 0}
+                  title="Repair LaTeX, spacing and OCR artefacts without changing any content"
+                >
+                  {polishing ? <Spinner size={13} /> : <Icon name="sparkles" size={13} />}
+                  {polishing ? `Formatting ${polishProgress}…` : "Fix formatting (AI)"}
+                </button>
                 <button className="btn btn-primary btn-sm" onClick={publish} disabled={publishing || !drafts.length}>
                   {publishing ? <Spinner size={14} /> : <Icon name="database" size={14} />}
                   Publish to database
@@ -560,6 +627,9 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                               {draft.chapter || "chapter?"}
                             </span>
                             {needsAnswer && <span className="badge badge-danger">answer missing</span>}
+                            {draft.type === "MCQ" && Object.keys(draft.options_json).length < 2 && (
+                              <span className="badge badge-danger">options missing</span>
+                            )}
                             {needsDiagram && <span className="badge badge-warn">diagram needed</span>}
                             {draft.diagram_urls.length > 0 && <span className="badge badge-success">diagram attached</span>}
                             {draft.solution_status && draft.solution_status !== "none" && (
@@ -577,8 +647,11 @@ export function ExtractWorkspace({ onPublished }: { onPublished: () => void }) {
                               </span>
                             )}
                           </p>
-                          <p className="mt-1 line-clamp-2 text-xs leading-relaxed soft">
-                            {draft.statement_latex.replace(/\$|\\/g, (m) => (m === "\\" ? "" : "$")).slice(0, 180)}
+                          <p className="mt-1 line-clamp-3 text-xs leading-relaxed soft">
+                            {draft.statement_latex
+                              .replace(/\$|\\/g, (m) => (m === "\\" ? "" : "$"))
+                              .slice(0, 320)}
+                            {draft.statement_latex.length > 320 ? "…" : ""}
                           </p>
                           <p className="mt-0.5 text-[10px] muted">
                             {draft.chapter} · page {draft.page_number || "?"} · {draft.source_ref}

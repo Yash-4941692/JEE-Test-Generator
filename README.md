@@ -175,6 +175,29 @@ the question paper and the printed PDFs **never** show the year, session, date o
 
 Missing figures are flagged `missing_original` and are **never** replaced with AI-drawn illustrations.
 
+### 6.0 The pipeline (four model passes, each with a backup)
+
+One question never depends on a single model call:
+
+| Stage | Endpoint | What it does | If it comes back empty |
+| --- | --- | --- | --- |
+| 1. Slice scanner | `/api/admin/extract-pdf` | a PDF over 10 pages is split into 10-page windows; up to 10 windows run **4 at a time**, each asking for only that page range | that window is re-tried with the loose "transcribe whatever you can see" prompt |
+| 2. Whole-file sweep | same route | run only when every window came back empty | — |
+| 3. Formatter | `/api/admin/polish` | repairs LaTeX, spacing, OCR artefacts and leftover page chrome in batches of 12 | a rewrite is **discarded** unless every digit of the question survives |
+| 4. Solutions + verifier | `/api/admin/solutions` | writes solutions, then checks each final answer against the printed key (§6.1) | `ai_unverified` instead of a silent pass |
+
+Why slicing matters: a 64-page chapter PDF holds ~280 questions. One response cannot carry them, and a
+model asked for everything at once quietly returns a handful. Ten-page windows keep each answer inside the
+output budget, and because every window is independent, a bad window costs 10 pages instead of the whole file.
+
+The **Extraction report** under the review list shows every pass: model, page range, `finishReason`,
+input/output/thinking tokens, plus the PDF's page count and whether it has a text layer. Page ranges that
+returned nothing are named in the warnings, so you can retry exactly those with the **Pages** box.
+
+> Printed-from-browser PDFs (Skia/PDF, Chrome print) have a text layer with **holes where the maths sits** —
+> formulas and options are drawn as images. That is why the extractor is told to read the page visually and
+> rebuild each symbol in LaTeX rather than trusting the selectable text.
+
 ### 6.1 AI solutions + answer-key verification
 
 Solutions may be AI-written — questions never are. `POST /api/admin/solutions` (batches of 10):

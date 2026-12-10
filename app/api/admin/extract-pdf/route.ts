@@ -218,7 +218,9 @@ const RULES = `1. VERBATIM STATEMENTS. Reproduce each question exactly as printe
 9. CONCEPT TAGGING. concept = the single tested concept in 3–6 words. concept_cluster = a reusable recurring-concept label (2–4 words) that would group similar questions across years, e.g. "Projectile on incline", "Buffer pH", "Definite integral property".
 10. DIAGRAMS. Set requires_diagram=true when the question refers to a figure, circuit, graph, ray diagram, apparatus or chemical structure that cannot be understood from text alone. Describe it briefly in diagram_description. Never redraw or describe it as an answer.
 11. PAGE NUMBERS. Report the PDF page number (1-based) where each question appears so the admin can crop the original diagram.
-12. If a question is illegible or missing options, skip it entirely rather than guessing.`;
+12. THIS PDF WAS PRINTED FROM A WEBSITE. Its chrome is not content: drop "ExamGOAL", "PYQ PDF", "Open solution", "Keep practising on the ExamGOAL app", "Free · With answer key", QR codes, page URLs, "Google Play"/"GET IT ON" badges, the "Solve / Check / Understand" explainer, and any repeated chapter banner. Start the statement at the first word of the actual question.
+13. THE MATHS IN THIS PDF IS DRAWN, NOT TYPED. Symbols, equations and options are rendered as images/vector art, so the file's text layer has holes like "A new unit ( ) of length". Read the page VISUALLY and reconstruct every symbol in LaTeX — never leave an empty ( ), never write "figure shows", never drop an option because its text was not machine-readable.
+14. COMPLETENESS. Copy each statement through to its final line (including the question mark and any trailing instruction) before moving on. A statement must never stop mid-sentence, and every MCQ keeps all four options A–D. If a question genuinely cannot be read, skip it rather than inventing text.`;
 
 const CHAPTER_CATALOGUE = chapterCatalogue();
 
@@ -318,9 +320,14 @@ function normalizeDifficulty(value: string | undefined): Difficulty {
 }
 
 function normalizeType(raw: ExtractedRaw): QuestionType {
-  const hasOptions = Boolean(raw.options?.A && raw.options?.B);
-  if (raw.type?.toUpperCase() === "NUMERICAL") return "NUMERICAL";
-  return hasOptions ? "MCQ" : "NUMERICAL";
+  // Trust the printed question type: an MCQ whose option text could not be read is still an MCQ,
+  // it just needs its options filled in during review (it is flagged, never silently dropped).
+  const declared = (raw.type ?? "").toUpperCase();
+  if (declared.startsWith("MCQ")) return "MCQ";
+  if (declared.startsWith("NUM")) return "NUMERICAL";
+  const hasOptions = Boolean(raw.options?.A || raw.options?.B);
+  if (hasOptions) return "MCQ";
+  return declared ? "MCQ" : "NUMERICAL";
 }
 
 function makeId(subject: Subject, year: number, session: Session, statement: string): string {
@@ -346,6 +353,21 @@ function resolveSubject(rawValue: string | undefined, fallback: Subject | "Auto"
   if (v.startsWith("che") || v.startsWith("chem")) return "Chemistry";
   if (v.startsWith("mat") || v.startsWith("math")) return "Mathematics";
   return null;
+}
+
+/** Runs `worker` over `items` with a fixed concurrency, preserving input order. */
+async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    for (;;) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      out[index] = await worker(items[index], index);
+    }
+  });
+  await Promise.all(runners);
+  return out;
 }
 
 export async function POST(request: Request) {
@@ -428,9 +450,9 @@ export async function POST(request: Request) {
 
   const pdfPart = { inlineData: { mimeType: "application/pdf", data: base64 } };
 
-  const primaryPrompt =
-    mode === "combined"
-      ? buildCombinedPrompt({ subject: subjectInput, fileName: file.name }) + pageRangeNote(pageRange)
+  const detailedPrompt = (range: string) =>
+    (mode === "combined"
+      ? buildCombinedPrompt({ subject: subjectInput, fileName: file.name })
       : buildChapterPrompt({
           subject: subjectInput as Subject,
           chapter,
@@ -439,109 +461,62 @@ export async function POST(request: Request) {
           shiftHint,
           examDateHint,
           fileName: file.name,
-        }) + pageRangeNote(pageRange);
+        })) + pageRangeNote(range);
 
-  const rescuePrompt = buildRescuePrompt({
-    mode,
-    subject: mode === "combined" ? "Auto" : (subjectInput as string),
-    chapter,
-    fileName: file.name,
-    pageRange,
-  });
+  const loosePrompt = (range: string) =>
+    buildRescuePrompt({
+      mode,
+      subject: mode === "combined" ? "Auto" : (subjectInput as string),
+      chapter,
+      fileName: file.name,
+      pageRange: range,
+    });
 
-  const passes: Array<{
-    label: string;
-    prompt: string;
-    schema: unknown;
-    maxOutputTokens: number;
-  }> = [
-    { label: "primary", prompt: primaryPrompt, schema: RESPONSE_SCHEMA, maxOutputTokens: 65536 },
-    { label: "rescue", prompt: rescuePrompt, schema: RESCUE_SCHEMA, maxOutputTokens: 65536 },
-  ];
+  const pageCount = pdf.pages ?? 0;
+  const SLICE_PAGES = 10;
+  const MAX_SLICES = 10;
+  const CONCURRENCY = 4;
+  const DEADLINE_MS = 215_000;
+  const startedAt = Date.now();
 
   let rawQuestions: ExtractedRaw[] = [];
   let finishReason: string | undefined;
   let model = activeModel();
   let slicesAttempted = 0;
+  let anySuccess = false;
+  let firstError: unknown = null;
   const passLog: Array<Record<string, unknown>> = [];
-  const hasUsable = (list: ExtractedRaw[]) => list.some((q) => (q.statement_latex ?? "").trim().length > 4);
 
-  for (const pass of passes) {
-    try {
-      const result = await generateJson<{ questions?: ExtractedRaw[] }>({
-        parts: [pdfPart, { text: pass.prompt }],
-        schema: pass.schema as never,
-        temperature: pass.label === "rescue" ? 0.2 : 0.1,
-        topP: 0.95,
-        maxOutputTokens: pass.maxOutputTokens,
-      });
-      model = result.model;
-      finishReason = result.finishReason;
-      const found = Array.isArray(result.data?.questions) ? (result.data.questions as ExtractedRaw[]) : [];
-      passLog.push({
-        pass: pass.label,
-        model: result.model,
-        finishReason: result.finishReason ?? null,
-        returned: found.length,
-        promptTokens: result.usage?.promptTokens ?? null,
-        outputTokens: result.usage?.outputTokens ?? null,
-        thoughtTokens: result.usage?.thoughtTokens ?? null,
-      });
-      rawQuestions = pass.label === "rescue" ? [...rawQuestions, ...found] : found;
-      // Stop as soon as a pass produced something usable.
-      if (hasUsable(rawQuestions)) break;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Gemini extraction failed.";
-      passLog.push({ pass: pass.label, error: message });
-      // A failure on the careful pass is worth retrying with the loose one; a failure on
-      // the rescue pass is fatal and is surfaced to the admin.
-      if (pass.label === "rescue") {
-        const status =
-          error instanceof GeminiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
-        return NextResponse.json({ error: message, retryable: status === 503, diagnostics: { passes: passLog } }, { status });
-      }
+  /**
+   * One extraction attempt over a page range ("" = the whole file).
+   * Attempt 1 is the careful prompt; attempt 2 is the loose "just transcribe it" prompt, so a
+   * slice that comes back empty is automatically re-tried by a second, weaker-rules call.
+   */
+  async function extractRange(range: string): Promise<ExtractedRaw[]> {
+    const label = range ? `pages ${range}` : "whole file";
+    if (Date.now() - startedAt > DEADLINE_MS) {
+      passLog.push({ pass: label, skipped: "time budget reached" });
+      return [];
     }
-  }
-
-  // Third line of defence: a big or dense PDF can defeat both whole-file passes, so walk it
-  // in page slices and merge whatever each slice yields. Bounded so the function always
-  // returns inside its 300 s budget instead of being killed mid-flight.
-  if (!hasUsable(rawQuestions) && !pageRange && pdf.pages && pdf.pages > 12) {
-    const SLICE_PAGES = 12;
-    const MAX_SLICES = 8;
-    const BUDGET_MS = 180_000;
-    const startedAt = Date.now();
-    for (let index = 0; index < MAX_SLICES; index++) {
-      const start = index * SLICE_PAGES + 1;
-      if (start > pdf.pages) break;
-      if (Date.now() - startedAt > BUDGET_MS) break;
-      const end = Math.min(pdf.pages, start + SLICE_PAGES - 1);
-      const range = `${start}-${end}`;
-      slicesAttempted += 1;
+    const attempts = [
+      { prompt: detailedPrompt(range), schema: RESPONSE_SCHEMA, temperature: 0.1, retry: false },
+      { prompt: loosePrompt(range), schema: RESCUE_SCHEMA, temperature: 0.2, retry: true },
+    ];
+    for (const attempt of attempts) {
       try {
         const result = await generateJson<{ questions?: ExtractedRaw[] }>({
-          parts: [
-            pdfPart,
-            {
-              text: buildRescuePrompt({
-                mode,
-                subject: mode === "combined" ? "Auto" : (subjectInput as string),
-                chapter,
-                fileName: file.name,
-                pageRange: range,
-              }),
-            },
-          ],
-          schema: RESCUE_SCHEMA as never,
-          temperature: 0.2,
+          parts: [pdfPart, { text: attempt.prompt }],
+          schema: attempt.schema as never,
+          temperature: attempt.temperature,
           topP: 0.95,
           maxOutputTokens: 65536,
         });
-        const found = Array.isArray(result.data?.questions) ? (result.data.questions as ExtractedRaw[]) : [];
+        anySuccess = true;
         model = result.model;
         finishReason = result.finishReason;
+        const found = Array.isArray(result.data?.questions) ? (result.data.questions as ExtractedRaw[]) : [];
         passLog.push({
-          pass: `pages ${range}`,
+          pass: attempt.retry ? `${label} (retry)` : label,
           model: result.model,
           finishReason: result.finishReason ?? null,
           returned: found.length,
@@ -549,13 +524,50 @@ export async function POST(request: Request) {
           outputTokens: result.usage?.outputTokens ?? null,
           thoughtTokens: result.usage?.thoughtTokens ?? null,
         });
-        if (found.length) rawQuestions = [...rawQuestions, ...found];
+        if (found.length) return found;
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Gemini extraction failed.";
-        passLog.push({ pass: `pages ${range}`, error: message });
-        if (error instanceof GeminiBusyError) break;
+        if (!firstError) firstError = error;
+        passLog.push({
+          pass: attempt.retry ? `${label} (retry)` : label,
+          error: error instanceof Error ? error.message : "Gemini extraction failed.",
+        });
+        if (error instanceof GeminiBusyError) return [];
       }
     }
+    return [];
+  }
+
+  // A 64-page chapter PDF holds ~280 questions, far more than one response can carry, so a big
+  // file is extracted in parallel page slices from the start instead of one doomed whole-file call.
+  const ranges: string[] = [];
+  if (pageRange) {
+    ranges.push(pageRange);
+  } else if (pageCount > SLICE_PAGES) {
+    for (let startPage = 1; startPage <= pageCount && ranges.length < MAX_SLICES; startPage += SLICE_PAGES) {
+      ranges.push(`${startPage}-${Math.min(pageCount, startPage + SLICE_PAGES - 1)}`);
+    }
+  } else {
+    ranges.push("");
+  }
+  slicesAttempted = ranges.filter((range) => range !== "").length;
+
+  const results = await mapLimit(ranges, pageRange ? 1 : CONCURRENCY, (range) => extractRange(range));
+  rawQuestions = results.flat();
+
+  // Last resort: nothing came back from any slice — give the whole file one loose try.
+  if (!rawQuestions.length && ranges.length > 1 && Date.now() - startedAt < DEADLINE_MS - 45_000) {
+    rawQuestions = await extractRange("");
+  }
+
+  if (!anySuccess && firstError) {
+    const message = firstError instanceof Error ? firstError.message : "Gemini extraction failed.";
+    const status =
+      firstError instanceof GeminiBusyError
+        ? 503
+        : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message)
+          ? 401
+          : 502;
+    return NextResponse.json({ error: message, retryable: status === 503, diagnostics: { passes: passLog } }, { status });
   }
 
   const fallbackSession: Session = sessionHint.toLowerCase().includes("2") ? "Session 2" : "Session 1";
@@ -593,10 +605,7 @@ export async function POST(request: Request) {
         const value = cleanText(raw.options?.[key]);
         if (value) options[key] = value;
       }
-      if (Object.keys(options).length < 2) {
-        rejected.badOptions += 1;
-        continue; // reject malformed MCQ
-      }
+      if (Object.keys(options).length < 2) rejected.badOptions += 1;
     }
 
     let resolvedChapter: string = "";
@@ -622,6 +631,14 @@ export async function POST(request: Request) {
     if (!yearDetected) reviewFlags.push("year not printed — set it from the PDF");
     if (!resolvedChapter) reviewFlags.push("chapter not recognised — pick the official chapter");
     if (!answer) reviewFlags.push("no answer in the PDF");
+    if (type === "MCQ" && Object.keys(options).length < 4) {
+      reviewFlags.push(
+        Object.keys(options).length ? "some options missing — copy them from the PDF" : "options missing — copy them from the PDF",
+      );
+    }
+    if (/[,;:]\s*$|[a-z]\s*$/.test(statement) && !/[?.]$/.test(statement)) {
+      reviewFlags.push("statement may be cut off — check it against the PDF");
+    }
     if (requiresDiagram) reviewFlags.push("diagram must be cropped");
     if (!solution) reviewFlags.push("no printed solution");
 
@@ -681,6 +698,21 @@ export async function POST(request: Request) {
   if (mode === "combined" && questions.length) {
     const years = Array.from(new Set(questions.map((q) => q.year))).sort();
     warnings.push(`Combined mode: ${questions.length} questions spanning ${years[0]}–${years[years.length - 1]} (${years.length} distinct years).`);
+  }
+
+  const rangeYield = new Map<string, number>();
+  for (const entry of passLog) {
+    const label = typeof entry.pass === "string" ? entry.pass : "";
+    if (!label.startsWith("pages ")) continue;
+    const range = label.replace("pages ", "").replace(" (retry)", "");
+    const returned = typeof entry.returned === "number" ? entry.returned : 0;
+    rangeYield.set(range, Math.max(rangeYield.get(range) ?? 0, returned));
+  }
+  const emptyRanges = [...rangeYield.entries()].filter(([, count]) => count === 0).map(([range]) => range);
+  if (questions.length && emptyRanges.length) {
+    warnings.push(
+      `Page${emptyRanges.length === 1 ? "" : "s"} ${emptyRanges.join(", ")} came back empty. Put that range in the Pages box and run it again — it is the fastest way to fill the gap.`,
+    );
   }
 
   let emptyReason: string | null = null;
