@@ -16,6 +16,7 @@ Students select chapters from the official 54-unit NTA syllabus, generate target
 | Gemini extraction | Code complete — requires `GEMINI_API_KEY` + outbound network from the server |
 | Google OAuth | Code complete — provider must be enabled in your Supabase project (see §4) |
 | Question bank | **Empty by design** (see §9 Authenticity policy) |
+| Live site | **https://jeepyq-omega.vercel.app** (Vercel project `jeepyq`, hobby plan) |
 
 > The app never seeds invented questions. Every PYQ in the bank must come from an official paper via the Admin Panel.
 
@@ -71,7 +72,8 @@ The app supports **Sign in with Google** and **email magic links** (both via Sup
    - `http://127.0.0.1:3000/**`
    - `https://**.e2b.app/**` (preview sandboxes)
    - `https://*.vercel.app/**`
-   Add your production domain when you deploy.
+   - `https://jeepyq-omega.vercel.app/**` (production site, already added; site URL is set to it)
+   Add any new production domain when you deploy.
 3. Sign-in completes **in the browser** (`/auth/callback` exchanges the PKCE code client-side), so it works behind proxies and CDNs.
 
 ### Guest mode vs. signed-in mode
@@ -223,10 +225,21 @@ middleware.ts
 
 ## 11. Deployment
 
+**Live:** https://jeepyq-omega.vercel.app — Vercel project `jeepyq` (team `yash4941692-9255's projects`), region `iad1`, production target.
+
 1. Push this repo, import it into Vercel (or any Node 20+ host).
 2. Set env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, optional `GEMINI_MODEL`.
 3. Add your production URL to Supabase → Authentication → URL Configuration (site URL + redirect allow list).
 4. Enable the Google provider (§4) and grant admin (§5).
+
+### Releasing new code
+
+Automatic Git deployments are switched **off** on this project (pushes do not build). After pushing a change:
+
+- Vercel → project `jeepyq` → **Deployments** → latest deployment → `⋯` → **Redeploy**, or
+- build a new deployment from the `arena/ce05445b-jee-test-generator` branch with target `production`.
+
+Changing an environment variable also needs a redeploy before serverless functions see the new value.
 
 ### Environment note
 
