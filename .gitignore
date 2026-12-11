@@ -15,3 +15,10 @@ npm-debug.log*
 
 # Local reference PDFs used for extraction debugging (never committed)
 .pdf-samples/
+
+# Scratch files from local debugging (never committed)
+*-tmp.ts
+*-tmp.tsx
+render-tmp.*
+.msg
+.prbody
