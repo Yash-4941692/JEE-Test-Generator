@@ -6,7 +6,7 @@
 | --- | --- |
 | Vercel project | `jeepyq` (team *yash4941692-9255's projects*, hobby, region `iad1`) |
 | Project ID | `prj_wtO9wdKlO2fZdIFD1y5KwgQiz49t` |
-| Production deployment | `dpl_BAUFZic1FmwNPaLGetmN52PR16jp` → **READY** (18/18 routes built) |
+| Production deployment | `dpl_83XsyiqZM2Sy6RnAjbY7jYvr6KHZ` → **READY**, PROMOTED to the alias. The Vercel **Deployments → Current** entry is always the authoritative one. |
 | Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
 | GitHub repo | `Yash-4941692/JEE-Test-Generator` |
 
@@ -83,6 +83,9 @@ shows. Then add `https://your-domain/**` to Supabase → Authentication → **UR
 Redirect URLs** and set **Site URL** to it (or ask me and I'll do it).
 
 ### 7. Future code changes
+Run `npm test` before pushing — it typechecks the app and runs both the markup/engine tests and the
+render tests (the ones that catch literal LaTeX, stray backticks or a stray `$` reaching a student).
+
 Automatic Git deployments are **off** on this project. After a push:
 Vercel → **Deployments** → latest → `⋯` → **Redeploy**. (Or just ask me — I can build the
 deployment from branch `arena/ce05445b-jee-test-generator`.)

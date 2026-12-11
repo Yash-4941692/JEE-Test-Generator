@@ -22,11 +22,12 @@ export type VoteOutcome =
 /**
  * A student's verdict on a worked solution.
  *
- * Nothing is written by the generator. The first student who reads a fresh
- * solution and says it is correct is the one who stores it — everyone after
- * that reads the stored text and votes again. More "not correct" than "correct"
- * votes removes it, and with it every vote, so the next generated solution
- * starts from zero.
+ * `/api/solutions` already stored the text it wrote (status `ai_unverified`), so
+ * this route is normally just a tally: one vote per student, forever. A "correct"
+ * verdict promotes the draft to `ai_confirmed`; more "not correct" than "correct"
+ * votes removes the solution together with every vote, so the next generated
+ * solution starts from zero. The signed-draft branch below stays as the fallback
+ * for the one case where the server could not store what it wrote.
  */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

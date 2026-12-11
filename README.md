@@ -351,4 +351,14 @@ npm run dev        # dev server on 0.0.0.0:3000
 npm run build      # production build (type-checked)
 npm start          # production server
 npm run typecheck  # tsc --noEmit
+npm test           # typecheck + engine tests + render tests
 ```
+
+### Tests that guard what a student sees
+
+| Command | What it proves |
+| --- | --- |
+| `npm run test:engine` | The markup transforms and the engine helpers: chapter-name tolerance, unicode maths, superscripts, backticked LaTeX, undelimited `\begin{aligned}` blocks, difficulty handling. Pure string checks, no DOM. |
+| `npm run test:render` | The same text pushed through the real `MathText` component and inspected as HTML: no KaTeX parse error, no raw `\begin{`, no stray backtick / asterisk / `$`, no broken image, emphasis and italics kept. `tsconfig.render.json` exists only to give this script the `react-jsx` transform the app gets from Next. |
+
+Anything a regression here would show as literal LaTeX on screen is worth a case in these two files.

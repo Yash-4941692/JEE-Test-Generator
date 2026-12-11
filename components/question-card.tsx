@@ -81,10 +81,10 @@ export function QuestionCard({
         )}
       </div>
 
-      <div className="mt-2 text-[11px] muted">
-        {question.chapter}
-        {question.concept_cluster ? ` · ${question.concept_cluster}` : ""}
-      </div>
+      {question.concept_cluster ? (
+        // The chapter is already a badge above; only the concept adds anything here.
+        <div className="mt-2 text-[11px] muted">{question.concept_cluster}</div>
+      ) : null}
 
       <div className="mt-2.5 text-[15px] leading-relaxed">
         <MathText text={question.statement_latex} as="div" />
