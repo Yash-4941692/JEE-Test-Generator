@@ -726,6 +726,26 @@ check(
     (i) => i.code === "broken_math",
   ),
 );
+check(
+  "roman numerals in a match-the-list question are not noise",
+  textIssues(
+    "Match List - I with List - II : List - II (Use) : (i) Anode (ii) Cathode (iii) Converts energy (iv) Does not involve any ion.",
+    words,
+  ).length === 0,
+  issueSummary(textIssues("Match List - I with List - II : (i) Anode (ii) Cathode (iii) Converts (iv) Does not.", words)),
+);
+check(
+  "a comma list of values is not broken punctuation",
+  textIssues("The values are : Al, -1.66, Sc, -2.08, Fe, +0.77, Hg, +0.79 and the arrangement is asked.", words).length === 0,
+  issueSummary(textIssues("The values are : Al, -1.66, Sc, -2.08, Fe, +0.77.", words)),
+);
+check(
+  "technical vocabulary longer than five letters is not judged",
+  textIssues("How long should water be electrolysed so that the oxygen released can burn 27.66 g of diborane?", words).length === 0,
+  issueSummary(textIssues("How long should water be electrolysed so that the oxygen can burn diborane?", words)),
+);
+check("vs is a list marker, not a misprint", textIssues("Choose the representation of titration of benzoic acid vs sodium hydroxide.", words).length === 0);
+
 check("a name is not OCR dust", textIssues("According to Newton, a body of mass 2 kg stays at rest unless a force acts.", words).length === 0);
 check("isReadable mirrors the issues", isReadable(cleanStatement, words) === true && isReadable("eee 2 3", words) === false);
 check(
