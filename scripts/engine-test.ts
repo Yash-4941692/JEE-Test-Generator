@@ -910,5 +910,22 @@ check("a single attempt has no trend", thermo?.delta === null);
 check("a chapter asked but left blank is not scored", calculus?.latest === null && calculus?.points[0] === null);
 check("series lists every chapter once", new Set(series.map((c) => `${c.subject}::${c.chapter}`)).size === series.length);
 
+
+
+check(
+  "units written in mixed case are not noise",
+  textIssues("The volume (in mL) of 0.1 N NaOH required to neutralise 10 mL of phosphinic acid is ____.", words).length === 0,
+  issueSummary(textIssues("The volume (in mL) of 0.1 N NaOH required to neutralise 10 mL of phosphinic acid.", words)),
+);
+check(
+  "a question that opens with its blank is not a junk prefix",
+  textIssues("____ grams of 3-Hydroxy propanal must be dehydrated to produce 7.8 g of acrolein.", words).length === 0,
+  issueSummary(textIssues("____ grams of 3-Hydroxy propanal must be dehydrated.", words)),
+);
+check(
+  "a quoted variable is a variable, not a vowel-less fragment",
+  textIssues("$6.023 \\times 10^{22}$ molecules are present in 10 g of a substance 'x'. The molarity of a solution is asked.", words).length === 0,
+  issueSummary(textIssues("10 g of a substance 'x'. The molarity of a solution is asked.", words)),
+);
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
