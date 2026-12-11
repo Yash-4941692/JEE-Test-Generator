@@ -1,28 +1,30 @@
-# 🚀 Go-live sheet — JEE PYQ Platform (`jeepyq`)
+# 🚀 Go-live sheet — JEE PYQ Platform (`jeepyqs`)
 
-**Live site: https://jeepyq-omega.vercel.app**
+**Live site: https://jeepyqs.vercel.app**
 
 | Thing | Value |
 | --- | --- |
-| Vercel project | `jeepyq` (team *yash4941692-9255's projects*, hobby, region `iad1`) |
+| Vercel project | `jeepyq` (served at `jeepyqs.vercel.app`, team *yash4941692-9255's projects*, hobby, region `iad1`) |
 | Project ID | `prj_wtO9wdKlO2fZdIFD1y5KwgQiz49t` |
 | Production deployment | The newest `main` deployment — Vercel → `jeepyq` → **Deployments**, the entry marked **Current** (auto-promoted on every merge into `main`). |
 | Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
 | GitHub repo | `Yash-4941692/JEE-Test-Generator` |
 
-> `jeepyq.vercel.app` is globally taken by another Vercel account, so Vercel issued the next free
-> variant: **`jeepyq-omega.vercel.app`**. That URL is now the project's production domain.
+> The production domain is **`jeepyqs.vercel.app`** (the plainer `jeepyq.vercel.app` is taken by
+> another Vercel account). The earlier `jeepyq-omega.vercel.app` domain has been removed — links that
+> still point at it will 404, so share the new one.
 
 Already done for you: project created, env vars (`NEXT_PUBLIC_SUPABASE_URL`,
 `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_MODEL`, empty `GEMINI_API_KEY` slot), production deploy,
-Supabase site URL + redirect allow list now include `https://jeepyq-omega.vercel.app/**`.
+Supabase site URL is `https://jeepyqs.vercel.app` and the redirect allow list contains
+`https://jeepyqs.vercel.app/**` (kept in sync with every domain change).
 
 ---
 
 ## Your steps (in order)
 
 ### 1. Open the site
-https://jeepyq-omega.vercel.app — try **Continue as guest** first; everything except cloud sync works
+https://jeepyqs.vercel.app — try **Continue as guest** first; everything except cloud sync works
 with no account.
 
 If a Vercel login wall appears instead of the app:
@@ -39,7 +41,7 @@ Vercel → project `jeepyq` → **Settings → Deployment Protection → Vercel 
 2. **APIs & Services → OAuth consent screen** → *External* → app name, your email, developer email → Save.
    While the app is in *Testing*, add your Gmail under **Test users**.
 3. **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application**
-   - Authorised JavaScript origins: `https://jeepyq-omega.vercel.app`
+   - Authorised JavaScript origins: `https://jeepyqs.vercel.app`
    - Authorised redirect URI (**must match exactly**):
      `https://vrjelxrbuvynpbcjwmcn.supabase.co/auth/v1/callback`
    - Create → copy **Client ID** and **Client secret**.
@@ -99,7 +101,7 @@ To ship a branch build without merging, ask me and I will promote that READY dep
 | --- | --- |
 | Google button → `redirect_uri_mismatch` | Google console redirect must be exactly `https://vrjelxrbuvynpbcjwmcn.supabase.co/auth/v1/callback` |
 | Google button → `provider is not enabled` | Step 3.4 not saved |
-| Sign-in returns to a blank/404 page | Supabase → Auth → URL Configuration must list `https://jeepyq-omega.vercel.app/**` |
+| Sign-in returns to a blank/404 page | Supabase → Auth → URL Configuration must list `https://jeepyqs.vercel.app/**` |
 | `PKCE code verifier not found in storage` | Fixed in `a026240` (the code is now exchanged exactly once). If you still see it, hard-refresh once and sign in again |
 | Admin extract says `GEMINI_API_KEY not configured` | Step 2, then redeploy |
 | `404 … no longer available to new users` | Google retired that model id. The app now falls back automatically; to pin it, set `GEMINI_MODEL` (current default `gemini-3.5-flash`, fallback `gemini-3.5-flash-lite`) and redeploy |

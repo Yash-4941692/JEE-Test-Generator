@@ -16,7 +16,7 @@ Students select chapters from the official 54-unit NTA syllabus, generate target
 | AI worked solutions (student side) | Live — written once, proven against the printed answer key, then kept for every reader; a student votes once and the text is removed only when "not correct" outnumbers "correct" |
 | Google OAuth | Code complete — provider must be enabled in your Supabase project (see §4) |
 | Question bank | **Empty by design** (see §9 Authenticity policy) |
-| Live site | **https://jeepyq-omega.vercel.app** (Vercel project `jeepyq`, hobby plan) |
+| Live site | **https://jeepyqs.vercel.app** (Vercel project `jeepyq`, hobby plan) |
 
 > The app never seeds invented questions. Every PYQ in the bank must come from an official paper via the Admin Panel.
 
@@ -73,7 +73,7 @@ The app supports **Sign in with Google** and **email magic links** (both via Sup
    - `http://127.0.0.1:3000/**`
    - `https://**.e2b.app/**` (preview sandboxes)
    - `https://*.vercel.app/**`
-   - `https://jeepyq-omega.vercel.app/**` (production site, already added; site URL is set to it)
+   - `https://jeepyqs.vercel.app/**` (production site, already added; site URL is set to it)
    Add any new production domain when you deploy.
 3. Sign-in completes **in the browser** (`/auth/callback` exchanges the PKCE code client-side), so it works behind proxies and CDNs.
 
@@ -338,7 +338,7 @@ middleware.ts
 
 ## 11. Deployment
 
-**Live:** https://jeepyq-omega.vercel.app — Vercel project `jeepyq` (team `yash4941692-9255's projects`), region `iad1`, production target.
+**Live:** https://jeepyqs.vercel.app — Vercel project `jeepyq` (team `yash4941692-9255's projects`), region `iad1`, production target.
 
 1. Push this repo, import it into Vercel (or any Node 20+ host).
 2. Set env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `SOLUTION_TOKEN_SECRET` (must equal `public.app_config.solution_token`), optional `GEMINI_MODEL`.
@@ -351,7 +351,7 @@ The Vercel project is connected to GitHub, so deployments follow the branches:
 
 - a push to a working branch builds a **preview** deployment (never the live site);
 - a merge into **`main`** builds and **promotes** a production deployment automatically — that is how
-  `jeepyq-omega.vercel.app` gets updated (verified: the merge of PR #2 deployed itself);
+  `jeepyqs.vercel.app` gets updated (verified: the merge of PR #2 deployed itself);
 - to ship a branch build without merging, promote that READY deployment to `production` explicitly.
 
 Run `npm test` before pushing, and check the deployed build once it is READY.
