@@ -9,6 +9,17 @@ import {
 import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections";
 import { activityCounts, filterActivity, mergeActivity, paperEntry, attemptEntry } from "../lib/activity";
 import {
+  FEEDBACK_KINDS,
+  FEEDBACK_STATUSES,
+  FEEDBACK_STATUS_LABEL,
+  feedbackCounts,
+  isOpenStatus,
+  kindLabel,
+  sortFeedback,
+  type FeedbackEntry,
+  type FeedbackStatus,
+} from "../lib/feedback";
+import {
   chosenYears,
   excludedYears,
   isAllYears,
@@ -608,6 +619,60 @@ check("filter counts match the list", (() => {
   const counts = activityCounts(feed);
   return counts.all === 3 && counts.paper === 2 && counts.mock === 1;
 })(), activityCounts(feed));
+
+// --- feedback: the four kinds, the five triage states, the inbox counts ---
+check("there are exactly five triage states", FEEDBACK_STATUSES.join(",") === "new,in_progress,done,unresolved,not_required", FEEDBACK_STATUSES.join(","));
+check("every state has a label", FEEDBACK_STATUSES.every((s) => (FEEDBACK_STATUS_LABEL[s] ?? "").length > 0));
+check("labels read the way the owner asked", (() => {
+  const labels = FEEDBACK_STATUSES.map((s) => FEEDBACK_STATUS_LABEL[s]);
+  return labels.includes("On it") && labels.includes("Done") && labels.includes("Unresolved") && labels.includes("Not required");
+})(), FEEDBACK_STATUSES.map((s) => FEEDBACK_STATUS_LABEL[s]).join(" / "));
+check("open states are the ones still needing work", (() => {
+  const open = FEEDBACK_STATUSES.filter((s) => isOpenStatus(s));
+  return open.join(",") === "new,in_progress,unresolved" && !isOpenStatus("done") && !isOpenStatus("not_required");
+})(), FEEDBACK_STATUSES.filter((s) => isOpenStatus(s)).join(","));
+check("four kinds of report, all labelled", (() => {
+  const ids = FEEDBACK_KINDS.map((k) => k.id);
+  return ids.join(",") === "improvement,bug,content,other" && FEEDBACK_KINDS.every((k) => k.label && k.hint);
+})(), FEEDBACK_KINDS.map((k) => k.id).join(","));
+check("a kind without a label falls back instead of showing undefined", kindLabel("nonsense" as never) === "Feedback");
+
+const feedbackAt = (id: string, status: FeedbackStatus, created_at: string): FeedbackEntry => ({
+  id,
+  user_id: null,
+  email: null,
+  name: null,
+  kind: "bug",
+  message: "The print button does nothing on iOS.",
+  page: "/paper/x",
+  status,
+  admin_note: null,
+  created_at,
+  updated_at: created_at,
+});
+
+const inbox = [
+  feedbackAt("f1", "new", "2026-12-01T10:00:00.000Z"),
+  feedbackAt("f2", "done", "2026-12-05T10:00:00.000Z"),
+  feedbackAt("f3", "in_progress", "2026-12-03T10:00:00.000Z"),
+  feedbackAt("f4", "not_required", "2026-12-02T10:00:00.000Z"),
+  feedbackAt("f5", "unresolved", "2026-12-06T10:00:00.000Z"),
+];
+check("inbox counts add up to the total", (() => {
+  const counts = feedbackCounts(inbox);
+  const sum = FEEDBACK_STATUSES.reduce((n, s) => n + counts[s], 0);
+  return counts.all === 5 && sum === 5 && counts.done === 1 && counts.not_required === 1;
+})(), feedbackCounts(inbox));
+check("an empty inbox has zero in every state, not NaN", (() => {
+  const counts = feedbackCounts([]);
+  return counts.all === 0 && FEEDBACK_STATUSES.every((s) => counts[s] === 0);
+})());
+check("newest report is first", sortFeedback(inbox).map((e) => e.id).join(",") === "f5,f2,f3,f4,f1", sortFeedback(inbox).map((e) => e.id).join(","));
+check("sorting does not mutate the list it is given", (() => {
+  const input = [...inbox];
+  sortFeedback(input);
+  return input.map((e) => e.id).join(",") === inbox.map((e) => e.id).join(",");
+})());
 
 // --- display markup: backticks, *italics* and Unicode maths become real formulas ---
 const messy =

@@ -253,7 +253,7 @@ image syntax is stripped, so a solution can never show a broken picture.
 ## 7. Database
 
 Migrations (all applied to the project above):
-`0001_init.sql` (schema, RLS, views, storage), `0002_admin_allowlist_and_display_name.sql` (email-based admins, display names), `0003_profile_insert_hardening.sql`, `0004_solution_status.sql`, `0005_solution_votes.sql` (student votes on AI solutions, tally and automatic removal), `0006_solution_drafts.sql` (verified drafts stored on write, one vote per student).
+`0001_init.sql` (schema, RLS, views, storage), `0002_admin_allowlist_and_display_name.sql` (email-based admins, display names), `0003_profile_insert_hardening.sql`, `0004_solution_status.sql`, `0005_solution_votes.sql` (student votes on AI solutions, tally and automatic removal), `0006_solution_drafts.sql` (verified drafts stored on write, one vote per student), `0007_profiles_email.sql`, `0008_chapter_year_counts.sql` (year filter), `0009_feedback.sql` (feedback and issue reports, plus admin triage).
 
 ### Tables
 
@@ -264,6 +264,7 @@ Migrations (all applied to the project above):
 | `active_mocks` | in-progress CBT autosave | own row only |
 | `mock_attempts` | completed attempts | own rows only |
 | `generated_papers` | saved papers (question IDs) | own rows only |
+| `feedback` | improvement ideas, bugs, question issues sent by anyone | **public INSERT** (guests allowed; `user_id` must be your own or null); own rows readable when signed in; admins read/update all |
 
 Views (security invoker): `chapter_question_counts`, `concept_cluster_counts`.
 
@@ -294,9 +295,12 @@ Bucket `question-diagrams`: public read, 5 MB limit, `image/webp|png|jpeg`; inse
   - **Attempts are compared, never merged.** Every mock is its own exam: the chapter table has one column per mock with *correct / attempted* inside that mock only, plus a ▲/▼ trend against the previous mock that asked the same chapter; the subject panel compares the latest mock with the one before it; “weakest chapter” and “accuracy” describe your latest mock, not a blend of all of them. History is kept in full — it is just never added together.
   - **Deleting a paper** — *Delete* on any generated paper removes the saved paper (the questions stay in the bank).
   - **Deleting an attempt** — the trash button in attempt history, or *Delete* on the report itself, removes that one attempt (score, chapter figures, question review) after a confirmation. Cloud rows are limited to your own by RLS and an explicit `user_id` filter; guest attempts are removed from this browser.
+- **Feedback & issue reports** (`/feedback`, also in the sidebar) — four kinds (improvement idea, bug, question/answer issue, anything else), a message, and the page you were on. Available **without an account**, because the person who notices a broken question is usually mid-paper and not signed in. Signed-in senders see each report's status below the form; guest reports are send-only and the page says so.
 - **Coverage & Frequency** — 2002–2026 year × session matrix, per-chapter availability for every chapter, and evidence-backed recurring concept clusters (with the exact years they appeared).
 
 ### Admin
+
+**Feedback inbox** at the top of the panel: every report anyone sent, newest first, with the report kind, message, page, sender (or *Guest*), and five triage states — *New*, *On it*, *Done*, *Unresolved*, *Not required* — changed with one tap. **Open** is the default filter, so the first thing the owner sees is what still needs them; each state has its own count.
 
 Bulk JSON import with per-row validation, manual add/edit/delete, dedupe-by-ID publishing, diagram upload to Supabase Storage, question-bank search/filter/pagination, and **inline difficulty retagging** (Easy / Moderate / Hard) per row.
 

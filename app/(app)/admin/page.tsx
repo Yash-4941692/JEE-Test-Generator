@@ -1,5 +1,6 @@
 "use client";
 
+import { FeedbackInbox } from "@/components/admin/feedback-inbox";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
@@ -139,6 +140,8 @@ export default function AdminPage() {
           <Icon name="shield" size={11} /> Bulk JSON · Manual entry
         </span>
       </div>
+
+      <FeedbackInbox />
 
       <div className="grid gap-3 sm:grid-cols-3">
         <Stat label="Published PYQs" value={stats ? stats.total.toLocaleString("en-IN") : "—"} hint="Visible to all students" icon="database" tone="brand" />
