@@ -16,6 +16,7 @@ export type VoteOutcome =
   | "unsaveable" // we could not prove the text came from us, so nothing was stored
   | "conflict" // another solution is stored for this question
   | "no_solution" // the stored solution has already been removed
+  | "already_voted" // this student has already had their say on this solution
   | "missing"; // the question no longer exists
 
 /**
@@ -94,7 +95,9 @@ export async function POST(request: Request) {
         ? "no_solution"
         : tally.status === "missing"
           ? "missing"
-          : "kept";
+          : tally.status === "already_voted"
+            ? "already_voted"
+            : "kept";
 
   return answer(outcome, { correct: Number(tally.correct ?? 0), wrong: Number(tally.wrong ?? 0) });
 }

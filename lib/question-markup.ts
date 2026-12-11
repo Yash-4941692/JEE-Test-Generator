@@ -253,6 +253,17 @@ function mathifyUnicodeRuns(text: string): string {
   return out;
 }
 
+/**
+ * A model can emit an alignment block without the `$$` around it
+ * ("Substituting: \\begin{aligned} … \\end{aligned}"), which then prints as raw
+ * LaTeX. Environments are always maths, so wrap the whole block.
+ */
+const ENVIRONMENT_RE = /\\begin\{([a-zA-Z*]+)\}[\s\S]*?\\end\{\1\}/g;
+
+function wrapEnvironments(text: string): string {
+  return text.replace(ENVIRONMENT_RE, (match) => `$$${match}$$`);
+}
+
 function mapProse(text: string, fn: (chunk: string) => string): string {
   const re = new RegExp(MATH_SPAN_RE.source, "g");
   let out = "";
@@ -268,8 +279,11 @@ function mapProse(text: string, fn: (chunk: string) => string): string {
 }
 
 function normalizeInline(text: string): string {
+  // \begin{aligned} … \end{aligned} without delimiters becomes display maths.
+  let out = mapProse(text, wrapEnvironments);
+
   // `…` — LaTeX in backticks becomes inline maths, other code spans lose the ticks.
-  let out = mapProse(text, (chunk) =>
+  out = mapProse(out, (chunk) =>
     chunk.replace(/`([^`\n]+)`/g, (_match, inner: string) => {
       const body = inner.trim();
       if (!body) return "";

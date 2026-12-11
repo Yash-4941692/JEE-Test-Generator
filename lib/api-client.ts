@@ -183,6 +183,8 @@ export type AiSolutionItem = {
   official?: boolean;
   /** Proof that freshly written text came from our server, shown next to the vote buttons. */
   signature?: string;
+  /** Stored and confirmed by a student (status ai_confirmed). */
+  confirmed?: boolean;
   /** What this student said about the stored solution last time. */
   your_verdict?: "correct" | "wrong";
 };
@@ -195,6 +197,7 @@ export type SolutionVoteOutcome =
   | "unsaveable"
   | "conflict"
   | "no_solution"
+  | "already_voted"
   | "missing";
 
 export type SolutionVoteResult = {

@@ -56,6 +56,8 @@ function feedbackCopy(outcome: SolutionVoteOutcome | "error", verdict: Verdict):
       return "Thank you — another student has just saved a solution for this question. Reopen it to read theirs.";
     case "no_solution":
       return "Thank you — this solution has since been removed.";
+    case "already_voted":
+      return "Thank you — you have already had your say on this solution. It only changes when other students disagree.";
     case "missing":
       return "Thank you — that question is no longer in the bank.";
     default:
@@ -82,6 +84,7 @@ export function AiSolution({
   );
   const [attempt, setAttempt] = useState(0);
   const [myVote, setMyVote] = useState<Verdict | null>(null);
+  const [locked, setLocked] = useState(false);
   const [voting, setVoting] = useState<Verdict | null>(null);
   const [feedback, setFeedback] = useState<{ outcome: SolutionVoteOutcome | "error"; verdict: Verdict } | null>(null);
   const [removed, setRemoved] = useState(false);
@@ -112,7 +115,10 @@ export function AiSolution({
         const found = items.find((entry) => entry.id === questionId);
         if (found) {
           setItem(found);
-          if (found.your_verdict) setMyVote(found.your_verdict);
+          if (found.your_verdict) {
+            setMyVote(found.your_verdict);
+            setLocked(true);
+          }
           if (found.status === "unavailable") {
             // A stored solution that was removed by the vote since this page
             // loaded must not stay on screen — the votes are the reason it went.
@@ -166,7 +172,9 @@ export function AiSolution({
           signature: fresh ? item?.signature : undefined,
         });
         if (!alive.current) return;
+        // One vote per student per solution: the buttons never come back.
         setMyVote(verdict);
+        setLocked(true);
         setTally(result.correct || result.wrong ? { correct: result.correct, wrong: result.wrong } : null);
         setFeedback({ outcome: result.outcome, verdict });
         if (result.outcome === "deleted" || result.outcome === "no_solution") setRemoved(true);
@@ -228,6 +236,8 @@ export function AiSolution({
   const text = item?.solution_latex ?? initialSolution ?? "";
   const stored = item?.status === "cached";
   const official = Boolean(item?.official ?? initialOfficial);
+  const confirmed = Boolean(item?.confirmed);
+  const voted = locked || myVote !== null;
 
   if (removed) {
     return (
@@ -250,9 +260,13 @@ export function AiSolution({
       ) : (
         <>
           <p className="flex items-center gap-1 text-[10px] muted">
-            {stored ? (
+            {stored && confirmed ? (
               <>
                 <Icon name="check" size={10} /> Saved solution · confirmed by a student, checked against the answer key
+              </>
+            ) : stored ? (
+              <>
+                <Icon name="sparkles" size={10} /> Saved solution · written and checked against the official answer key
               </>
             ) : (
               <>
@@ -262,51 +276,58 @@ export function AiSolution({
           </p>
 
           {user ? (
-            <div className="rounded-lg border p-2.5" style={{ borderColor: "var(--border)" }}>
-              <p className="text-xs font-medium">Is this solution correct?</p>
-              <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className={myVote === "correct" ? "btn btn-sm" : "btn btn-ghost btn-sm"}
-                  style={
-                    myVote === "correct"
-                      ? { backgroundColor: "var(--success)", borderColor: "var(--success)", color: "#fff" }
-                      : undefined
-                  }
-                  disabled={Boolean(voting)}
-                  aria-pressed={myVote === "correct"}
-                  onClick={() => void cast("correct")}
+            voted ? (
+              <div
+                className="flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-2"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-medium"
+                  style={{ color: myVote === "correct" ? "var(--success)" : "var(--danger)" }}
                 >
-                  {voting === "correct" ? <Spinner size={12} /> : <Icon name="check" size={13} />} Correct
-                </button>
-                <button
-                  type="button"
-                  className={myVote === "wrong" ? "btn btn-sm" : "btn btn-ghost btn-sm"}
-                  style={
-                    myVote === "wrong"
-                      ? { backgroundColor: "var(--danger)", borderColor: "var(--danger)", color: "#fff" }
-                      : undefined
-                  }
-                  disabled={Boolean(voting)}
-                  aria-pressed={myVote === "wrong"}
-                  onClick={() => void cast("wrong")}
-                >
-                  {voting === "wrong" ? <Spinner size={12} /> : <Icon name="x" size={13} />} Not correct
-                </button>
+                  <Icon name={myVote === "correct" ? "check" : "x"} size={12} />
+                  You marked this {myVote === "correct" ? "correct" : "not correct"}
+                </span>
                 {tally && (tally.correct > 0 || tally.wrong > 0) ? (
                   <span className="text-[10px] muted">
                     {tally.correct} correct · {tally.wrong} not correct
                   </span>
                 ) : null}
+                <p className="w-full text-[10px] muted" aria-live="polite">
+                  {feedback
+                    ? feedbackCopy(feedback.outcome, feedback.verdict)
+                    : "Thank you — your verdict is recorded. It cannot be changed; the solution is removed only when more students say it is wrong than right."}
+                </p>
               </div>
-              <p className="mt-1.5 text-[10px] muted" aria-live="polite">
-                {feedback
-                  ? feedbackCopy(feedback.outcome, feedback.verdict)
-                  : stored
-                    ? "Saying it is wrong counts too: a solution is removed once more students say it is wrong than right."
-                    : "Say it is correct and this solution is saved for every student who opens this question next."}
-              </p>
-            </div>
+            ) : (
+              <div className="rounded-lg border p-2.5" style={{ borderColor: "var(--border)" }}>
+                <p className="text-xs font-medium">Is this solution correct?</p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={Boolean(voting)}
+                    onClick={() => void cast("correct")}
+                  >
+                    {voting === "correct" ? <Spinner size={12} /> : <Icon name="check" size={13} />} Correct
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={Boolean(voting)}
+                    onClick={() => void cast("wrong")}
+                  >
+                    {voting === "wrong" ? <Spinner size={12} /> : <Icon name="x" size={13} />} Not correct
+                  </button>
+                  <span className="text-[10px] muted">One vote per student — it cannot be changed afterwards.</span>
+                </div>
+                <p className="mt-1.5 text-[10px] muted" aria-live="polite">
+                  {feedback
+                    ? feedbackCopy(feedback.outcome, feedback.verdict)
+                    : "Saying it is wrong counts too: a solution is removed once more students say it is wrong than right."}
+                </p>
+              </div>
+            )
           ) : (
             <p className="text-[10px] muted">Sign in to say whether this solution is correct.</p>
           )}

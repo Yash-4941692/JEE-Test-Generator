@@ -13,7 +13,7 @@ Students select chapters from the official 54-unit NTA syllabus, generate target
 | Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
 | Schema, RLS, views, storage bucket | **Applied** — see `supabase/migrations/0001_init.sql` |
 | Next.js app | Complete, `npm run build` passes |
-| AI worked solutions (student side) | Live — written on click, proven against the printed answer key, then kept only if a student confirms it |
+| AI worked solutions (student side) | Live — written once, proven against the printed answer key, then kept for every reader; a student votes once and the text is removed only when "not correct" outnumbers "correct" |
 | Google OAuth | Code complete — provider must be enabled in your Supabase project (see §4) |
 | Question bank | **Empty by design** (see §9 Authenticity policy) |
 | Live site | **https://jeepyq-omega.vercel.app** (Vercel project `jeepyq`, hobby plan) |
@@ -165,7 +165,7 @@ answers are revealed (post-submission report), and only when they expand it — 
 
 Flow behind `POST /api/solutions` (bearer JWT, ≤ 3 ids per call):
 
-1. **Cached first.** If the question already carries a verified AI solution, it is returned instantly and
+1. **Cached first.** If the question already carries a written AI solution, it is returned instantly and
    no model is called. The second student pays nothing.
 2. **Write.** The model returns `{solution_latex, final_answer}`, with a strict prompt: KaTeX only
    (`$…$` / `$$…$$`, `\frac`, `\sqrt`, `\begin{aligned}`), no Markdown, no `\ce`, no `\tag`.
@@ -178,23 +178,28 @@ Flow behind `POST /api/solutions` (bearer JWT, ≤ 3 ids per call):
 5. **One corrective retry.** If it still disagrees, the model is told exactly what the printed key says and
    redoes the working. If it *still* disagrees, the solution is **withheld** (`unavailable`) and the student
    sees the official answer with a calm note — never a wrong worked solution.
-6. **Nothing is stored yet.** The text goes to the student with a signature (HMAC of question id + text,
-   server secret). `POST /api/solutions/vote` is the only thing that can write it.
+6. **Store.** The verified text is written once through `store_solution_draft` (server secret, status
+   `ai_unverified`) and handed to the student; every later reader gets that same text back. If storage is
+   unavailable the text still travels with an HMAC signature so a "Correct" click can store it later.
 
-#### Student confirmation (the only way a solution is stored)
+#### Saving and student confirmation
+
+A verified solution is **stored as soon as it is written** (`store_solution_draft`, status
+`ai_unverified`). Closing the panel and opening it again therefore shows exactly the same working — the
+model is never asked twice for the same question. Only "not correct" votes outnumbering "correct" votes
+takes a solution away, so a question nobody has judged stays saved.
 
 Under every solution the student gets **Correct** and **Not correct**, and both answers are thanked.
 
-| Click | What happens |
+| What the student does | What happens |
 | --- | --- |
-| **Correct** on a freshly written solution | `confirm_solution()` stores it with `solution_status = ai_confirmed` and records one correct vote for that student. From then on every reader is served this text instantly. |
-| **Not correct** on a freshly written solution | Nothing is stored. The next student gets a freshly written solution. |
-| **Correct** / **Not correct** on a stored solution | One vote per student (voting again replaces it, never adds). The solution is deleted — and every vote with it — only when *not correct* votes outnumber *correct* votes. The next student then starts from a fresh generation with a clean tally. |
+| **Correct** | One correct vote; a `ai_unverified` draft is promoted to `ai_confirmed` and the panel thanks the student. |
+| **Not correct** | One wrong vote. The solution is deleted — with every vote — only once *not correct* outnumbers *correct*, so a lone objection never erases the work; the next reader then gets a fresh generation. |
+| **Nothing** | The solution stays stored and unjudged (`ai_unverified`); the next reader is served it without another model call. |
+| **Anything, a second time** | Refused (`already_voted`). One student has one verdict per solution, so the buttons disappear after the first tap. |
 
-The vote route refuses text it cannot prove it wrote (signature mismatch, or a draft that fails the format
-gate), and `confirm_solution` refuses to overwrite a stored or official solution, so a student click can never
-replace the printed one. `solution_votes` is readable only by its own author; writes go through
-`SECURITY DEFINER` functions that read `auth.uid()`, so no one can vote more than once or edit someone else's vote.
+Every write still goes through a `SECURITY DEFINER` function; `store_solution_draft` needs the server
+secret (so a browser cannot plant a solution), and neither function can overwrite an official solution.
 
 On the client, a student never sees a provider error or "AI busy": retries happen silently behind a small
 queue (two requests at a time), and the worst case is a quiet "open this again in a moment". KaTeX is rendered
@@ -234,7 +239,7 @@ image syntax is stripped, so a solution can never show a broken picture.
 ## 7. Database
 
 Migrations (all applied to the project above):
-`0001_init.sql` (schema, RLS, views, storage), `0002_admin_allowlist_and_display_name.sql` (email-based admins, display names), `0003_profile_insert_hardening.sql`, `0004_solution_status.sql`, `0005_solution_votes.sql` (student confirmation of AI solutions, vote tally and automatic removal).
+`0001_init.sql` (schema, RLS, views, storage), `0002_admin_allowlist_and_display_name.sql` (email-based admins, display names), `0003_profile_insert_hardening.sql`, `0004_solution_status.sql`, `0005_solution_votes.sql` (student votes on AI solutions, tally and automatic removal), `0006_solution_drafts.sql` (verified drafts stored on write, one vote per student).
 
 ### Tables
 
@@ -296,8 +301,8 @@ app/
     dashboard/  chapters/  generate/  paper/[id]/
     mock/  mock/run/  mock/report/[id]/  performance/  analytics/  admin/
   api/admin/publish/         validated upsert, dedupe by ID (Bulk JSON + manual)
-  api/solutions/             on-demand AI solution, answer-key verified, not yet stored
-  api/solutions/vote/        student verdict: stores a confirmed solution, or removes a rejected one
+  api/solutions/             on-demand AI solution, answer-key verified, then stored as a draft
+  api/solutions/vote/        student verdict: confirms a draft, or removes a rejected one (one vote per student)
   auth/callback/             browser-side PKCE / OTP completion
   login/  page.tsx (landing)  layout.tsx  globals.css
 components/
@@ -334,7 +339,7 @@ Changing an environment variable also needs a redeploy before serverless functio
 
 ### Environment note
 
-The browser talks to Supabase directly (RLS-protected), so students/admins work behind any proxy. AI worked solutions additionally need the *server* to reach `*.supabase.co` and `generativelanguage.googleapis.com`; if outbound traffic is blocked the student just sees the official answer and a quiet retry note, and the rest of the app keeps working. Without `SOLUTION_TOKEN_SECRET` solutions still render but a "Correct" click cannot store them (the server cannot
+The browser talks to Supabase directly (RLS-protected), so students/admins work behind any proxy. AI worked solutions additionally need the *server* to reach `*.supabase.co` and `generativelanguage.googleapis.com`; if outbound traffic is blocked the student just sees the official answer and a quiet retry note, and the rest of the app keeps working. Without `SOLUTION_TOKEN_SECRET` solutions still render but are not kept between visits and a "Correct" click cannot store them (the server cannot
 sign the text, so it refuses to save it and thanks the student anyway).
 
 ---

@@ -34,6 +34,8 @@ export interface GeneratedSolution {
   official?: boolean;
   /** Set on freshly written text so the student's "correct" click can store it. */
   signature?: string;
+  /** A stored, non-official solution that a student has confirmed. */
+  confirmed?: boolean;
   /** What this student said about the stored solution last time, if anything. */
   your_verdict?: "correct" | "wrong";
 }
@@ -217,6 +219,7 @@ async function buildSolution(q: SourceQuestion): Promise<GeneratedSolution> {
       solution_latex: cached,
       note: "",
       official: q.solution_status === "official",
+      confirmed: q.solution_status === "ai_confirmed",
     };
   }
 
@@ -296,12 +299,41 @@ export async function POST(request: Request) {
     for (const q of rows) {
       const result = await buildSolution(q);
 
-      // Nothing is written to the database here. A solution becomes the
-      // question's solution only after a student reads it and says it is
-      // correct (see /api/solutions/vote), so the signature travels with the
-      // text and proves on the way back that it is the draft we wrote.
+      // Keep the verified solution. Storing it here is what stops a reopened
+      // question from writing a brand-new solution: the next reader is served
+      // this text (status 'ai_unverified' until someone confirms it), and the
+      // only thing that removes it is "not correct" outnumbering "correct".
       if (result.status === "ai_verified" && secret) {
-        result.signature = signSolution(q.id, result.solution_latex, secret);
+        const { data: storeOutcome, error: storeError } = await auth.client.rpc("store_solution_draft", {
+          p_id: q.id,
+          p_solution: result.solution_latex,
+          p_token: secret,
+        });
+        const outcome = String(storeOutcome ?? "");
+        if (!storeError && (outcome === "stored" || outcome === "exists")) {
+          result.status = "cached";
+          result.official = false;
+          result.confirmed = false;
+        } else if (!storeError && outcome === "conflict") {
+          // Another reader stored a different solution while this one was being
+          // written. Show theirs so two students never read two different texts.
+          const { data: current } = await auth.client
+            .from("questions")
+            .select("solution_latex,solution_status")
+            .eq("id", q.id)
+            .maybeSingle();
+          const text = String(current?.solution_latex ?? "").trim();
+          if (text) {
+            result.status = "cached";
+            result.solution_latex = text;
+            result.official = current?.solution_status === "official";
+            result.confirmed = current?.solution_status === "ai_confirmed";
+          }
+        } else {
+          // Storage unavailable: fall back to the signed-draft flow so a student
+          // can still confirm what we wrote.
+          result.signature = signSolution(q.id, result.solution_latex, secret);
+        }
       }
 
       items.push(result);

@@ -328,6 +328,17 @@ check("plain prose is untouched", normalizeMarkup("NaCl dissolves in water. (a) 
 check("numbers alone are not turned into maths", normalizeMarkup("The answer is 42.") === "The answer is 42.");
 check("empty input is safe", normalizeMarkup("") === "");
 check("stray backtick is dropped", normalizeMarkup("see `here") === "see here");
+const aligned =
+  "Substituting the dimensional formulas of each quantity: \\begin{aligned} \\left[\\frac{dQ}{dt}\\right] &= \\mathrm{ML^2T^{-3}} \\\\ [x] &= \\mathrm{L} \\end{aligned} Substituting these dimensions:";
+const wrapped = normalizeMarkup(aligned);
+check("a bare aligned block becomes display maths", wrapped.includes("$$\\begin{aligned}"), wrapped);
+check("the sentences around it stay text", wrapped.startsWith("Substituting the dimensional formulas"), wrapped);
+check("one block, not two", (wrapped.match(/\$\$/g) ?? []).length === 2, wrapped);
+check(
+  "an already-delimited block is left alone",
+  normalizeMarkup("$$\\begin{aligned} a &= b \\end{aligned}$$") === "$$\\begin{aligned} a &= b \\end{aligned}$$",
+);
+
 check("units in a formula keep their exponent", normalizeMarkup("area 4 m²") === "area $4 m^{2}$");
 check("a comparison joins the numbers around it", normalizeMarkup("2:3 ≤ 1 × 10⁶") === "$2:3 \\le  1 \\times  10^{6}$");
 check("a word before a formula is not swallowed", normalizeMarkup("boils at 100°C") === "boils at $100^{\\circ}\\mathrm{C}$");
