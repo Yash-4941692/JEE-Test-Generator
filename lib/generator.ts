@@ -25,8 +25,11 @@ export interface PoolQuestion {
 export interface GenerateRequest {
   pool: PoolQuestion[];
   subjects: Subject[];
-  /** total question count across all subjects */
+  /** total question count across all subjects (ignored when mcq/numerical are given) */
   count: number;
+  /** explicit mix: how many MCQs and how many integer-type questions */
+  mcq?: number;
+  numerical?: number;
   mode: PaperMode;
   /** map of `Subject::Chapter` -> accuracy percent (0-100) */
   chapterAccuracy?: Record<string, { accuracy: number; attempts: number }>;
@@ -218,13 +221,36 @@ export interface GeneratedSelection {
 
 export function generatePaper(req: GenerateRequest): GeneratedSelection {
   const rand = mulberry32(req.seed ?? Math.floor(Math.random() * 1_000_000));
-  const perSubjectCounts = distributeCount(req.count, req.subjects);
+  const typed = req.mcq !== undefined || req.numerical !== undefined;
+  const requested = typed ? Math.max(0, (req.mcq ?? 0) + (req.numerical ?? 0)) : req.count;
+
+  const perSubjectCounts = typed ? {} : distributeCount(req.count, req.subjects);
+  const mcqPerSubject = typed ? distributeCount(req.mcq ?? 0, req.subjects) : {};
+  const numericalPerSubject = typed ? distributeCount(req.numerical ?? 0, req.subjects) : {};
+
   const out: PoolQuestion[] = [];
 
   for (const subject of req.subjects) {
     const subjectPool = req.pool.filter((q) => q.subject === subject);
-    const want = perSubjectCounts[subject] ?? 0;
-    out.push(...selectQuestions(subjectPool, want, req.mode, { chapterAccuracy: req.chapterAccuracy, rand }));
+    const opts = { chapterAccuracy: req.chapterAccuracy, rand };
+
+    if (typed) {
+      // Each section keeps its own MCQ block and integer block, the way the
+      // real JEE Main paper is laid out.
+      out.push(
+        ...selectQuestions(subjectPool.filter((q) => q.type === "MCQ"), mcqPerSubject[subject] ?? 0, req.mode, opts),
+      );
+      out.push(
+        ...selectQuestions(
+          subjectPool.filter((q) => q.type === "NUMERICAL"),
+          numericalPerSubject[subject] ?? 0,
+          req.mode,
+          opts,
+        ),
+      );
+    } else {
+      out.push(...selectQuestions(subjectPool, perSubjectCounts[subject] ?? 0, req.mode, opts));
+    }
   }
 
   const perSubject: Record<string, number> = {};
@@ -232,11 +258,28 @@ export function generatePaper(req: GenerateRequest): GeneratedSelection {
 
   return {
     questions: out,
-    requested: req.count,
+    requested,
     delivered: out.length,
     perSubject,
-    shortfall: Math.max(0, req.count - out.length),
+    shortfall: Math.max(0, requested - out.length),
   };
+}
+
+/** Per-subject, per-type availability for a set of chapter keys. */
+export function typeAvailability(
+  counts: Array<{ subject: string; chapter: string; mcq: number; numerical: number }>,
+  selectedKeys: string[],
+): Record<string, { mcq: number; numerical: number }> {
+  const out: Record<string, { mcq: number; numerical: number }> = {};
+  const keys = new Set(selectedKeys);
+  for (const row of counts) {
+    if (!keys.has(`${row.subject}::${row.chapter}`)) continue;
+    const entry = out[row.subject] ?? { mcq: 0, numerical: 0 };
+    entry.mcq += row.mcq;
+    entry.numerical += row.numerical;
+    out[row.subject] = entry;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

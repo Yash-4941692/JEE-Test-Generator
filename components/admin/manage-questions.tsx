@@ -5,7 +5,7 @@ import { adminSearchQuestions } from "@/lib/data";
 import { publishQuestions } from "@/lib/api-client";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { SUBJECT_ORDER } from "@/lib/syllabus";
-import type { Question, Subject } from "@/lib/types";
+import type { Difficulty, Question, Subject } from "@/lib/types";
 import { Icon } from "@/components/icons";
 import { ConfirmModal, Modal, Notice, SectionHeader, Spinner, SubjectDot } from "@/components/ui";
 import { QuestionForm, type QuestionFormSeed } from "./question-form";
@@ -28,6 +28,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
   const [deleteTarget, setDeleteTarget] = useState<Question | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [savingDifficulty, setSavingDifficulty] = useState<string | null>(null);
 
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -104,6 +105,30 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
       );
     } finally {
       setImporting(false);
+    }
+  }
+
+  /**
+   * Difficulty is edited in place: an imported bank often arrives with one
+   * value everywhere (usually "Medium" → Moderate), and retagging ten rows
+   * should not mean ten round-trips through the full edit form.
+   */
+  async function updateDifficulty(id: string, next: Difficulty) {
+    const previous = rows;
+    setSavingDifficulty(id);
+    setRows((current) => current.map((q) => (q.id === id ? { ...q, difficulty: next } : q)));
+    try {
+      const { error: updateError } = await supabaseBrowser()
+        .from("questions")
+        .update({ difficulty: next })
+        .eq("id", id);
+      if (updateError) throw new Error(updateError.message);
+      setToast(`Difficulty set to ${next}`);
+    } catch (e) {
+      setRows(previous);
+      setError(e instanceof Error ? e.message : "Could not update the difficulty.");
+    } finally {
+      setSavingDifficulty(null);
     }
   }
 
@@ -189,9 +214,25 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
                   </td>
                   <td><span className="badge">{q.type}</span></td>
                   <td>
-                    <span className={q.difficulty === "Hard" ? "badge badge-danger" : q.difficulty === "Easy" ? "badge badge-success" : "badge badge-warn"}>
-                      {q.difficulty}
-                    </span>
+                    <select
+                      className="select w-auto py-1 text-[11px]"
+                      value={q.difficulty}
+                      disabled={savingDifficulty === q.id}
+                      onChange={(e) => void updateDifficulty(q.id, e.target.value as Difficulty)}
+                      title="Change difficulty"
+                      style={{
+                        color:
+                          q.difficulty === "Hard"
+                            ? "var(--danger)"
+                            : q.difficulty === "Easy"
+                              ? "var(--success)"
+                              : "var(--warn)",
+                      }}
+                    >
+                      <option value="Easy">Easy</option>
+                      <option value="Moderate">Moderate</option>
+                      <option value="Hard">Hard</option>
+                    </select>
                   </td>
                   <td className="font-mono text-xs">{q.correct_answer}</td>
                   <td>
@@ -290,6 +331,8 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
           )}
           <p className="text-xs muted">
             Required fields: <code>year, session, subject, chapter, type, difficulty, statement_latex, correct_answer</code>.
+            Difficulty accepts <code>Easy / Moderate / Hard</code> and common synonyms (<code>Medium</code>, <code>Difficult</code>, <code>Tough</code>, <code>1/2/3</code>);
+            emphasis in <code>**bold**</code> is supported.
             Optional: <code>options_json</code> (A–D), <code>solution_latex, concept, concept_cluster, diagram_urls,
             diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the official NTA list.
           </p>

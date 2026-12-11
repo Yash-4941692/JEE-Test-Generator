@@ -1,7 +1,7 @@
 import { generatePaper, buildMockSelection, computeMockAvailability, selectQuestions, type PoolQuestion } from "../lib/generator";
 import { summarizeAttempt, answerMatches, marksFor } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
-import { normalizeQuestionType } from "../lib/question-type";
+import { normalizeDifficulty, normalizeQuestionType } from "../lib/question-type";
 import type { Question, Subject } from "../lib/types";
 
 const subjects: Subject[] = ["Physics", "Chemistry", "Mathematics"];
@@ -117,6 +117,36 @@ for (const label of ["MCQ", "mcq", "Multiple Choice", "Single Correct", "SCQ"]) 
 check("missing type with options -> MCQ", normalizeQuestionType(undefined, { A: "1", B: "2" }) === "MCQ");
 check("missing type without options -> NUMERICAL", normalizeQuestionType(undefined, {}) === "NUMERICAL");
 check("unknown label with 4 options -> MCQ", normalizeQuestionType("xyz", { A: "1", B: "2", C: "3", D: "4" }) === "MCQ");
+
+// --- difficulty normalisation (an import used to make every row "Moderate") ---
+for (const label of ["Easy", "easy", "EASY", "Simple", "Basic", "1"]) {
+  check(`difficulty "${label}" -> Easy`, normalizeDifficulty(label) === "Easy");
+}
+for (const label of ["Moderate", "Medium", "medium", "Average", "Normal", "2", undefined, ""]) {
+  check(`difficulty "${String(label)}" -> Moderate`, normalizeDifficulty(label) === "Moderate");
+}
+for (const label of ["Hard", "hard", "Difficult", "difficult", "Tough", "Advanced", "3"]) {
+  check(`difficulty "${label}" -> Hard`, normalizeDifficulty(label) === "Hard");
+}
+
+// --- explicit MCQ / integer mix (custom + JEE Main pattern) ---
+const typed = generatePaper({ pool, subjects, count: 0, mcq: 6, numerical: 3, mode: "practice", seed: 7 });
+const typedMcq = typed.questions.filter((q) => q.type === "MCQ").length;
+const typedNum = typed.questions.filter((q) => q.type === "NUMERICAL").length;
+check("typed mix keeps MCQs", typedMcq === 6, typedMcq);
+check("typed mix keeps integer questions", typedNum === 3, typedNum);
+for (const subject of subjects) {
+  const mine = typed.questions.filter((q) => q.subject === subject);
+  check(`${subject} gets 2 MCQ + 1 integer`, mine.filter((q) => q.type === "MCQ").length === 2 && mine.filter((q) => q.type === "NUMERICAL").length === 1, mine.map((q) => q.type));
+}
+
+const jee = generatePaper({ pool, subjects, count: 0, mcq: 60, numerical: 15, mode: "practice", seed: 11 });
+check("JEE pattern delivers 75", jee.questions.length === 75, jee.questions.length);
+check("JEE pattern: 15 integer questions", jee.questions.filter((q) => q.type === "NUMERICAL").length === 15);
+for (const subject of subjects) {
+  const mine = jee.questions.filter((q) => q.subject === subject);
+  check(`${subject} gets exactly 25 (20 + 5)`, mine.length === 25 && mine.filter((q) => q.type === "NUMERICAL").length === 5, mine.length);
+}
 
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

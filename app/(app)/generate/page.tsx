@@ -54,7 +54,9 @@ export default function GeneratePage() {
 
   const [mode, setMode] = useState<PaperMode>("practice");
   const [scope, setScope] = useState<"combined" | Subject>("combined");
-  const [count, setCount] = useState(20);
+  const [pattern, setPattern] = useState<"custom" | "jee">("custom");
+  const [mcqCount, setMcqCount] = useState(15);
+  const [numericalCount, setNumericalCount] = useState(5);
   const [attempts, setAttempts] = useState<MockAttempt[]>([]);
   const [generating, setGenerating] = useState(false);
   const [stage, setStage] = useState("");
@@ -77,23 +79,73 @@ export default function GeneratePage() {
     return chapters.availability.find((a) => a.subject === scope)?.selectedQuestions ?? 0;
   }, [scope, chapters]);
 
-  const perSubject = useMemo(() => {
-    if (scope !== "combined") return [];
-    return availableSubjects.map((s) => {
-      const a = chapters.availability.find((x) => x.subject === s)!;
-      const share = Math.floor(count / Math.max(1, availableSubjects.length));
-      return { subject: s, eligible: a.selectedQuestions, share, enough: a.selectedQuestions >= share };
-    });
-  }, [scope, availableSubjects, count, chapters.availability]);
-
   const weakAvailable = useMemo(() => chapterAccuracy(attempts).some((c) => c.attempts >= 3), [attempts]);
-  const maxCount = Math.max(5, Math.min(100, eligible));
-  const effectiveCount = Math.min(count, maxCount);
+
+  /** MCQ / integer availability for the chapters in scope (strictly selected ones). */
+  const typePool = useMemo(() => {
+    const tally = (keys: string[]) => {
+      const out = { mcq: 0, numerical: 0 };
+      for (const key of keys) {
+        const stat = chapters.countByKey.get(key);
+        if (!stat) continue;
+        out.mcq += stat.mcq;
+        out.numerical += stat.numerical;
+      }
+      return out;
+    };
+    const all = tally(chapters.effectiveSelected);
+    const perSubject = Object.fromEntries(
+      SUBJECT_ORDER.map((sub) => [sub, tally(chapters.effectiveSelected.filter((k) => k.startsWith(`${sub}::`)))]),
+    ) as Record<Subject, { mcq: number; numerical: number }>;
+    return { all, perSubject };
+  }, [chapters.countByKey, chapters.effectiveSelected]);
+
+  const subjectsInScope: Subject[] = scope === "combined" ? availableSubjects : [scope];
+
+  /** JEE Main pattern: 25 questions per section = 20 MCQs + 5 integer-type. */
+  const JEE_PER_SECTION = { mcq: 20, numerical: 5 };
+  const jeeTotals = {
+    mcq: JEE_PER_SECTION.mcq * subjectsInScope.length,
+    numerical: JEE_PER_SECTION.numerical * subjectsInScope.length,
+  };
+
+  const wanted =
+    pattern === "jee"
+      ? jeeTotals
+      : {
+          mcq: Math.min(mcqCount, typePool.all.mcq),
+          numerical: Math.min(numericalCount, typePool.all.numerical),
+        };
+  const totalWanted = wanted.mcq + wanted.numerical;
+
+  /** Section-by-section feasibility, shown before the student generates. */
+  const sectionPlan = subjectsInScope.map((sub) => {
+    const avail = typePool.perSubject[sub] ?? { mcq: 0, numerical: 0 };
+    const want =
+      pattern === "jee"
+        ? JEE_PER_SECTION
+        : {
+            mcq: Math.round((wanted.mcq * avail.mcq) / Math.max(1, typePool.all.mcq)),
+            numerical: Math.round((wanted.numerical * avail.numerical) / Math.max(1, typePool.all.numerical)),
+          };
+    return {
+      subject: sub,
+      avail,
+      want,
+      shortMcq: Math.max(0, want.mcq - avail.mcq),
+      shortNumerical: Math.max(0, want.numerical - avail.numerical),
+    };
+  });
+  const anyShortage = sectionPlan.some((s) => s.shortMcq > 0 || s.shortNumerical > 0);
 
   async function handleGenerate() {
     setError(null);
     if (!eligible) {
       setError("Select at least one chapter with published questions before generating.");
+      return;
+    }
+    if (totalWanted === 0) {
+      setError("Choose at least one MCQ or one integer-type question.");
       return;
     }
     setGenerating(true);
@@ -105,7 +157,7 @@ export default function GeneratePage() {
           : chapters.effectiveSelected.filter((k) => k.startsWith(`${scope}::`)),
       );
 
-      const subjects: Subject[] = scope === "combined" ? availableSubjects : [scope];
+      const subjects: Subject[] = subjectsInScope;
 
       const accMap: Record<string, { accuracy: number; attempts: number }> = {};
       for (const row of chapterAccuracy(attempts)) {
@@ -116,7 +168,9 @@ export default function GeneratePage() {
       const selection = generatePaper({
         pool,
         subjects,
-        count: effectiveCount,
+        count: totalWanted,
+        mcq: wanted.mcq,
+        numerical: wanted.numerical,
         mode,
         chapterAccuracy: accMap,
       });
@@ -136,14 +190,17 @@ export default function GeneratePage() {
 
       const paper = await store.savePaper({
         id: uid(),
-        title: `${modeLabel} Paper · ${scopeLabel}`,
+        title:
+          pattern === "jee"
+            ? `JEE Main Pattern · ${scopeLabel}`
+            : `${modeLabel} Paper · ${scopeLabel}`,
         mode,
         subject_scope: scopeLabel,
         question_ids: ids,
         created_at: new Date().toISOString(),
       });
 
-      router.push(`/paper/${paper.id}${selection.delivered < effectiveCount ? "?short=1" : ""}`);
+      router.push(`/paper/${paper.id}${selection.delivered < totalWanted ? "?short=1" : ""}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not generate the paper.");
     } finally {
@@ -252,34 +309,70 @@ export default function GeneratePage() {
             </div>
 
             <div className="mt-5">
-              <div className="flex items-end justify-between">
-                <label className="label mb-0" htmlFor="count">Number of questions</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="count"
-                    type="number"
-                    min={5}
-                    max={maxCount}
-                    value={effectiveCount}
-                    onChange={(e) => setCount(Number(e.target.value))}
-                    className="input w-20 py-1.5 text-center tabular"
+              <p className="label mb-1.5">Paper pattern</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <PatternCard
+                  active={pattern === "custom"}
+                  onClick={() => setPattern("custom")}
+                  title="Custom mix"
+                  detail="Pick exactly how many MCQs and integer-type questions you want."
+                />
+                <PatternCard
+                  active={pattern === "jee"}
+                  onClick={() => setPattern("jee")}
+                  title="JEE Main pattern"
+                  detail={`25 per section — 20 MCQ + 5 integer. ${subjectsInScope.length} selected section${subjectsInScope.length === 1 ? "" : "s"} = ${jeeTotals.mcq + jeeTotals.numerical} questions · ${(jeeTotals.mcq + jeeTotals.numerical) * 4} marks.`}
+                />
+              </div>
+
+              {pattern === "custom" ? (
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <CountField
+                    id="mcq"
+                    label="MCQs"
+                    value={wanted.mcq}
+                    max={typePool.all.mcq}
+                    onChange={setMcqCount}
+                  />
+                  <CountField
+                    id="numerical"
+                    label="Integer type"
+                    value={wanted.numerical}
+                    max={typePool.all.numerical}
+                    onChange={setNumericalCount}
                   />
                 </div>
-              </div>
-              <input
-                type="range"
-                min={5}
-                max={Math.max(5, Math.min(100, eligible))}
-                step={5}
-                value={effectiveCount}
-                onChange={(e) => setCount(Number(e.target.value))}
-                className="mt-2 w-full accent-[var(--primary)]"
-                aria-label="Question count"
-              />
-              <div className="mt-1 flex justify-between text-[11px] muted">
-                <span>5</span>
-                <span>Eligible pool: {eligible.toLocaleString("en-IN")} questions</span>
-                <span>{Math.max(5, Math.min(100, eligible))}</span>
+              ) : (
+                <div className="mt-4 space-y-2 rounded-xl border p-3" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}>
+                  {sectionPlan.map((row) => (
+                    <div key={row.subject} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <SubjectDot subject={row.subject} /> {row.subject}
+                      </span>
+                      <span className="tabular muted">
+                        <span style={{ color: row.shortMcq ? "var(--warn)" : "var(--fg-soft)" }}>
+                          {Math.min(row.want.mcq, row.avail.mcq)} / {row.want.mcq} MCQ
+                        </span>
+                        <span className="mx-1.5 opacity-40">·</span>
+                        <span style={{ color: row.shortNumerical ? "var(--warn)" : "var(--fg-soft)" }}>
+                          {Math.min(row.want.numerical, row.avail.numerical)} / {row.want.numerical} integer
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] muted">
+                <span>
+                  Total {totalWanted} questions · {totalWanted * 4} marks
+                  {pattern === "custom" && ` · pool ${typePool.all.mcq.toLocaleString("en-IN")} MCQ + ${typePool.all.numerical.toLocaleString("en-IN")} integer`}
+                </span>
+                {anyShortage && (
+                  <span style={{ color: "var(--warn)" }}>
+                    Some sections are short — the paper will be generated with what exists.
+                  </span>
+                )}
               </div>
             </div>
           </section>
@@ -294,34 +387,39 @@ export default function GeneratePage() {
             <dl className="mt-3 space-y-2 text-sm">
               <Row label="Mode" value={MODES.find((m) => m.id === mode)!.label} />
               <Row label="Scope" value={scope === "combined" ? "Combined PCM" : scope} />
-              <Row label="Questions" value={`${effectiveCount}`} />
-              <Row label="Marks" value={`${effectiveCount * 4}`} />
+              <Row label="MCQs" value={`${wanted.mcq}`} />
+              <Row label="Integer type" value={`${wanted.numerical}`} />
+              <Row label="Questions" value={`${totalWanted}`} />
+              <Row label="Marks" value={`${totalWanted * 4}`} />
               <Row
                 label="Marking"
                 value={marking === "2025_2026" ? "+4 / −1" : "+4/−1 MCQ, +4/0 Num"}
               />
             </dl>
 
-            {scope === "combined" && perSubject.length > 0 && (
+            {sectionPlan.length > 0 && (
               <div className="mt-4 space-y-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
-                <p className="text-[11px] font-bold uppercase tracking-wider muted">Subject split</p>
-                {perSubject.map((p) => (
-                  <div key={p.subject} className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5">
-                      <SubjectDot subject={p.subject} /> {p.subject}
-                    </span>
-                    <span className={cn("tabular", !p.enough && "font-semibold")} style={{ color: p.enough ? "var(--muted)" : "var(--warn)" }}>
-                      {p.share} of {p.eligible}
-                    </span>
-                  </div>
-                ))}
+                <p className="text-[11px] font-bold uppercase tracking-wider muted">Section split</p>
+                {sectionPlan.map((row) => {
+                  const enough = row.shortMcq === 0 && row.shortNumerical === 0;
+                  return (
+                    <div key={row.subject} className="flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-1.5">
+                        <SubjectDot subject={row.subject} /> {row.subject}
+                      </span>
+                      <span className={cn("tabular", !enough && "font-semibold")} style={{ color: enough ? "var(--muted)" : "var(--warn)" }}>
+                        {Math.min(row.want.mcq, row.avail.mcq)} MCQ + {Math.min(row.want.numerical, row.avail.numerical)} int
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
             <button
               className="btn btn-primary mt-4 w-full"
               onClick={handleGenerate}
-              disabled={generating || eligible === 0}
+              disabled={generating || eligible === 0 || totalWanted === 0}
             >
               {generating ? <Spinner size={15} /> : <Icon name="sparkles" size={15} />}
               {generating ? stage || "Generating…" : "Generate paper"}
@@ -381,6 +479,89 @@ function Row({ label, value }: { label: string; value: string }) {
     <div className="flex items-center justify-between gap-3">
       <dt className="muted">{label}</dt>
       <dd className="font-semibold">{value}</dd>
+    </div>
+  );
+}
+
+function PatternCard({
+  active,
+  onClick,
+  title,
+  detail,
+}: {
+  active: boolean;
+  onClick: () => void;
+  title: string;
+  detail: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className="rounded-xl border p-3 text-left transition-all"
+      style={{
+        borderColor: active ? "var(--primary)" : "var(--border)",
+        backgroundColor: active ? "var(--primary-soft)" : "var(--surface-2)",
+      }}
+    >
+      <span className="flex items-center gap-2 text-sm font-semibold" style={{ color: active ? "var(--primary)" : undefined }}>
+        <span
+          className="grid h-4 w-4 place-items-center rounded-full border"
+          style={{ borderColor: active ? "var(--primary)" : "var(--border-strong)" }}
+        >
+          {active && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: "var(--primary)" }} />}
+        </span>
+        {title}
+      </span>
+      <span className="mt-1 block text-[11px] leading-relaxed muted">{detail}</span>
+    </button>
+  );
+}
+
+function CountField({
+  id,
+  label,
+  value,
+  max,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  max: number;
+  onChange: (value: number) => void;
+}) {
+  const limit = Math.max(0, max);
+  return (
+    <div>
+      <div className="flex items-end justify-between">
+        <label className="label mb-0" htmlFor={id}>
+          {label}
+        </label>
+        <input
+          id={id}
+          type="number"
+          min={0}
+          max={limit}
+          value={value}
+          onChange={(e) => onChange(Math.max(0, Math.min(limit, Number(e.target.value) || 0)))}
+          className="input w-20 py-1.5 text-center tabular"
+        />
+      </div>
+      <input
+        type="range"
+        min={0}
+        max={limit}
+        value={Math.min(value, limit)}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="mt-2 w-full accent-[var(--primary)]"
+        aria-label={`${label} count`}
+        disabled={limit === 0}
+      />
+      <div className="mt-1 flex justify-between text-[11px] muted">
+        <span>0</span>
+        <span>{limit.toLocaleString("en-IN")} available</span>
+        <span>{limit}</span>
+      </div>
     </div>
   );
 }

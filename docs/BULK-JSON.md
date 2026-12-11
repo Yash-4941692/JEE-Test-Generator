@@ -32,12 +32,12 @@ A missing/unknown `type` is inferred from `options_json`: two or more options �
 | --- | --- | --- |
 | `subject` | string | exactly `Physics`, `Chemistry` or `Mathematics` |
 | `chapter` | string | an official chapter of that subject — see [CHAPTERS.md](./CHAPTERS.md). Case/punctuation/`&`/plural are forgiven; anything unknown is rejected |
-| `statement_latex` | string | ≥ 5 characters; LaTeX maths in `$…$` (inline) or `$$…$$` (display) |
+| `statement_latex` | string | ≥ 5 characters; LaTeX maths in `$…$` (inline) or `$$…$$` (display). `**text**` renders bold in the app and in exported PDFs |
 | `type` | string | see above |
 | `correct_answer` | string | **required, never guessed.** MCQ: the letter `A`–`D`. Numerical: the printed value, e.g. `1.3` |
 | `year` | number | 2002–2100 (hidden in papers, kept in the DB) |
 | `session` | string | `Session 1` (January) or `Session 2` (April); anything else falls back to Session 1 |
-| `difficulty` | string | `Easy`, `Moderate` or `Hard`; anything else → Moderate |
+| `difficulty` | string | `Easy`, `Moderate` or `Hard`. Case and common synonyms are accepted: `Medium`/`Average`/`2` → Moderate, `Difficult`/`Tough`/`Advanced`/`3` → Hard, `Simple`/`Basic`/`1` → Easy. Recognised values are stored verbatim in meaning; anything unrecognised falls back to Moderate |
 
 ## Optional fields
 

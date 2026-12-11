@@ -4,7 +4,7 @@ import { supabaseBrowser } from "./supabase/client";
 import { canonicalChapter } from "./syllabus";
 import { makeQuestionId } from "./question-id";
 import { SUBJECTS, type Session, type Subject } from "./types";
-import { normalizeQuestionType } from "./question-type";
+import { normalizeDifficulty, normalizeQuestionType } from "./question-type";
 import type { PublishError, PublishResult } from "./admin-types";
 import type { SolutionStatus } from "./types";
 
@@ -121,7 +121,7 @@ async function clientPublish(
       concept: String(q.concept ?? ""),
       concept_cluster: String(q.concept_cluster ?? ""),
       type,
-      difficulty: q.difficulty === "Easy" || q.difficulty === "Hard" ? q.difficulty : "Moderate",
+      difficulty: normalizeDifficulty(q.difficulty),
       statement_latex: statement,
       options_json: options,
       correct_answer: answer,

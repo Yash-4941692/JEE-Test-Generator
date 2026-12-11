@@ -3,7 +3,7 @@ import { authenticateRequest } from "@/lib/supabase/server";
 import { canonicalChapter } from "@/lib/syllabus";
 import { SUBJECTS, type Difficulty, type QuestionType, type Session, type Subject } from "@/lib/types";
 import { makeQuestionId } from "@/lib/question-id";
-import { normalizeQuestionType } from "@/lib/question-type";
+import { normalizeDifficulty, normalizeQuestionType } from "@/lib/question-type";
 
 export const runtime = "nodejs";
 
@@ -93,8 +93,7 @@ export async function POST(request: Request) {
       return;
     }
     const session: Session = q.session === "Session 2" ? "Session 2" : "Session 1";
-    const difficulty: Difficulty =
-      q.difficulty === "Easy" || q.difficulty === "Hard" ? q.difficulty : "Moderate";
+    const difficulty: Difficulty = normalizeDifficulty(q.difficulty);
 
     const diagrams = Array.isArray(q.diagram_urls) ? q.diagram_urls.filter((u) => typeof u === "string") : [];
     let diagramStatus: "none" | "attached" | "missing_original";

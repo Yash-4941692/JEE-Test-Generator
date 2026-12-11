@@ -255,7 +255,7 @@ Bucket `question-diagrams`: public read, 5 MB limit, `image/webp|png|jpeg`; inse
 
 ### Admin
 
-Bulk JSON import with per-row validation, manual add/edit/delete, dedupe-by-ID publishing, diagram upload to Supabase Storage, and question-bank search/filter/pagination.
+Bulk JSON import with per-row validation, manual add/edit/delete, dedupe-by-ID publishing, diagram upload to Supabase Storage, question-bank search/filter/pagination, and **inline difficulty retagging** (Easy / Moderate / Hard) per row.
 
 ---
 
