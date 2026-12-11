@@ -2,6 +2,8 @@ import { generatePaper, buildMockSelection, computeMockAvailability, selectQuest
 import { summarizeAttempt, answerMatches, marksFor } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
 import { normalizeDifficulty, normalizeQuestionType } from "../lib/question-type";
+import { latexProblem } from "../lib/solution-latex";
+import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
 import type { Question, Subject } from "../lib/types";
 
 const subjects: Subject[] = ["Physics", "Chemistry", "Mathematics"];
@@ -147,6 +149,34 @@ for (const subject of subjects) {
   const mine = jee.questions.filter((q) => q.subject === subject);
   check(`${subject} gets exactly 25 (20 + 5)`, mine.length === 25 && mine.filter((q) => q.type === "NUMERICAL").length === 5, mine.length);
 }
+
+
+// --- worked solutions: render checks and the signature that lets a "correct"
+// --- click store the exact text we wrote --------------------------------
+
+const goodSolution =
+  "Use $v = u + at$ with $u = 0$, $a = 2\\ \\mathrm{m\\,s^{-2}}$ and $t = 3\\ \\mathrm{s}$.\n\n$$v = 0 + 2 \\times 3 = 6\\ \\mathrm{m\\,s^{-1}}$$\n\nTherefore the speed is $6\\ \\mathrm{m\\,s^{-1}}$.";
+check("clean solution passes the render check", latexProblem(goodSolution) === null, latexProblem(goodSolution));
+check("markdown image is refused", latexProblem(goodSolution + "\n![figure](http://x/y.png)") === "markdown image");
+check(
+  "embedded image is refused",
+  latexProblem(goodSolution + "\n\\includegraphics[width=4cm]{fig1}") === "embedded image",
+);
+check("html tag is refused", latexProblem(goodSolution + "\n<img src=\"x.png\">") === "HTML or image tag");
+check("unbalanced dollars are refused", latexProblem("Let $x = 2 and stop there. Then $y$ is fine.") !== null);
+check("markdown bold is refused", latexProblem("This is **wrong** and long enough to pass.") === "markdown bold");
+
+const secret = "test-secret";
+const sig = signSolution("q-1", goodSolution, secret);
+check("signature verifies for the text we signed", solutionSignatureValid("q-1", goodSolution, sig, secret));
+check(
+  "signature survives surrounding whitespace",
+  solutionSignatureValid("q-1", `  ${goodSolution}\n`, sig, secret),
+);
+check("signature rejects edited numbers", !solutionSignatureValid("q-1", goodSolution.replace("6", "7"), sig, secret));
+check("signature rejects another question", !solutionSignatureValid("q-2", goodSolution, sig, secret));
+check("signature rejects a missing secret", !solutionSignatureValid("q-1", goodSolution, sig, undefined));
+check("signature rejects a missing signature", !solutionSignatureValid("q-1", goodSolution, undefined, secret));
 
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

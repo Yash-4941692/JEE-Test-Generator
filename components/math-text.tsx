@@ -10,6 +10,19 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/**
+ * A solution or statement should never show a broken-image frame. Diagrams are
+ * attached to the question itself, so image syntax inside text is dropped rather
+ * than rendered as a missing picture.
+ */
+const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\([^)]*\)/g;
+const INCLUDEGRAPHICS_RE = /\\includegraphics(\[[^\]]*\])?\{[^}]*\}/g;
+const HTML_IMAGE_RE = /<img\b[^>]*>/gi;
+
+export function sanitizeForDisplay(input: string): string {
+  return (input ?? "").replace(HTML_IMAGE_RE, "").replace(MARKDOWN_IMAGE_RE, "").replace(INCLUDEGRAPHICS_RE, "");
+}
+
 function renderTex(tex: string, display: boolean): string {
   const key = `${display ? "D" : "I"}:${tex}`;
   const cached = cache.get(key);
@@ -27,6 +40,10 @@ function renderTex(tex: string, display: boolean): string {
         "\\pu": "\\mathrm",
       },
     });
+    // With throwOnError off, KaTeX prints its own parser message in red where the
+    // formula should be. Reading "KaTeX parse error" inside a worked solution looks
+    // like the site is broken, so fall back to the source text instead.
+    if (html.includes("katex-error")) html = `<code>${escapeHtml(tex)}</code>`;
   } catch {
     html = `<code>${escapeHtml(tex)}</code>`;
   }
@@ -100,7 +117,7 @@ export function MathText({
   className?: string;
   as?: "span" | "div" | "p";
 }) {
-  const segments = splitMath(text ?? "");
+  const segments = splitMath(sanitizeForDisplay(text));
   const Tag = as;
 
   return (

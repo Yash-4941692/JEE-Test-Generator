@@ -4,10 +4,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MathText } from "./math-text";
 import { Icon } from "./icons";
 import { Spinner } from "./ui";
-import { requestSolutions, type AiSolutionItem } from "@/lib/api-client";
+import {
+  requestSolutions,
+  voteSolution,
+  type AiSolutionItem,
+  type SolutionVoteOutcome,
+} from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 
 type Phase = "idle" | "writing" | "ready" | "withheld" | "unreachable";
+type Verdict = "correct" | "wrong";
 
 /**
  * At most two solution requests run at once. A report can hold dozens of
@@ -33,21 +39,64 @@ async function withSlot<T>(task: () => Promise<T>): Promise<T> {
 const UNREACHABLE_COPY =
   "The worked solution is taking longer than usual. Close this and open it again in a moment — it will be here.";
 
-export function AiSolution({ questionId, officialAnswer }: { questionId: string; officialAnswer: string }) {
+/** Every path ends with a thank-you: the students are the ones improving the bank. */
+function feedbackCopy(outcome: SolutionVoteOutcome | "error", verdict: Verdict): string {
+  switch (outcome) {
+    case "saved":
+      return "Thank you — saved. Everyone who opens this question from now on gets this solution.";
+    case "kept":
+      return verdict === "correct"
+        ? "Thank you — your vote is counted."
+        : "Thank you — noted. The solution stays for now; it is removed once more students say it is wrong than right.";
+    case "deleted":
+      return "Thank you — more students said this solution is wrong than right, so it has been removed. The next student gets a freshly written one.";
+    case "not_saved":
+      return "Thank you — this one won't be stored. The next student gets a freshly written solution.";
+    case "conflict":
+      return "Thank you — another student has just saved a solution for this question. Reopen it to read theirs.";
+    case "no_solution":
+      return "Thank you — this solution has since been removed.";
+    case "missing":
+      return "Thank you — that question is no longer in the bank.";
+    default:
+      return "Thank you for checking — we couldn't store your vote just now. Try once more in a moment.";
+  }
+}
+
+export function AiSolution({
+  questionId,
+  officialAnswer,
+  initialSolution,
+  initialOfficial = false,
+}: {
+  questionId: string;
+  officialAnswer: string;
+  /** A solution already stored for this question (official, or confirmed by a student). */
+  initialSolution?: string;
+  initialOfficial?: boolean;
+}) {
   const { user, loading: authLoading } = useAuth();
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [item, setItem] = useState<AiSolutionItem | null>(null);
+  const [phase, setPhase] = useState<Phase>(initialSolution ? "ready" : "idle");
+  const [item, setItem] = useState<AiSolutionItem | null>(
+    initialSolution ? { id: questionId, status: "cached", solution_latex: initialSolution } : null,
+  );
   const [attempt, setAttempt] = useState(0);
+  const [myVote, setMyVote] = useState<Verdict | null>(null);
+  const [voting, setVoting] = useState<Verdict | null>(null);
+  const [feedback, setFeedback] = useState<{ outcome: SolutionVoteOutcome | "error"; verdict: Verdict } | null>(null);
+  const [removed, setRemoved] = useState(false);
+  const [tally, setTally] = useState<{ correct: number; wrong: number } | null>(null);
   const alive = useRef(true);
 
   const run = useCallback(async () => {
     if (authLoading) return;
     if (!user) {
-      setPhase("idle");
+      // A stored solution is still readable; only voting needs an account.
+      setPhase(initialSolution ? "ready" : "idle");
       return;
     }
 
-    setPhase("writing");
+    if (!initialSolution) setPhase("writing");
 
     // The server already retries internally (model chain + quota backoff). These two
     // extra passes absorb a longer spike so the student almost never sees a failure.
@@ -63,19 +112,26 @@ export function AiSolution({ questionId, officialAnswer }: { questionId: string;
         const found = items.find((entry) => entry.id === questionId);
         if (found) {
           setItem(found);
-          setPhase(found.status === "unavailable" ? "withheld" : "ready");
+          if (found.your_verdict) setMyVote(found.your_verdict);
+          if (found.status === "unavailable") {
+            // A stored solution that has just been removed elsewhere keeps the
+            // initial text off screen rather than showing withdrawn material.
+            setPhase(initialSolution ? "ready" : "withheld");
+          } else {
+            setPhase("ready");
+          }
           return;
         }
         if (!retryable && error) {
-          setPhase("unreachable");
+          if (!initialSolution) setPhase("unreachable");
           return;
         }
       } catch {
         // Network hiccup or an expired session — try again quietly, then stay calm.
       }
     }
-    if (alive.current) setPhase("unreachable");
-  }, [authLoading, questionId, user]);
+    if (alive.current && !initialSolution) setPhase("unreachable");
+  }, [authLoading, initialSolution, questionId, user]);
 
   useEffect(() => {
     alive.current = true;
@@ -91,7 +147,34 @@ export function AiSolution({ questionId, officialAnswer }: { questionId: string;
     setAttempt((value) => value + 1);
   };
 
-  if (!authLoading && !user) {
+  const cast = useCallback(
+    async (verdict: Verdict) => {
+      if (voting) return;
+      setVoting(verdict);
+      try {
+        // Only text that is not stored yet needs the signature that proves we wrote it.
+        const fresh = item?.status === "ai_verified";
+        const result = await voteSolution({
+          id: questionId,
+          verdict,
+          solution: fresh ? item?.solution_latex : undefined,
+          signature: fresh ? item?.signature : undefined,
+        });
+        if (!alive.current) return;
+        setMyVote(verdict);
+        setTally(result.correct || result.wrong ? { correct: result.correct, wrong: result.wrong } : null);
+        setFeedback({ outcome: result.outcome, verdict });
+        if (result.outcome === "deleted" || result.outcome === "no_solution") setRemoved(true);
+      } catch {
+        if (alive.current) setFeedback({ outcome: "error", verdict });
+      } finally {
+        if (alive.current) setVoting(null);
+      }
+    },
+    [item, questionId, voting],
+  );
+
+  if (!authLoading && !user && !item) {
     return <p className="text-xs muted">Sign in to view the worked solution.</p>;
   }
 
@@ -130,13 +213,93 @@ export function AiSolution({ questionId, officialAnswer }: { questionId: string;
     );
   }
 
+  const text = item?.solution_latex ?? initialSolution ?? "";
+  const stored = item?.status === "cached";
+  const official = Boolean(item?.official ?? initialOfficial);
+
+  if (removed) {
+    return (
+      <div className="space-y-1" aria-live="polite">
+        <p className="text-xs" style={{ color: "var(--success)" }}>
+          {feedbackCopy(feedback?.outcome ?? "deleted", feedback?.verdict ?? "wrong")}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-1.5">
-      <MathText text={item?.solution_latex ?? ""} as="div" />
-      <p className="flex items-center gap-1 text-[10px] muted">
-        <Icon name="sparkles" size={10} />
-        AI-written · checked against the official answer key
-      </p>
+      <MathText text={text} as="div" />
+
+      {official ? (
+        <p className="flex items-center gap-1 text-[10px] muted">
+          <Icon name="shield" size={10} /> Official solution from the source paper
+        </p>
+      ) : (
+        <>
+          <p className="flex items-center gap-1 text-[10px] muted">
+            {stored ? (
+              <>
+                <Icon name="check" size={10} /> Saved solution · confirmed by a student, checked against the answer key
+              </>
+            ) : (
+              <>
+                <Icon name="sparkles" size={10} /> AI-written · checked against the official answer key
+              </>
+            )}
+          </p>
+
+          {user ? (
+            <div className="rounded-lg border p-2.5" style={{ borderColor: "var(--border)" }}>
+              <p className="text-xs font-medium">Is this solution correct?</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className={myVote === "correct" ? "btn btn-sm" : "btn btn-ghost btn-sm"}
+                  style={
+                    myVote === "correct"
+                      ? { backgroundColor: "var(--success)", borderColor: "var(--success)", color: "#fff" }
+                      : undefined
+                  }
+                  disabled={Boolean(voting)}
+                  aria-pressed={myVote === "correct"}
+                  onClick={() => void cast("correct")}
+                >
+                  {voting === "correct" ? <Spinner size={12} /> : <Icon name="check" size={13} />} Correct
+                </button>
+                <button
+                  type="button"
+                  className={myVote === "wrong" ? "btn btn-sm" : "btn btn-ghost btn-sm"}
+                  style={
+                    myVote === "wrong"
+                      ? { backgroundColor: "var(--danger)", borderColor: "var(--danger)", color: "#fff" }
+                      : undefined
+                  }
+                  disabled={Boolean(voting)}
+                  aria-pressed={myVote === "wrong"}
+                  onClick={() => void cast("wrong")}
+                >
+                  {voting === "wrong" ? <Spinner size={12} /> : <Icon name="x" size={13} />} Not correct
+                </button>
+                {tally && (tally.correct > 0 || tally.wrong > 0) ? (
+                  <span className="text-[10px] muted">
+                    {tally.correct} correct · {tally.wrong} not correct
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-1.5 text-[10px] muted" aria-live="polite">
+                {feedback
+                  ? feedbackCopy(feedback.outcome, feedback.verdict)
+                  : stored
+                    ? "Saying it is wrong counts too: a solution is removed once more students say it is wrong than right."
+                    : "Say it is correct and this solution is saved for every student who opens this question next."}
+              </p>
+            </div>
+          ) : (
+            <p className="text-[10px] muted">Sign in to say whether this solution is correct.</p>
+          )}
+        </>
+      )}
     </div>
   );
 }

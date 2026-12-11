@@ -9,15 +9,17 @@ export type Session = "Session 1" | "Session 2";
 export type DiagramStatus = "none" | "attached" | "missing_original";
 /**
  * Where the written solution came from.
- * `ai_verified` = AI-written and consistent with the printed answer key.
+ * `ai_confirmed` = AI-written, consistent with the printed answer key, and
+ * confirmed by a student reading it. Only this status is ever stored by the app.
  */
-export type SolutionStatus = "none" | "official" | "ai_verified" | "ai_unverified" | "ai_mismatch";
+export type SolutionStatus = "none" | "official" | "ai_verified" | "ai_unverified" | "ai_mismatch" | "ai_confirmed";
 export const SOLUTION_STATUS_LABEL: Record<SolutionStatus, string> = {
   none: "No solution",
   official: "Official solution",
   ai_verified: "AI solution · matches key",
   ai_unverified: "AI solution · unverified",
   ai_mismatch: "AI solution · disagrees with key",
+  ai_confirmed: "AI solution · confirmed by a student",
 };
 export type MarkingPattern = "2025_2026" | "pre_2025";
 export type PaperMode = "revision" | "practice" | "challenge" | "weak";

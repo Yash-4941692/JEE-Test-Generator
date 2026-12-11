@@ -3,6 +3,8 @@ import { Type } from "@google/genai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { GeminiBusyError, generateJson } from "@/lib/gemini";
 import { answerMatches, normalizeAnswer } from "@/lib/scoring";
+import { digitSequence, latexProblem } from "@/lib/solution-latex";
+import { signSolution } from "@/lib/solution-signature";
 import type { QuestionType } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -24,9 +26,16 @@ interface SourceQuestion {
 
 export interface GeneratedSolution {
   id: string;
-  status: "cached" | "ai_verified" | "ai_unverified" | "unavailable";
+  /** cached = a stored solution (official or confirmed by a student). */
+  status: "cached" | "ai_verified" | "unavailable";
   solution_latex: string;
   note: string;
+  /** True when the stored text is the official solution — nothing to vote on. */
+  official?: boolean;
+  /** Set on freshly written text so the student's "correct" click can store it. */
+  signature?: string;
+  /** What this student said about the stored solution last time, if anything. */
+  your_verdict?: "correct" | "wrong";
 }
 
 const SOLUTION_SCHEMA = {
@@ -108,26 +117,6 @@ Fix only: unbalanced $ delimiters, invalid or unsupported LaTeX commands (\\ce, 
 ${FORMAT_RULES}
 
 Return JSON only: {"solution_latex": "...", "final_answer": "<the same final answer>"}.`;
-}
-
-/** Cheap structural checks on the returned LaTeX — the browser must be able to render it. */
-function latexProblem(text: string): string | null {
-  if (!text || text.trim().length < 20) return "empty";
-  if (/```/.test(text)) return "code fence";
-  if (/\\begin\{align\*?\}/.test(text)) return "\\begin{align} is not supported by KaTeX";
-  if (/\\ce\{/.test(text)) return "\\ce is not supported by KaTeX";
-  if (/\\(?:tag|label)\{/.test(text)) return "\\tag/\\label are not supported by KaTeX";
-  if (/(^|\n)\s*#{1,6}\s/.test(text)) return "markdown heading";
-  if (/\*\*/.test(text)) return "markdown bold";
-  const dollars = (text.match(/(?<!\\)\$/g) ?? []).length;
-  if (dollars % 2 !== 0) return "unbalanced $ delimiters";
-  if ((text.match(/\$\$/g) ?? []).length % 2 !== 0) return "unbalanced $$ delimiters";
-  return null;
-}
-
-/** Digits must survive any repair verbatim — same rule the admin formatter uses. */
-function digitSequence(text: string): string {
-  return (text.match(/\d/g) ?? []).join("");
 }
 
 function answerAgrees(
@@ -222,7 +211,13 @@ async function writeSolution(
 async function buildSolution(q: SourceQuestion): Promise<GeneratedSolution> {
   const cached = (q.solution_latex ?? "").trim();
   if (cached && (q.solution_status ?? "none") !== "none") {
-    return { id: q.id, status: "cached", solution_latex: cached, note: "" };
+    return {
+      id: q.id,
+      status: "cached",
+      solution_latex: cached,
+      note: "",
+      official: q.solution_status === "official",
+    };
   }
 
   let draft = await writeSolution(q);
@@ -294,28 +289,22 @@ export async function POST(request: Request) {
   const rows = (data ?? []) as SourceQuestion[];
   if (!rows.length) return NextResponse.json({ error: "Those questions no longer exist." }, { status: 404 });
 
-  const token = process.env.SOLUTION_TOKEN_SECRET;
+  const secret = process.env.SOLUTION_TOKEN_SECRET;
   const items: GeneratedSolution[] = [];
 
   try {
     for (const q of rows) {
       const result = await buildSolution(q);
-      items.push(result);
 
-      // Cache the verified solution so the next student gets it instantly and we pay once.
-      if (result.status === "ai_verified" && token) {
-        await auth.client
-          .rpc("store_ai_solution", {
-            p_id: q.id,
-            p_solution: result.solution_latex,
-            p_status: "ai_verified",
-            p_token: token,
-          })
-          .then(
-            () => undefined,
-            () => undefined,
-          );
+      // Nothing is written to the database here. A solution becomes the
+      // question's solution only after a student reads it and says it is
+      // correct (see /api/solutions/vote), so the signature travels with the
+      // text and proves on the way back that it is the draft we wrote.
+      if (result.status === "ai_verified" && secret) {
+        result.signature = signSolution(q.id, result.solution_latex, secret);
       }
+
+      items.push(result);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "The solution service failed.";
@@ -323,6 +312,24 @@ export async function POST(request: Request) {
       error instanceof GeminiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
     // Partial results are still useful: hand back whatever was written before the failure.
     return NextResponse.json({ items, error: message, retryable: status === 503 }, { status });
+  }
+
+  // Stored solutions carry this student's earlier verdict, so the panel can show
+  // what they said last time instead of pretending it is a fresh question.
+  const storedIds = items.filter((item) => item.status === "cached" && !item.official).map((item) => item.id);
+  if (storedIds.length) {
+    const { data: votes } = await auth.client
+      .from("solution_votes")
+      .select("question_id,verdict")
+      .in("question_id", storedIds)
+      .eq("user_id", auth.userId);
+    const byId = new Map((votes ?? []).map((row) => [row.question_id as string, row.verdict as "correct" | "wrong"]));
+    if (byId.size) {
+      for (const item of items) {
+        const verdict = byId.get(item.id);
+        if (verdict) item.your_verdict = verdict;
+      }
+    }
   }
 
   return NextResponse.json({ items, count: items.length });

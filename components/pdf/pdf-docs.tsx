@@ -115,7 +115,11 @@ function QuestionBlock({
       <Diagrams question={question} />
 
       {withSolution && withAnswer && question.solution_status?.startsWith("ai_") && (
-        <div className="pdf-badge">AI-written solution · verified against the official answer key</div>
+        <div className="pdf-badge">
+          {question.solution_status === "ai_confirmed"
+            ? "AI-written solution · confirmed by a student, checked against the official answer key"
+            : "AI-written solution · verified against the official answer key"}
+        </div>
       )}
 
       {!withSolution && <Options question={question} />}
@@ -214,8 +218,8 @@ export function PaperPdfDocs({
           />
           {questions.some((q) => q.solution_status?.startsWith("ai_")) && (
             <div className="pdf-note">
-              Some solutions were written by AI and cross-checked against the official answer key — each such
-              solution is labelled in its header.
+              Some solutions were written by AI and cross-checked against the official answer key; those labelled
+              “confirmed by a student” were also read and approved by a student before being kept.
             </div>
           )}
           <div className="pdf-q-list">

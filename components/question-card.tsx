@@ -179,12 +179,17 @@ export function QuestionCard({
                   Correct answer: {question.type === "MCQ" ? question.correct_answer : <MathText text={question.correct_answer} />}
                 </p>
               )}
-              {question.solution_latex ? (
+              {question.solution_latex && question.solution_status === "official" ? (
                 <MathText text={question.solution_latex} as="div" />
               ) : (
                 // No printed solution in the source: write one on demand, verified
-                // against the official answer key before it is shown.
-                <AiSolution questionId={question.id} officialAnswer={question.correct_answer} />
+                // against the official answer key. A stored AI solution comes back
+                // from the server with its vote buttons, so every reader gets asked.
+                <AiSolution
+                  questionId={question.id}
+                  officialAnswer={question.correct_answer}
+                  initialSolution={question.solution_latex?.trim() ? question.solution_latex : undefined}
+                />
               )}
             </div>
           )}

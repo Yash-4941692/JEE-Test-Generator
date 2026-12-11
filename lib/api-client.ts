@@ -167,15 +167,69 @@ export async function uploadDiagram(blob: Blob, path: string): Promise<string> {
 
 export type AiSolutionItem = {
   id: string;
-  status: "cached" | "ai_verified" | "ai_unverified" | "unavailable";
+  /** cached = already stored for this question (official, or confirmed by a student). */
+  status: "cached" | "ai_verified" | "unavailable";
   solution_latex: string;
   note?: string;
+  /** Stored text is the official solution — there is nothing to vote on. */
+  official?: boolean;
+  /** Proof that freshly written text came from our server, shown next to the vote buttons. */
+  signature?: string;
+  /** What this student said about the stored solution last time. */
+  your_verdict?: "correct" | "wrong";
+};
+
+export type SolutionVoteOutcome =
+  | "saved"
+  | "kept"
+  | "deleted"
+  | "not_saved"
+  | "unsaveable"
+  | "conflict"
+  | "no_solution"
+  | "missing";
+
+export type SolutionVoteResult = {
+  outcome: SolutionVoteOutcome;
+  correct: number;
+  wrong: number;
 };
 
 /**
+ * Record a student's verdict on a worked solution.
+ *
+ * A fresh solution is only stored when the student says it is correct; a stored
+ * one is kept until "not correct" votes outnumber "correct" ones.
+ */
+export async function voteSolution(input: {
+  id: string;
+  verdict: "correct" | "wrong";
+  solution?: string;
+  signature?: string;
+}): Promise<SolutionVoteResult> {
+  const headers = await authHeader();
+  const res = await fetch("/api/solutions/vote", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+
+  const json = (await res.json().catch(() => ({}))) as Partial<SolutionVoteResult> & { error?: string };
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : "Your vote could not be saved.");
+  }
+  return {
+    outcome: (json.outcome ?? "unsaveable") as SolutionVoteOutcome,
+    correct: Number(json.correct ?? 0),
+    wrong: Number(json.wrong ?? 0),
+  };
+}
+
+/**
  * Ask the server for the worked solution of one question (see /api/solutions).
- * The server writes it, proves it against the printed answer key and caches it,
- * so the second student gets the same text instantly.
+ * The server writes it and proves it against the printed answer key. The text is
+ * not stored: it becomes the question's solution only after a student reads it
+ * and marks it correct (see voteSolution).
  */
 export async function requestSolutions(
   ids: string[],
