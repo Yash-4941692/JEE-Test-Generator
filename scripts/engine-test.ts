@@ -934,5 +934,12 @@ check(
 );
 check("esu is a unit", textIssues("A potential difference V esu is applied between two charged plates and the field is asked.", words).length === 0);
 
+check(
+  "hyphenated compounds are not judged",
+  textIssues("If m and n are co-prime, then m + n is equal to the value asked in this question.", words).length === 0 &&
+    textIssues("A modern grand-prix racing car travels on a flat circular track of radius R with speed v.", words).length === 0,
+  issueSummary(textIssues("If m and n are co-prime then the value is asked here.", words)),
+);
+
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

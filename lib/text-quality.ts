@@ -86,6 +86,9 @@ function visible(statement: string): string {
   return statement
     // "4th April" is a date, not the word "th".
     .replace(/\b\d+(?:st|nd|rd|th)\b/gi, " ")
+    // "co-prime", "grand-prix", "de-Broglie": hyphenated compounds are one word
+    // to the reader and two to a dictionary, so they are not judged at all.
+    .replace(/\b[A-Za-z]+(?:-[A-Za-z]+)+/g, " ")
     .replace(/\$\$[\s\S]*?\$\$/g, " ")
     .replace(/\$[^$]*\$/g, " ")
     .replace(/\\\([\s\S]*?\\\)/g, " ")
