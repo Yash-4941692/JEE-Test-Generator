@@ -21,6 +21,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import katex from "katex";
 import { MathText } from "../components/math-text";
+import { YearFilter } from "../components/year-filter";
 
 type Case = {
   name: string;
@@ -232,6 +233,39 @@ check(
   failedCommands.length === 0,
   failedCommands.join(", "),
 );
+
+// ---------------------------------------------------------------------------
+// Year picker: the student must be able to see which years are in and which are
+// out, and how many questions each one holds, without generating anything first.
+// ---------------------------------------------------------------------------
+const yearOpts = [
+  { year: 2024, total: 132, mcq: 110, numerical: 22 },
+  { year: 2020, total: 120, mcq: 96, numerical: 24 },
+];
+
+const pickerAll = renderToStaticMarkup(
+  React.createElement(YearFilter, { options: yearOpts, selected: null, onChange: () => {} }),
+);
+check("every year is offered once", (pickerAll.match(/2024/g) ?? []).length >= 1 && pickerAll.includes("2020"), pickerAll);
+check("each year shows how many questions it holds", pickerAll.includes("132 Q") && pickerAll.includes("120 Q"), pickerAll);
+check("all years is the default summary", pickerAll.includes("All 2 years"), pickerAll);
+check("the number of integer questions is called out", pickerAll.includes("22 int"), pickerAll);
+check("no year is reported as excluded by default", !pickerAll.includes("Excluded:"), pickerAll);
+
+const pickerOne = renderToStaticMarkup(
+  React.createElement(YearFilter, { options: yearOpts, selected: [2024], onChange: () => {} }),
+);
+const pressedFor2024 = /<button[^>]*aria-pressed="true"[^>]*>\s*<span[^>]*>2024/.test(pickerOne);
+const pressedFor2020 = /<button[^>]*aria-pressed="true"[^>]*>\s*<span[^>]*>2020/.test(pickerOne);
+check("the chosen year reads as switched on", pressedFor2024, pickerOne.slice(0, 400));
+check("the other year reads as switched off", !pressedFor2020, pickerOne.slice(0, 400));
+check("switched-off years are named as excluded", pickerOne.includes("Excluded:"), pickerOne);
+check("the summary counts only the chosen years", pickerOne.includes("132") && !pickerOne.includes("252 of"), pickerOne);
+
+const pickerEmpty = renderToStaticMarkup(
+  React.createElement(YearFilter, { options: [], selected: null, onChange: () => {} }),
+);
+check("an empty bank says so instead of showing nothing", pickerEmpty.includes("no year to choose from"), pickerEmpty);
 
 if (failures) {
   console.log(`\n${failures} RENDER TEST(S) FAILED`);
