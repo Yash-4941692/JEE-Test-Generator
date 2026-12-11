@@ -36,6 +36,28 @@ function renderTex(tex: string, display: boolean): string {
 
 type Segment = { type: "text" | "math"; value: string; display?: boolean };
 
+/**
+ * `**text**` inside a statement or option is printed bold. Imported questions
+ * keep the emphasis the original paper used ("which is **not** a meaningful
+ * quantity"), and without this the asterisks showed up literally.
+ */
+const BOLD_RE = /\*\*([^*\n]+)\*\*/g;
+
+function Prose({ value }: { value: string }) {
+  if (!value.includes("**")) return <>{value}</>;
+
+  const nodes: Array<string | React.ReactElement> = [];
+  let last = 0;
+  for (const match of value.matchAll(BOLD_RE)) {
+    const start = match.index ?? 0;
+    if (start > last) nodes.push(value.slice(last, start));
+    nodes.push(<strong key={start}>{match[1]}</strong>);
+    last = start + match[0].length;
+  }
+  if (last < value.length) nodes.push(value.slice(last));
+  return <>{nodes}</>;
+}
+
 const MATH_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\$[^$\n]+?\$|\\\([\s\S]+?\\\))/g;
 
 export function splitMath(input: string): Segment[] {
@@ -93,7 +115,7 @@ export function MathText({
           />
         ) : (
           <span key={i} className="whitespace-pre-wrap">
-            {segment.value}
+            <Prose value={segment.value} />
           </span>
         ),
       )}

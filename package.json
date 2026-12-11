@@ -19,8 +19,6 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
     "chart.js": "^4.6.3",
-    "html2canvas": "^1.4.1",
-    "jspdf": "^4.2.1",
     "katex": "^0.19.1",
     "next": "^15.5.29",
     "pdfjs-dist": "^6.5.438",

@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { fetchQuestionsByIds } from "@/lib/data";
-import { exportDocToPdf } from "@/lib/pdf/export";
+import { printDocAsPdf } from "@/lib/pdf/export";
 import { MARKING, type GeneratedPaper, type MarkingPattern, type Question } from "@/lib/types";
-import { formatDate, formatDateTime, slugify } from "@/lib/utils";
+import { formatDate, formatDateTime } from "@/lib/utils";
 import { Icon } from "@/components/icons";
 import { EmptyState, Notice, Spinner } from "@/components/ui";
 import { QuestionCard } from "@/components/question-card";
@@ -72,21 +72,13 @@ export default function PaperPage() {
   }, [authLoading, params.id, store]);
 
   const marks = questions.length * 4;
-  const fileBase = useMemo(
-    () => (paper ? slugify(`${paper.title}-${paper.created_at.slice(0, 10)}`) : "jee-paper"),
-    [paper],
-  );
-
   async function handleExport(kind: ExportKind) {
     setExportError(null);
     setExporting(kind);
     try {
       const doc = EXPORTS.find((e) => e.kind === kind)!;
-      await exportDocToPdf({
-        docId: doc.docId,
-        fileName: `${fileBase}-${kind}.pdf`,
-        headerTitle: paper?.title ?? "JEE Main PYQ Paper",
-      });
+      await printDocAsPdf({ docId: doc.docId });
+      setExportError(null);
     } catch (e) {
       setExportError(e instanceof Error ? e.message : "Export failed.");
     } finally {
@@ -149,6 +141,10 @@ export default function PaperPage() {
             ))}
           </div>
         </div>
+        <p className="mt-2 text-[11px] muted sm:text-right">
+          Opens your browser&apos;s print dialog — choose <strong>Save as PDF</strong> as the destination. The
+          file is real text, so maths stays sharp at any zoom and is searchable.
+        </p>
       </div>
 
       {exportError && <Notice tone="warn" icon="alert" title="Export notice">{exportError}</Notice>}
