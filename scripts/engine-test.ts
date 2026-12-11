@@ -3,6 +3,7 @@ import { summarizeAttempt, answerMatches, marksFor } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
 import { normalizeDifficulty, normalizeQuestionType, readDifficulty, readQuestionDifficulty } from "../lib/question-type";
 import { ALL_CHAPTERS, SYLLABUS, TOTAL_UNITS, canonicalChapter, suggestChapters } from "../lib/syllabus";
+import { normalizeMarkup } from "../lib/question-markup";
 import { latexProblem } from "../lib/solution-latex";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
 import type { Question, Subject } from "../lib/types";
@@ -264,6 +265,30 @@ for (const subject of subjects) {
   check(`${subject} gets exactly 25 (20 + 5)`, mine.length === 25 && mine.filter((q) => q.type === "NUMERICAL").length === 5, mine.length);
 }
 
+
+// --- display markup: backticks, *italics* and Unicode maths become real formulas ---
+const messy =
+  "If `\\vec{P} \\times \\vec{Q} = \\vec{Q} \\times \\vec{P}`, the angle between `\\vec{P}` and `\\vec{Q}` is *θ*(0∘<*θ*<360∘). The value of '*θ*' will be ________∘.";
+const clean = normalizeMarkup(messy);
+check("backtick LaTeX becomes inline maths", clean.includes("$\\vec{P} \\times \\vec{Q} = \\vec{Q} \\times \\vec{P}$"), clean);
+check("no backticks survive", !clean.includes("`"), clean);
+check("no bare asterisks survive", !clean.includes("*"), clean);
+check("theta is typeset", clean.includes("\\theta"), clean);
+check("degree symbols are typeset", clean.includes("^{\\circ}"), clean);
+check("blank underscores stay text", clean.includes("________$^{\\circ}$"), clean);
+check("prose between formulas is kept", clean.startsWith("If $\\vec{P}") && clean.includes("the angle between $\\vec{P}$ and $\\vec{Q}$ is $\\theta"), clean);
+
+check("45° outside maths is typeset", normalizeMarkup("moves at 45° to the x-axis") === "moves at $45^{\\circ}$ to the x-axis");
+check("100°C keeps an upright C", normalizeMarkup("Water boils at 100°C") === "Water boils at $100^{\\circ}\\mathrm{C}$");
+check("non-LaTeX code span just loses its ticks", normalizeMarkup("value is `5 m/s` today") === "value is 5 m/s today");
+check("bold emphasis is left for the renderer", normalizeMarkup("which is **not** correct") === "which is **not** correct");
+check("word italics are left for the renderer", normalizeMarkup("the *net* force") === "the *net* force");
+check("existing inline maths is untouched", normalizeMarkup("If $x^2 + y^2 = 25$, find r") === "If $x^2 + y^2 = 25$, find r");
+check("display maths is untouched", normalizeMarkup("$$\\int_0^1 x\\,dx$$") === "$$\\int_0^1 x\\,dx$$");
+check("plain prose is untouched", normalizeMarkup("NaCl dissolves in water. (a) True (b) False") === "NaCl dissolves in water. (a) True (b) False");
+check("numbers alone are not turned into maths", normalizeMarkup("The answer is 42.") === "The answer is 42.");
+check("empty input is safe", normalizeMarkup("") === "");
+check("stray backtick is dropped", normalizeMarkup("see `here") === "see here");
 
 // --- worked solutions: render checks and the signature that lets a "correct"
 // --- click store the exact text we wrote --------------------------------
