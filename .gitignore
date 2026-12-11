@@ -21,4 +21,5 @@ npm-debug.log*
 *-tmp.tsx
 render-tmp.*
 .msg
+.gitmsg
 .prbody

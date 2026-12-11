@@ -1,4 +1,0 @@
-Remove scratch files that slipped into the last commit
-
-`render-tmp.tsx` and `.msg` were one-off local files; they are gone and the
-patterns that produced them are ignored from now on.
