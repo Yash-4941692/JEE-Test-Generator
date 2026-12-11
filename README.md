@@ -143,10 +143,9 @@ There is **no AI extraction in the app**. A question is published only from:
 
 A row is rejected (HTTP 422 with `{index, id, message}`) unless it has a valid official chapter, a non-empty
 `statement_latex`, a printed answer and — for an MCQ — its options. The chapter check is on *meaning*, not
-spelling: the NCERT title is read as the chapter it means (`Structure of Atom` → **Atomic Structure**,
-`Haloalkanes and Haloarenes` → **Organic Compounds Containing Halogens**), while a name that covers two
-chapters (`Optics`, `Electrostatics`, `Sets, Relations and Functions`) is refused with both names suggested
-instead of guessing. `docs/CHAPTERS.md` is generated from `lib/syllabus.ts` (`npm run docs:chapters`) and
+spelling: the NCERT title is read as the chapter it means (`Amines` → **Compounds Containing Nitrogen**),
+the app's older names still work (`Atomic Structure` → **Structure of Atom**), while a name that covers two
+chapters (`Kinematics`, `Optics`, `Equilibrium`) is refused with both names suggested instead of guessing. `docs/CHAPTERS.md` is generated from `lib/syllabus.ts` (`npm run docs:chapters`) and
 `npm test` fails if the page and the importer ever disagree. `review_flags`-style guessing is gone:
 what is imported is exactly what was imported.
 
@@ -236,7 +235,7 @@ image syntax is stripped, so a solution can never show a broken picture.
 [
   {
     "year": 2023, "session": "Session 1", "exam_date": "25 Jan 2023", "shift": "Shift 1",
-    "subject": "Physics", "chapter": "Kinematics",
+    "subject": "Physics", "chapter": "Units & Measurements",
     "type": "MCQ", "difficulty": "Moderate",
     "statement_latex": "A ball is thrown ... $u = 20\\,\\mathrm{m/s}$",
     "options_json": { "A": "$10$ m", "B": "$15$ m", "C": "$20$ m", "D": "$25$ m" },

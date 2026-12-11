@@ -36,7 +36,7 @@ A missing/unknown `type` is inferred from `options_json`: two or more options �
 | Field | Type | Rules |
 | --- | --- | --- |
 | `subject` | string | exactly `Physics`, `Chemistry` or `Mathematics` |
-| `chapter` | string | an official chapter of that subject — see [CHAPTERS.md](./CHAPTERS.md). Case, punctuation, `&`, plurals and a leading "The" are forgiven, and the NCERT title is read as the chapter it means (`Structure of Atom` is stored as `Atomic Structure`). A name that covers two chapters (`Optics`, `Electrostatics`, `Sets, Relations and Functions`) is rejected with the chapters it could mean — split that file. Anything else unknown is rejected too |
+| `chapter` | string | an official chapter of that subject — see [CHAPTERS.md](./CHAPTERS.md). The list is the one used by the chapter-wise PYQ set at pdf.questions.examgoal.com/past-years/jee/jee-main. Case, punctuation, `&`, plurals and a leading "The" are forgiven, the NCERT title is read as the chapter it means (`Amines` is stored as `Compounds Containing Nitrogen`) and the app's own older names still work (`Atomic Structure` → `Structure of Atom`). A name that covers two chapters (`Kinematics`, `Optics`, `Equilibrium`) is rejected with the chapters it could mean — split that file. Anything else unknown is rejected too |
 | `statement_latex` | string | ≥ 5 characters; LaTeX maths in `$…$` (inline) or `$$…$$` (display). `**text**` renders bold in the app and in exported PDFs |
 | `type` | string | see above |
 | `correct_answer` | string | **required, never guessed.** MCQ: the letter `A`–`D`. Numerical: the printed value, e.g. `1.3` |
