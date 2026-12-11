@@ -5,13 +5,14 @@ import type { Subject } from "./types";
  * bank is imported from:
  *   pdf.questions.examgoal.com/past-years/jee/jee-main
  *
- * That page is the source of the per-chapter PDFs (Physics 31, Chemistry 32,
- * Mathematics 32), so the title on the PDF is the title here — "Structure of
- * Atom", "Work Power & Energy", "3D Geometry", "Semiconductor". A different
- * vocabulary on our side only ever produced refused imports.
+ * That page is the source of the per-chapter PDFs, so the title on the PDF is the
+ * title here — "Structure of Atom", "Work Power & Energy", "3D Geometry",
+ * "Semiconductor". A different vocabulary on our side only ever produced refused
+ * imports.
  *
- * Chapters the source marks *out of syllabus* are kept and flagged, because
- * their PDFs still hold real PYQs: `outOfSyllabus: true`.
+ * The 15 chapters that page marks *out of syllabus* are not carried at all
+ * (Physics 30, Chemistry 23, Mathematics 27 — 80 in total). They are listed in
+ * `OMITTED_CHAPTERS` so their rejection says why instead of looking like a typo.
  *
  * Names are canonical. The Admin uploader matches them through
  * `canonicalChapter`, which tolerates "&", case, plurals, a leading "The", the
@@ -25,8 +26,6 @@ import type { Subject } from "./types";
 export interface SyllabusChapter {
   name: string;
   topics: string[];
-  /** On the source list but dropped from the current JEE Main syllabus. */
-  outOfSyllabus?: boolean;
 }
 
 export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
@@ -151,11 +150,6 @@ export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
       name: "Semiconductor",
       topics: ["Semiconductors & doping", "p-n junction & diode", "Rectifiers & zener", "Logic gates"],
     },
-    {
-      name: "Communication Systems",
-      topics: ["Amplitude & frequency modulation", "Bandwidth of signals", "Propagation of electromagnetic waves", "Antennas & receivers"],
-      outOfSyllabus: true,
-    },
   ],
   Chemistry: [
     {
@@ -169,11 +163,6 @@ export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
     {
       name: "Redox Reactions",
       topics: ["Oxidation numbers", "Balancing redox equations", "Redox titrations", "Electrode processes"],
-    },
-    {
-      name: "Gaseous State",
-      topics: ["Gas laws", "Ideal & real gases", "Kinetic theory of gases", "Critical constants & liquefaction"],
-      outOfSyllabus: true,
     },
     {
       name: "Chemical Equilibrium",
@@ -200,37 +189,12 @@ export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
       topics: ["Rate laws & order", "Integrated rate equations", "Arrhenius & catalysis", "Radioactivity & half-life"],
     },
     {
-      name: "Solid State",
-      topics: ["Unit cells & packing", "Crystal lattices", "Defects in solids", "Conductors & semiconductors"],
-      outOfSyllabus: true,
-    },
-    {
-      name: "Surface Chemistry",
-      topics: ["Adsorption", "Colloids", "Emulsions & gels", "Catalysis"],
-      outOfSyllabus: true,
-    },
-    {
       name: "Periodic Table & Periodicity",
       topics: ["Periodic trends", "Atomic & ionic radii", "Ionisation enthalpy & electron gain", "Anomalies"],
     },
     {
       name: "Chemical Bonding & Molecular Structure",
       topics: ["VSEPR & geometry", "Hybridisation & MO theory", "Bond parameters", "Hydrogen bonding"],
-    },
-    {
-      name: "Isolation of Elements",
-      topics: ["Concentration of ores", "Roasting & calcination", "Extraction of metals", "Refining"],
-      outOfSyllabus: true,
-    },
-    {
-      name: "Hydrogen",
-      topics: ["Position in the periodic table", "Hydrides", "Water & hydrogen peroxide", "Hardness of water"],
-      outOfSyllabus: true,
-    },
-    {
-      name: "s-Block Elements",
-      topics: ["Group 1 & 2 trends", "Compounds of sodium & calcium", "Biological importance", "Diagonal relationship"],
-      outOfSyllabus: true,
     },
     {
       name: "p-Block Elements",
@@ -247,11 +211,6 @@ export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
     {
       name: "Salt Analysis",
       topics: ["Cation analysis", "Anion analysis", "Group separation", "Confirmatory tests"],
-    },
-    {
-      name: "Environmental Chemistry",
-      topics: ["Air pollution", "Water pollution", "Green chemistry", "Ozone & greenhouse effect"],
-      outOfSyllabus: true,
     },
     {
       name: "Basics of Organic Chemistry",
@@ -278,18 +237,8 @@ export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
       topics: ["Amines & basicity", "Diazonium salts", "Amides & cyanides", "Hinsberg & carbylamine tests"],
     },
     {
-      name: "Polymers",
-      topics: ["Classification of polymers", "Addition & condensation polymerisation", "Natural & synthetic rubbers", "Biodegradable polymers"],
-      outOfSyllabus: true,
-    },
-    {
       name: "Biomolecules",
       topics: ["Carbohydrates", "Proteins & enzymes", "Vitamins & nucleic acids", "Hormones"],
-    },
-    {
-      name: "Chemistry in Everyday Life",
-      topics: ["Drugs & their classification", "Antacids & antihistamines", "Cleansing agents", "Food additives"],
-      outOfSyllabus: true,
     },
     {
       name: "Practical Organic Chemistry",
@@ -312,11 +261,6 @@ export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
     {
       name: "Sequences and Series",
       topics: ["AP, GP & HP", "AM–GM–HM inequalities", "Sum of special series", "Recurrence relations"],
-    },
-    {
-      name: "Mathematical Induction",
-      topics: ["Principle of induction", "Summation identities", "Divisibility proofs", "Inequality proofs"],
-      outOfSyllabus: true,
     },
     {
       name: "Binomial Theorem",
@@ -351,32 +295,12 @@ export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
       topics: ["Mean, median & mode", "Variance & standard deviation", "Mean deviation", "Grouped data"],
     },
     {
-      name: "Mathematical Reasoning",
-      topics: ["Statements & logical connectives", "Truth tables", "Converse & contrapositive", "Validity of statements"],
-      outOfSyllabus: true,
-    },
-    {
       name: "Trigonometric Ratio and Identities",
       topics: ["Ratios & standard angles", "Identities & transformations", "Multiple & submultiple angles", "Conditional identities"],
     },
     {
-      name: "Trigonometric Equations",
-      topics: ["General solutions", "Equations with compound angles", "Range of expressions", "Inequalities"],
-      outOfSyllabus: true,
-    },
-    {
       name: "Inverse Trigonometric Functions",
       topics: ["Principal values", "Identities", "Equations", "Graphs & domains"],
-    },
-    {
-      name: "Properties of Triangle",
-      topics: ["Sine & cosine rule", "Projection formulae", "Area of a triangle", "Circumradius & inradius"],
-      outOfSyllabus: true,
-    },
-    {
-      name: "Height and Distance",
-      topics: ["Angles of elevation & depression", "Heights of towers", "Distance problems", "Trigonometric applications"],
-      outOfSyllabus: true,
     },
     {
       name: "Straight Lines and Pair of Straight Lines",
@@ -587,19 +511,40 @@ export const AMBIGUOUS_CHAPTERS: Record<Subject, Record<string, string[]>> = {
     "Organic Compounds Containing Oxygen": ["Alcohols, Phenols and Ethers", "Aldehydes, Ketones and Carboxylic Acids"],
   },
   Mathematics: {
-    Trigonometry: [
-      "Trigonometric Ratio and Identities",
-      "Trigonometric Equations",
-      "Inverse Trigonometric Functions",
-      "Properties of Triangle",
-      "Height and Distance",
-    ],
+    Trigonometry: ["Trigonometric Ratio and Identities", "Inverse Trigonometric Functions"],
     "Sets, Relations and Functions": ["Sets and Relations", "Functions"],
     "Relations and Functions": ["Sets and Relations", "Functions"],
     "Complex Numbers and Quadratic Equations": ["Complex Numbers", "Quadratic Equation and Inequalities"],
     "Integral Calculus": ["Indefinite Integrals", "Definite Integration", "Area Under The Curves"],
     "Conic Sections": ["Parabola", "Ellipse", "Hyperbola"],
   },
+};
+
+/**
+ * Chapters the source page still lists but marks *out of syllabus*. They are not
+ * part of the current JEE Main syllabus, so there is no chapter to file them
+ * under — but the name is real, and a bare "not a chapter" reads like a typo.
+ */
+export const OMITTED_CHAPTERS: Record<Subject, string[]> = {
+  Physics: ["Communication Systems"],
+  Chemistry: [
+    "Gaseous State",
+    "Solid State",
+    "Surface Chemistry",
+    "Isolation of Elements",
+    "Hydrogen",
+    "s-Block Elements",
+    "Environmental Chemistry",
+    "Polymers",
+    "Chemistry in Everyday Life",
+  ],
+  Mathematics: [
+    "Mathematical Induction",
+    "Mathematical Reasoning",
+    "Trigonometric Equations",
+    "Properties of Triangle",
+    "Height and Distance",
+  ],
 };
 
 /** Every accepted spelling, keyed by `chapterKey` so case/punctuation/plurals/lookups all agree. */
@@ -640,6 +585,16 @@ export function ambiguousChapters(subject: Subject, chapter: string): string[] |
 
 export function isAmbiguousChapter(subject: Subject, chapter: string): boolean {
   return ambiguousChapters(subject, chapter) !== null;
+}
+
+/** True for a real chapter name that the current syllabus has dropped. */
+export function isOmittedChapter(subject: Subject, chapter: string): boolean {
+  const needle = chapterKey(chapter);
+  if (!needle) return false;
+  return OMITTED_CHAPTERS[subject].some((name) => {
+    const key = chapterKey(name);
+    return key === needle || singular(key) === singular(needle);
+  });
 }
 
 const STOP_WORDS = new Set(["and", "the", "of", "in", "for", "its", "a", "an", "to", "with"]);
@@ -728,6 +683,9 @@ export function suggestChapters(subject: Subject, chapter: string, limit = 3): s
  * A name that covers two chapters says so, because the fix is to split the file.
  */
 export function chapterError(subject: Subject, chapter: string): string {
+  if (isOmittedChapter(subject, chapter)) {
+    return `"${chapter}" is not part of the ${subject} syllabus any more — there is no chapter to file it under, so skip that file`;
+  }
   const parts = ambiguousChapters(subject, chapter);
   if (parts) {
     return `"${chapter}" covers more than one ${subject} chapter (${parts.join(", ")}) — put one chapter per file`;

@@ -194,15 +194,6 @@ export default function ChaptersPage() {
                           <span className="flex items-baseline gap-2">
                             <span className="text-[11px] tabular muted">{String(idx + 1).padStart(2, "0")}</span>
                             <span className="text-sm font-medium leading-snug">{chapter.name}</span>
-                            {chapter.outOfSyllabus && (
-                              <span
-                                className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
-                                style={{ backgroundColor: "var(--warn-soft)", color: "var(--warn)" }}
-                                title="Dropped from the current JEE Main syllabus; past papers still have these questions."
-                              >
-                                Out of syllabus
-                              </span>
-                            )}
                           </span>
                           <span className="mt-0.5 block text-[11px] leading-snug muted">
                             {chapter.topics.slice(0, 3).join(" · ")}

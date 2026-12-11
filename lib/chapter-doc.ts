@@ -1,6 +1,7 @@
 import {
   AMBIGUOUS_CHAPTERS,
   LEGACY_CHAPTER_ALIASES,
+  OMITTED_CHAPTERS,
   SUBJECT_ORDER,
   SYLLABUS,
   TEXTBOOK_CHAPTER_ALIASES,
@@ -36,7 +37,8 @@ export function renderChapterDoc(): string {
     "The list and its order come from the chapter-wise PYQ set the bank is imported from",
   );
   lines.push(
-    "(pdf.questions.examgoal.com/past-years/jee/jee-main): Physics 31, Chemistry 32, Mathematics 32.",
+    `(pdf.questions.examgoal.com/past-years/jee/jee-main): Physics ${SYLLABUS.Physics.length}, ` +
+      `Chemistry ${SYLLABUS.Chemistry.length}, Mathematics ${SYLLABUS.Mathematics.length}.`,
   );
   lines.push("");
   lines.push(
@@ -54,9 +56,7 @@ export function renderChapterDoc(): string {
   for (const subject of SUBJECT_ORDER) {
     lines.push(`## ${subject} (${SYLLABUS[subject].length})`);
     lines.push("");
-    for (const chapter of SYLLABUS[subject]) {
-      lines.push(chapter.outOfSyllabus ? `- ${chapter.name} — *out of syllabus*` : `- ${chapter.name}`);
-    }
+    for (const chapter of SYLLABUS[subject]) lines.push(`- ${chapter.name}`);
     lines.push("");
   }
 
@@ -92,6 +92,18 @@ export function renderChapterDoc(): string {
     for (const [written, parts] of Object.entries(AMBIGUOUS_CHAPTERS[subject])) {
       lines.push(`| ${subject} | \`${written}\` | ${parts.join(" + ")} |`);
     }
+  }
+  lines.push("");
+
+  lines.push("## Not carried at all");
+  lines.push("");
+  lines.push(
+    "The source page also lists these, marked *out of syllabus*. They are not chapters here, so a",
+  );
+  lines.push("file named after one of them is refused with a one-line explanation. Skip that file.");
+  lines.push("");
+  for (const subject of SUBJECT_ORDER) {
+    lines.push(`- **${subject}**: ${OMITTED_CHAPTERS[subject].map((name) => `\`${name}\``).join(", ")}`);
   }
   lines.push("");
 

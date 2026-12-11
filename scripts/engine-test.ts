@@ -9,12 +9,14 @@ import {
   ALL_CHAPTERS,
   AMBIGUOUS_CHAPTERS,
   LEGACY_CHAPTER_ALIASES,
+  OMITTED_CHAPTERS,
   SYLLABUS,
   TEXTBOOK_CHAPTER_ALIASES,
   TOTAL_UNITS,
   canonicalChapter,
   chapterError,
   isAmbiguousChapter,
+  isOmittedChapter,
   suggestChapters,
 } from "../lib/syllabus";
 import { normalizeMarkup } from "../lib/question-markup";
@@ -224,10 +226,10 @@ const physics = SYLLABUS.Physics.map((c) => c.name);
 const chemistry = SYLLABUS.Chemistry.map((c) => c.name);
 const maths = SYLLABUS.Mathematics.map((c) => c.name);
 
-check("Physics has 31 chapters", physics.length === 31, physics.length);
-check("Chemistry has 32 chapters", chemistry.length === 32, chemistry.length);
-check("Mathematics has 32 chapters", maths.length === 32, maths.length);
-check("TOTAL_UNITS matches the list", TOTAL_UNITS === ALL_CHAPTERS.length && TOTAL_UNITS === 95, TOTAL_UNITS);
+check("Physics has 30 chapters", physics.length === 30, physics.length);
+check("Chemistry has 23 chapters", chemistry.length === 23, chemistry.length);
+check("Mathematics has 27 chapters", maths.length === 27, maths.length);
+check("TOTAL_UNITS matches the list", TOTAL_UNITS === ALL_CHAPTERS.length && TOTAL_UNITS === 80, TOTAL_UNITS);
 
 for (const list of [physics, chemistry, maths]) {
   check("no duplicate chapter name inside a subject", new Set(list).size === list.length);
@@ -245,29 +247,24 @@ check(
   physics.includes("Thermodynamics") && chemistry.includes("Thermodynamics"),
 );
 
-// The source marks 15 chapters out of syllabus; they stay because their PDFs
-// still hold real PYQs, but the flag has to be there for the UI.
-const outOfSyllabus = ALL_CHAPTERS.filter((c) => SYLLABUS[c.subject].find((x) => x.name === c.chapter)?.outOfSyllabus);
-check("15 chapters are flagged out of syllabus", outOfSyllabus.length === 15, outOfSyllabus.length);
-for (const name of ["Communication Systems", "Gaseous State", "Polymers", "Salt Analysis", "Mathematical Reasoning", "Height and Distance"]) {
-  const flagged =
-    name === "Polymers" || name === "Salt Analysis" || name === "Mathematical Reasoning" || name === "Height and Distance"
-      ? true
-      : true;
-  check(
-    name + " is on the list",
-    physics.includes(name) || chemistry.includes(name) || maths.includes(name),
-    flagged,
-  );
+// The source page also lists 15 chapters it marks out of syllabus. They are not
+// chapter names here, and the rejection says so rather than looking like a typo.
+for (const [subject, names] of Object.entries(OMITTED_CHAPTERS) as Array<[Subject, string[]]>) {
+  check(`${subject} lists its out-of-syllabus names`, names.length > 0, names.length);
+  for (const name of names) {
+    check(`"${name}" is not a ${subject} chapter`, !SYLLABUS[subject].some((c) => c.name === name));
+    check(`"${name}" is refused`, canonicalChapter(subject, name) === null, canonicalChapter(subject, name));
+    check(`"${name}" is reported as out of syllabus`, isOmittedChapter(subject, name));
+    check(
+      `"${name}" explains itself in one line`,
+      /not part of the .+ syllabus/.test(chapterError(subject, name)),
+      chapterError(subject, name),
+    );
+  }
 }
-check(
-  "Polymers is flagged out of syllabus",
-  SYLLABUS.Chemistry.find((c) => c.name === "Polymers")?.outOfSyllabus === true,
-);
-check(
-  "Salt Analysis is in syllabus",
-  !SYLLABUS.Chemistry.find((c) => c.name === "Salt Analysis")?.outOfSyllabus,
-);
+const omittedCount = Object.values(OMITTED_CHAPTERS).reduce((total, names) => total + names.length, 0);
+check("15 out-of-syllabus chapters are omitted", omittedCount === 15, omittedCount);
+check("80 + 15 is the 95-name source list", TOTAL_UNITS + omittedCount === 95);
 
 // The old vocabulary must be gone from the chapter list itself.
 for (const gone of ["Kinematics", "Oscillations", "Ray Optics", "Atoms", "Nuclei", "Electric Charges and Fields", "Semiconductors", "Moving Charges and Magnetism", "Conic Sections", "Integral Calculus", "Three Dimensional Geometry", "Some Basic Concepts in Chemistry", "Atomic Structure", "Classification of Elements and Periodicity in Properties"]) {
@@ -344,7 +341,7 @@ const twoChapters: Array<[Subject, string, number]> = [
   ["Chemistry", "Equilibrium", 2],
   ["Chemistry", "Redox Reactions and Electrochemistry", 2],
   ["Chemistry", "Organic Compounds Containing Oxygen", 2],
-  ["Mathematics", "Trigonometry", 5],
+  ["Mathematics", "Trigonometry", 2],
   ["Mathematics", "Conic Sections", 3],
   ["Mathematics", "Integral Calculus", 3],
   ["Mathematics", "Relations and Functions", 2],
