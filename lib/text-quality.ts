@@ -51,7 +51,8 @@ const ALLOWED_TOKENS = new Set(
    aq aqs std conc dil sat ppt vol wt eq oxid red oxidised reduced cat stp ntp rt liq calc
    ref tab nos viz resp temp const coeff eff init final net tot avg approx ans soln
    mg ml kl dl cl mmol ppm ppb upto anhyd di tri mono bi tetra penta hexa iso neo ortho meta
-   para cis trans ene yne oic ous ide ate ite hydr carb oxy nitro sulpha sulfo`
+   para cis trans ene yne oic ous ide ate ite hydr carb oxy nitro sulpha sulfo
+   de di bi tri multi mono tetra penta hexa iso neo ortho meta anti syn non pre post semi sub`
     .split(/\s+/)
     .filter(Boolean),
 );
