@@ -27,6 +27,7 @@ const NAV: NavItem[] = [
   { href: "/mock", label: "Sunday Mock", icon: "timer", short: "Mock" },
   { href: "/performance", label: "Performance", icon: "chart", short: "Stats" },
   { href: "/activity", label: "Activity", icon: "clipboard", short: "Activity" },
+  { href: "/feedback", label: "Feedback", icon: "mail", short: "Feedback" },
   { href: "/analytics", label: "Coverage & Frequency", icon: "database", short: "Coverage" },
   { href: "/admin", label: "Admin Panel", icon: "shield", short: "Admin", adminOnly: true },
 ];

@@ -23,6 +23,7 @@ import katex from "katex";
 import { MathText } from "../components/math-text";
 import { YearFilter } from "../components/year-filter";
 import { PaperSectionHeader, SectionNav } from "../components/paper-section";
+import { FeedbackStatusChips, FeedbackStatusBadge } from "../components/feedback-status";
 import { paperSections } from "../lib/sections";
 
 type Case = {
@@ -301,3 +302,26 @@ if (failures) {
   process.exit(1);
 }
 console.log("\nALL RENDER TESTS PASSED");
+
+// --- feedback triage: the owner must see every state, and only one on ---
+const chipsHtml = renderToStaticMarkup(
+  React.createElement(FeedbackStatusChips, { value: "in_progress", onChange: () => {} }),
+);
+check(
+  "all five triage states are visible at once",
+  ["New", "On it", "Done", "Unresolved", "Not required"].every((label) => chipsHtml.includes(`>${label}</button>`)),
+  chipsHtml.slice(0, 300),
+);
+check(
+  "only the current state reads as pressed",
+  (chipsHtml.match(/aria-pressed="true"/g) ?? []).length === 1 && chipsHtml.includes('aria-pressed="true"'),
+  String((chipsHtml.match(/aria-pressed="true"/g) ?? []).length),
+);
+check(
+  "a done badge says Done",
+  renderToStaticMarkup(React.createElement(FeedbackStatusBadge, { status: "done" })).includes(">Done<"),
+);
+check(
+  "not-required is said plainly, not as an internal code",
+  renderToStaticMarkup(React.createElement(FeedbackStatusBadge, { status: "not_required" })).includes("Not required"),
+);
