@@ -4,6 +4,7 @@ import { makeQuestionId } from "../lib/question-id";
 import { normalizeDifficulty, normalizeQuestionType, readDifficulty, readQuestionDifficulty } from "../lib/question-type";
 import { readFileSync } from "node:fs";
 import { renderChapterDoc } from "../lib/chapter-doc";
+import { formatBytes, importList } from "../lib/bulk-import";
 import {
   ALL_CHAPTERS,
   AMBIGUOUS_CHAPTERS,
@@ -392,6 +393,27 @@ check(
   chapterDoc.trim() === renderChapterDoc().trim(),
   "run `npm run docs:chapters`",
 );
+
+// --- bulk import payload: pasted text, a dropped file, or the API envelope ---
+// The admin can drop a .json file now, so the payload reaches `importList` in
+// whatever shape the file was saved in. Reading an envelope as "one question"
+// used to fail every row with "Invalid subject".
+const sampleRow = { id: "CHE-TEST-1", subject: "Chemistry", chapter: "Structure of Atom" };
+check("a JSON array is the question list", importList([sampleRow, sampleRow]).length === 2);
+check("a lone question object still imports", importList(sampleRow).length === 1);
+check(
+  'a { "questions": [ … ] } envelope is opened',
+  importList({ questions: [sampleRow, sampleRow, sampleRow] }).length === 3,
+  importList({ questions: [sampleRow, sampleRow, sampleRow] }).length,
+);
+const withJunk = importList([sampleRow, null, 42]);
+check("junk entries keep their position instead of being dropped", withJunk.length === 3, withJunk.length);
+check("a junk entry becomes an empty row the validator can name", Object.keys(withJunk[1]).length === 0, withJunk[1]);
+check("an empty file has nothing to import", importList([]).length === 0);
+check("a question nested in an array is not mistaken for a question", Object.keys(importList([[sampleRow]])[0]).length === 0);
+check('the file-size label reads "900 B"', formatBytes(900) === "900 B", formatBytes(900));
+check('the file-size label reads "2 KB"', formatBytes(2048) === "2 KB", formatBytes(2048));
+check('the file-size label reads "1.5 MB"', formatBytes(1572864) === "1.5 MB", formatBytes(1572864));
 
 // --- explicit MCQ / integer mix (custom + JEE Main pattern) ---
 const typed = generatePaper({ pool, subjects, count: 0, mcq: 6, numerical: 3, mode: "practice", seed: 7 });

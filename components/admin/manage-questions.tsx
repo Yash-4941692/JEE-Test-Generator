@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminSearchQuestions } from "@/lib/data";
 import { publishQuestions } from "@/lib/api-client";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { SUBJECT_ORDER, canonicalChapter, suggestChapters } from "@/lib/syllabus";
 import { readQuestionDifficulty } from "@/lib/question-type";
+import { MAX_IMPORT_BYTES, MAX_IMPORT_QUESTIONS, formatBytes, importList } from "@/lib/bulk-import";
 import type { Difficulty, Question, Subject } from "@/lib/types";
 import { Icon } from "@/components/icons";
 import { ConfirmModal, Modal, Notice, SectionHeader, Spinner, SubjectDot } from "@/components/ui";
@@ -46,6 +47,10 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
 
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
+  const [importFile, setImportFile] = useState<{ name: string; size: number } | null>(null);
+  const [importDragging, setImportDragging] = useState(false);
+  const [showImportText, setShowImportText] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
 
@@ -94,6 +99,40 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
   }
 
   /**
+   * Read the chosen file in the browser and hand its text to the same preview the
+   * paste box uses — a chapter file runs to hundreds of questions, and selecting
+   * and copying that much text is where the keyboard gives up.
+   */
+  async function handleImportFile(file: File | null | undefined) {
+    if (!file) return;
+    setImportMessage(null);
+    const jsonish = /\.(json|txt)$/i.test(file.name) || /json|text/.test(file.type);
+    if (!jsonish) {
+      setImportMessage(`“${file.name}” is not a JSON file — choose the .json file you exported.`);
+      return;
+    }
+    if (file.size > MAX_IMPORT_BYTES) {
+      setImportMessage(
+        `“${file.name}” is ${formatBytes(file.size)}; one file must be under ${formatBytes(MAX_IMPORT_BYTES)}. ` +
+          "Split it by chapter and import the parts one at a time.",
+      );
+      return;
+    }
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        setImportMessage(`“${file.name}” is empty.`);
+        return;
+      }
+      setImportText(text);
+      setImportFile({ name: file.name, size: file.size });
+      setShowImportText(false);
+    } catch {
+      setImportMessage("That file could not be read. Try choosing it again.");
+    }
+  }
+
+  /**
    * Live difficulty read-out for the pasted JSON. The bank can arrive with a
    * `difficulty` the importer cannot interpret ("Easy (1)", `{ "level": "Hard" }`),
    * and silent flattening to Moderate used to be invisible until a student opened
@@ -108,8 +147,8 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
     } catch {
       return { error: "Waiting for valid JSON…" as const };
     }
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    if (!list.length) return { error: "The array is empty." as const };
+    const list = importList(parsed);
+    if (!list.length) return { error: "There are no questions in that file." as const };
     const mix = { Easy: 0, Moderate: 0, Hard: 0 };
     const unrecognised = new Map<string, number>();
     const chapters = new Map<string, number>();
@@ -118,7 +157,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
     const renamed = new Map<string, { from: string; to: string }>();
     const unknownChapters = new Map<string, { name: string; subject: string; suggestions: string[] }>();
     for (const item of list) {
-      const record = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const record = item;
       const reading = readQuestionDifficulty(record);
       mix[reading.value] += 1;
       if (!reading.recognised) {
@@ -170,10 +209,10 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
     try {
       parsed = JSON.parse(importText);
     } catch {
-      setImportMessage("Invalid JSON — expected an array of objects.");
+      setImportMessage('Invalid JSON — expected an array of questions, or { "questions": [ … ] }.');
       return;
     }
-    const list = Array.isArray(parsed) ? parsed : [parsed];
+    const list = importList(parsed);
     setImporting(true);
     try {
       const { result } = await publishQuestions(list as Record<string, unknown>[]);
@@ -189,6 +228,8 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
       }
       setImportMessage(summary);
       setImportText("");
+      setImportFile(null);
+      setShowImportText(false);
       await load();
       onChanged();
     } catch (e) {
@@ -407,12 +448,20 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         title="Bulk JSON import"
-        description="Paste an array of question objects. Existing IDs are updated; new IDs are inserted."
+        description="Drop or choose a JSON file, or paste the array. Existing IDs are updated; new IDs are inserted."
         size="lg"
         footer={
           <>
             <button className="btn btn-secondary" onClick={() => setImportOpen(false)}>Close</button>
-            <button className="btn btn-primary" onClick={handleImport} disabled={importing || !importText.trim()}>
+            <button
+              className="btn btn-primary"
+              onClick={handleImport}
+              disabled={
+                importing ||
+                !importText.trim() ||
+                (importPreview !== null && "count" in importPreview && importPreview.count > MAX_IMPORT_QUESTIONS)
+              }
+            >
               {importing ? <Spinner size={14} /> : <Icon name="upload" size={14} />} Import
             </button>
           </>
@@ -433,6 +482,80 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
             Optional: <code>options_json</code> (A–D), <code>solution_latex, concept, concept_cluster, diagram_urls,
             diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the chapter list (e.g. <code>Kinematics</code>, <code>Circular Motion</code>, <code>Semiconductors</code>); an unknown name is rejected with the closest matches. The NCERT title is read as the chapter it means (<code>Structure of Atom</code> → <code>Atomic Structure</code>); a name that covers two chapters is refused, so split that file.
           </p>
+          <div
+            className="rounded-xl border border-dashed p-3 transition-colors"
+            style={{
+              borderColor: importDragging ? "var(--primary)" : "var(--border-strong)",
+              backgroundColor: importDragging ? "var(--primary-soft)" : "transparent",
+            }}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setImportDragging(true);
+            }}
+            onDragLeave={() => setImportDragging(false)}
+            onDrop={async (event) => {
+              event.preventDefault();
+              setImportDragging(false);
+              const dropped = event.dataTransfer.files;
+              await handleImportFile(dropped?.[0]);
+              // Dropping a whole folder of chapter files at once: say so rather
+              // than importing one and leaving the rest silently behind.
+              if (dropped && dropped.length > 1) {
+                setImportMessage(
+                  `One file at a time — “${dropped[0].name}” is loaded. Import it, then drop the next one.`,
+                );
+              }
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json,.txt,text/plain"
+              className="hidden"
+              onChange={(event) => {
+                void handleImportFile(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+            />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <button type="button" className="btn btn-secondary" onClick={() => fileInputRef.current?.click()}>
+                <Icon name="file" size={14} /> Choose a JSON file
+              </button>
+              <p className="text-xs muted">
+                or drop the file here. It is read in this browser; nothing is sent until you press Import.
+              </p>
+            </div>
+          </div>
+
+          {importFile && !showImportText && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <span className="flex min-w-0 items-center gap-2 text-xs">
+                <Icon name="file" size={14} />
+                <span className="truncate">
+                  {importFile.name} · {formatBytes(importFile.size)}
+                </span>
+              </span>
+              <span className="flex shrink-0 gap-1">
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowImportText(true)}>
+                  Show text
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    setImportFile(null);
+                    setImportText("");
+                  }}
+                >
+                  Remove
+                </button>
+              </span>
+            </div>
+          )}
+
           {importPreview && "error" in importPreview && (
             <p className="text-xs muted">{importPreview.error}</p>
           )}
@@ -443,6 +566,12 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
                 <strong>{importPreview.mix.Easy} Easy</strong> · {importPreview.mix.Moderate} Moderate ·{" "}
                 <strong>{importPreview.mix.Hard} Hard</strong>
               </p>
+              {importPreview.count > MAX_IMPORT_QUESTIONS && (
+                <Notice tone="danger" icon="alert">
+                  {importPreview.count} questions is more than the {MAX_IMPORT_QUESTIONS} the server accepts in one
+                  import. Split the file by chapter and import the parts one at a time.
+                </Notice>
+              )}
               {importPreview.unrecognised.length > 0 && (
                 <Notice tone="warn" icon="alert">
                   {importPreview.total} difficulty value(s) will be stored as Moderate because they are not
@@ -483,13 +612,18 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
               )}
             </div>
           )}
-          <textarea
-            className="textarea font-mono text-[11px]"
-            rows={12}
-            placeholder='[{ "year": 2023, "session": "Session 1", "subject": "Physics", "chapter": "Kinematics", "type": "MCQ", "difficulty": "Moderate", "statement_latex": "…", "options_json": { "A": "…" }, "correct_answer": "B" }]'
-            value={importText}
-            onChange={(e) => setImportText(e.target.value)}
-          />
+          {(!importFile || showImportText) && (
+            <textarea
+              className="textarea font-mono text-[11px]"
+              rows={12}
+              placeholder='[{ "year": 2023, "session": "Session 1", "subject": "Physics", "chapter": "Kinematics", "type": "MCQ", "difficulty": "Moderate", "statement_latex": "…", "options_json": { "A": "…" }, "correct_answer": "B" }]'
+              value={importText}
+              onChange={(event) => {
+                setImportText(event.target.value);
+                if (importFile) setImportFile(null);
+              }}
+            />
+          )}
         </div>
       </Modal>
     </div>

@@ -3,6 +3,11 @@
 Admin → **Manage Questions** → **Bulk JSON import**, or `POST /api/admin/publish` with
 `{ "questions": [ … ] }` and an `Authorization: Bearer <supabase access token>` header.
 
+In that dialog you can **drop or choose a `.json` file** instead of pasting. The file is read in the
+browser, previewed exactly like pasted text (counts, difficulty mix, chapters, unknown names) and only
+sent when you press Import — nothing is uploaded before that. A bare array, a single question object,
+or the `{ "questions": [ … ] }` envelope are all accepted; one file must be under 8 MB.
+
 Max **500 questions per request**. The whole batch is validated first: if any question fails,
 **nothing** is written and you get `422` with a per-index error list.
 
