@@ -157,9 +157,12 @@ export async function exportDocToPdf({ docId, fileName, headerTitle }: ExportOpt
 
       host.appendChild(pageEl);
 
+      // Raster scale and quality matter for maths: a fraction bar is ~1 CSS px,
+      // so at scale 2 a JPEG turns it into a blurred smear that reads as "the
+      // line moved up". 2.5x keeps the bar solid and the glyph edges clean.
       const canvas = await html2canvas(pageEl, {
         backgroundColor: "#ffffff",
-        scale: 2,
+        scale: 2.5,
         useCORS: true,
         logging: false,
         windowWidth: PAGE_W,
@@ -167,7 +170,7 @@ export async function exportDocToPdf({ docId, fileName, headerTitle }: ExportOpt
         height: PAGE_H,
       });
 
-      const img = canvas.toDataURL("image/jpeg", 0.92);
+      const img = canvas.toDataURL("image/jpeg", 0.96);
       if (!firstPage) doc.addPage();
       doc.addImage(img, "JPEG", 0, 0, 210, 297);
       doc.setFont("helvetica", "normal");

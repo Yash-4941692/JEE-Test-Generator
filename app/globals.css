@@ -296,33 +296,47 @@ body {
 }
 
 /*
- * KaTeX inside an exported PDF — same maths, raster-safe painting.
+ * KaTeX inside an exported PDF (the html2canvas raster path).
  *
- * The on-screen rules above stay exactly as they are (the web view is correct).
- * Two of them misbehave once html2canvas rasterises the page at 2x:
+ * The on-screen rules above stay exactly as they are — the web view is correct.
+ * Two things break only when html2canvas paints the page:
  *
- *   1. `.katex-display { overflow-x: auto; overflow-y: hidden }` turns every
- *      display equation into a scroll container, and html2canvas clips to that
- *      box. Numerators, exponents and radical tails lose their top edge, which
- *      is why powers look shaved in the PDF but perfect on screen.
- *   2. The fraction bar is a 0.04em bottom *border* on a 1px inline-block —
- *      ~0.5px at 12.5px text. html2canvas rounds border widths to whole device
- *      pixels, so the hairline lands on the numerator's descenders and the
- *      division looks broken. A 1.6px bar (≈3 device px at scale 2) is painted
- *      where the browser would put it and stays legible at print size.
+ * 1. BASELINE. html2canvas draws each text run at
+ *        lineBoxTop + (measuredFontAscent + 1px)
+ *    where the ascent comes from a probe element measured with `line-height:
+ *    normal`, while `lineBoxTop` is the real line box. Any line-height on the
+ *    element therefore shifts the glyph by `1px - halfLeading`. At 1.55 that is
+ *    a 2.4px lift for a 12.5px glyph and a 0.6px lift for a 6px superscript —
+ *    invisible in a paragraph, but inside a fraction the numerator, the bar and
+ *    the denominator sit ~2px apart, so the bar lands on the numerator and
+ *    exponents sink into their base glyphs.
+ *    Forcing `halfLeading` to exactly 1px (`line-height: 1em + 2px`) cancels
+ *    that shift for every element, whatever its font size. It only changes the
+ *    height of line boxes that are already zero-height/overflowing inside
+ *    KaTeX's vlist, so the browser layout is untouched.
+ *
+ * 2. CLIPPING. `.katex-display { overflow-x: auto }` (screen-only, for wide
+ *    equations) makes html2canvas clip every formula to its box, shaving tall
+ *    numerators and radical tails. The export renders without that scroll box.
+ *
+ * The fraction bar itself keeps KaTeX's geometry; it is only made a whole
+ * device pixel thick so it survives the raster without vanishing.
  */
+.pdf-page .katex,
+.pdf-page .katex * {
+  line-height: calc(1em + 2px);
+}
 .pdf-page .katex-display,
 .print-root .katex-display {
   overflow: visible;
-  padding: 0.45em 0;
+  padding: 0.35em 0;
 }
 .pdf-page .katex .mfrac .frac-line,
 .print-root .katex .mfrac .frac-line {
   border-bottom-style: solid !important;
-  border-bottom-width: 1.6px !important;
+  border-bottom-width: 1px !important;
   border-bottom-color: currentColor !important;
 }
-/* Same treatment for the other zero-content "line" primitives. */
 .pdf-page .katex .overline-line,
 .pdf-page .katex .underline-line,
 .pdf-page .katex .hline,
@@ -332,7 +346,7 @@ body {
 .print-root .katex .hline,
 .print-root .katex .rule {
   border-bottom-style: solid !important;
-  border-bottom-width: 1.6px !important;
+  border-bottom-width: 1px !important;
   border-bottom-color: currentColor !important;
 }
 
