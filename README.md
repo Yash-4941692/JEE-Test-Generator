@@ -1,8 +1,8 @@
 # JEE Main PYQ Paper Generator & Smart Mock Test Platform
 
-A production full-stack platform for **JEE Main Paper 1 (Physics · Chemistry · Mathematics)** built with Next.js App Router, TypeScript, Tailwind CSS, Supabase (Postgres + Auth + Storage) and Google Gemini for PDF extraction.
+A production full-stack platform for **JEE Main Paper 1 (Physics · Chemistry · Mathematics)** built with Next.js App Router, TypeScript, Tailwind CSS, Supabase (Postgres + Auth + Storage) and Google Gemini for on-demand, answer-key-verified worked solutions.
 
-Students select chapters from the official 54-unit NTA syllabus, generate targeted papers from **authentic previous-year questions**, attempt a full NTA-pattern CBT every Sunday, and analyse chapter-wise performance and PYQ frequency. Admins turn chapter PDFs into verified, diagram-complete question records — with no AI-fabricated questions ever.
+Students select chapters from the official 54-unit NTA syllabus, generate targeted papers from **authentic previous-year questions**, attempt a full NTA-pattern CBT every Sunday, and analyse chapter-wise performance and PYQ frequency. Questions enter the bank through a validated Bulk JSON import or manual entry — with no AI-fabricated questions ever; the AI is reserved for what students need, namely a worked solution under any question once answers are revealed.
 
 ---
 
@@ -13,7 +13,7 @@ Students select chapters from the official 54-unit NTA syllabus, generate target
 | Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
 | Schema, RLS, views, storage bucket | **Applied** — see `supabase/migrations/0001_init.sql` |
 | Next.js app | Complete, `npm run build` passes |
-| Gemini extraction | Code complete — requires `GEMINI_API_KEY` + outbound network from the server |
+| AI worked solutions (student side) | Live — written on click, proven against the printed answer key, then cached in the bank |
 | Google OAuth | Code complete — provider must be enabled in your Supabase project (see §4) |
 | Question bank | **Empty by design** (see §9 Authenticity policy) |
 | Live site | **https://jeepyq-omega.vercel.app** (Vercel project `jeepyq`, hobby plan) |
@@ -27,10 +27,9 @@ Students select chapters from the official 54-unit NTA syllabus, generate target
 - **Next.js 15 (App Router)** + **TypeScript** + **Tailwind CSS** (responsive, dark/light theme)
 - **KaTeX** for all mathematics, physics and chemistry typesetting (`components/math-text.tsx`)
 - **Chart.js / react-chartjs-2** for progression, accuracy and subject charts
-- **PDF.js** for client-side PDF page rendering, diagram cropping and the "Clean faint watermark" filter
 - **html2canvas + jsPDF** for the three print-ready A4 PDF exports with page numbers and no mid-question page breaks
 - **Supabase**: PostgreSQL with Row-Level Security, Auth (Google + email magic link), Storage bucket `question-diagrams`
-- **Gemini API** (`@google/genai`, server-side only) for PDF → strict JSON extraction
+- **Gemini API** (`@google/genai`, server-side only) for student-facing worked solutions, with a deterministic answer-key check in front of every result
 
 ---
 
@@ -49,6 +48,7 @@ NEXT_PUBLIC_SUPABASE_URL=https://vrjelxrbuvynpbcjwmcn.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon / publishable key>
 GEMINI_API_KEY=<your key>          # server only — never NEXT_PUBLIC_
 GEMINI_MODEL=gemini-3.5-flash      # optional; auto-falls back if your key cannot use it
+SOLUTION_TOKEN_SECRET=<random hex>  # must match public.app_config.solution_token
 ```
 
 Production build:
@@ -57,7 +57,7 @@ Production build:
 npm run build && npm start
 ```
 
-`GEMINI_API_KEY` is read **exclusively** inside `/api/admin/extract-pdf` (Node runtime). It is never bundled into client JS.
+`GEMINI_API_KEY` and `SOLUTION_TOKEN_SECRET` are read **exclusively** inside the Node-runtime route `/api/solutions`. Neither is ever bundled into client JS.
 
 ---
 
@@ -131,112 +131,65 @@ any time from the account menu (**Edit my name**).
 
 ## 6. Admin Panel → how questions get published
 
-### Upload modes
+### Two routes in, and only two
 
-The common case — a chapter compilation that spans **many years** — needs no year at all:
+There is **no AI extraction in the app**. A question is published only from:
 
-| Mode | You pick | Gemini decides per question |
-| --- | --- | --- |
-| **Chapter PDF (default)** | Subject + official chapter | year, session, exam date, shift |
-| *Advanced:* “PDF covers many chapters” | Subject (or auto-detect) | those **plus** the official chapter of each question |
+1. **Bulk JSON import** — paste or upload an array of question objects; the server validates every row
+   (official NTA chapter, printed answer, type, year) before it touches the database. Contract:
+   **[docs/BULK-JSON.md](docs/BULK-JSON.md)**, chapter list: **[docs/CHAPTERS.md](docs/CHAPTERS.md)**.
+2. **Manual entry** — one question at a time in the admin form, with the same validation.
 
-`review_flags` mark anything the model had to guess (no printed year, chapter it could not map, missing
-answer, diagram to crop). Publishing is blocked until every question has a valid official chapter and an
-answer from the printed key. `source_ref` keeps `year · date · shift · page · file` for admin/analytics only —
-the question paper and the printed PDFs **never** show the year, session, date or shift.
+A row is rejected (HTTP 422 with `{index, id, message}`) unless it has a valid official chapter, a non-empty
+`statement_latex`, a printed answer and — for an MCQ — its options. `review_flags`-style guessing is gone:
+what is imported is exactly what was imported.
 
-### Steps
+Missing figures stay `missing_original` and are **never** replaced with AI-drawn illustrations; attach the
+original figure through the form (WebP in the `question-diagrams` bucket) when you have it.
 
-1. **Upload & Extract** tab → choose a mode → select the PDF (≤ 20 MB) → **Extract questions**.
-   The server posts the PDF to Gemini with a strict JSON schema. The model is instructed to:
-   - transcribe statements **verbatim**, never invent or paraphrase;
-   - strip coaching logos, tiled background text, headers/footers, QR codes and page numbers;
-   - emit LaTeX for all mathematics/chemistry (KaTeX-compatible, `$…$` / `$$…$$`);
-   - use only printed official answers (blank when absent — nothing is guessed);
-   - flag `requires_diagram` and report the source page number.
-   **If nothing comes back** the server has already retried automatically with a deliberately loose
-   schema (statements only). The admin UI then shows an **Extraction report** with the model, one line per
-   pass, `finishReason`, input/output/thinking token counts, the approximate page count and whether the PDF
-   has a text layer. Two escape hatches live there:
-   - **Pages (optional)** — put `1-15` (or `16-30`, …) to extract the PDF in slices. This is the fix for
-     `finishReason MAX_TOKENS`, for very dense layouts and for chapter files big enough that one pass cannot
-     hold every question. Drafts from each slice are appended to the review list and de-duplicated by id.
-   - a scanned PDF (no text layer) is still read by Gemini's vision, but OCR'ing it first is more reliable.
-2. **AI solutions (optional but recommended)** → **AI solutions (n)** in the review header, or **AI write &
-   verify** per question. See §6.1.
-3. **Diagram cropper** (PDF.js) renders the PDF beside the extracted list. Click **Crop** on a question, drag a
-   box on the original figure, optionally enable **Clean faint watermark**, then **Crop & attach**. The crop is
-   compressed to **WebP**, uploaded to `question-diagrams`, and attached with `diagram_status: "attached"`.
-4. **Review** each extracted question inline (statement, options, answer, solution, chapter, difficulty,
-   concept/cluster, year/session/shift).
-5. **Publish to database** → `POST /api/admin/publish` (JWT-verified + `is_admin`), de-duplicated by question
-   ID, with validation (official chapter, answer required, year 2002–2100).
-6. **Manage Questions** tab: search/paginate, edit, delete, add manually, or **Bulk JSON import**.
-
-Missing figures are flagged `missing_original` and are **never** replaced with AI-drawn illustrations.
-
-### 6.0 The pipeline (four model passes, each with a backup)
-
-One question never depends on a single model call:
-
-| Stage | Endpoint | What it does | If it comes back empty |
-| --- | --- | --- | --- |
-| 1. Slice scanner | `/api/admin/extract-pdf` | a PDF over 10 pages is **physically split** (`pdf-lib`) into 10-page extracts; up to 10 run **4 at a time**, each sending only its own extract (~0.5 MB instead of the whole file) | that window is re-tried with the loose "transcribe whatever you can see" prompt, then once more on its own in a second round |
-| 2. Whole-file sweep | same route | run only when every window came back empty | — |
-| 2b. Answer-key reader | same route | runs **in parallel with the windows** over the whole PDF and returns `{question number → printed answer}`, which the server maps onto the drafts | unmatched questions stay blank and flagged |
-| 3. Formatter | `/api/admin/polish` | repairs LaTeX, spacing, OCR artefacts and leftover page chrome in batches of 12 | a rewrite is **discarded** unless every digit of the question survives |
-| 4. Solutions + verifier | `/api/admin/solutions` | writes solutions, then checks each final answer against the printed key (§6.1) | `ai_unverified` instead of a silent pass |
-
-Sending the *whole* file to every window was a real bug: each call carried ~64 page-images, so four
-concurrent windows blew through the model's tokens-per-minute budget and came back empty (five of seven
-in one run). Slicing makes each window a genuinely small request and lets failures be retried one at a time.
-
-Why slicing matters: a 64-page chapter PDF holds ~280 questions. One response cannot carry them, and a
-model asked for everything at once quietly returns a handful. Ten-page windows keep each answer inside the
-output budget, and because every window is independent, a bad window costs 10 pages instead of the whole file.
-
-The answer key is the one thing a per-page window can never see (it lives on the last pages), so a
-dedicated agent reads it on its own and the server matches it by the question number printed in the PDF.
-A slice answer that disagrees with the printed key is replaced by the key and reported, never the other
-way round.
-
-The **Extraction report** under the review list shows every pass: model, page range, `finishReason`,
-input/output/thinking tokens, plus the PDF's page count and whether it has a text layer. Page ranges that
-returned nothing are named in the warnings, so you can retry exactly those with the **Pages** box.
-
-> Printed-from-browser PDFs (Skia/PDF, Chrome print) have a text layer with **holes where the maths sits** —
-> formulas and options are drawn as images. That is why the extractor is told to read the page visually and
-> rebuild each symbol in LaTeX rather than trusting the selectable text.
+`source_ref` keeps `year · date · shift · page · file` for admin/analytics only — the question paper and the
+printed PDFs **never** show the year, session, date or shift.
 
 ### 6.0b Bulk JSON import
 
-If questions are produced anywhere else (another model, a script, a spreadsheet), skip extraction and
-paste them into **Manage Questions → Bulk JSON import**. The full contract — exact `type` values,
+Produce questions anywhere — a script, a spreadsheet, another model — then paste them into
+**Manage Questions → Bulk JSON import**. The full contract — exact `type` values,
 required fields, chapter names and error messages — is in **[docs/BULK-JSON.md](docs/BULK-JSON.md)**,
 with the official chapter list in **[docs/CHAPTERS.md](docs/CHAPTERS.md)**.
 
-### 6.1 AI solutions + answer-key verification
+### 6.1 AI worked solutions (student side)
 
-Solutions may be AI-written — questions never are. `POST /api/admin/solutions` (batches of 10):
+Questions are never AI-written; **solutions may be**. A student sees the step-by-step solution only after
+answers are revealed (post-submission report), and only when they expand it — nothing is generated up front.
 
-1. the model writes a step-by-step KaTeX solution and returns a **machine-comparable `final_answer`**
-   (option letter for MCQ, bare number for numerical);
-2. the server first compares that answer to the **printed answer key** deterministically (letter match,
-   numeric tolerance 1 %, fraction parsing);
-3. only when that fails does a second, stricter model call judge whether the two forms are mathematically
-   equivalent (`0.5` vs `1/2`, `2√3` vs `3.464`);
-4. every solution is stored with `solution_status`:
+Flow behind `POST /api/solutions` (bearer JWT, ≤ 3 ids per call):
 
-| `solution_status` | Meaning | UI badge |
-| --- | --- | --- |
-| `official` | transcribed from the PDF's own solution | green |
-| `ai_verified` | AI-written, agrees with the printed key | green |
-| `ai_unverified` | AI-written, comparison inconclusive → check by hand | amber |
-| `ai_mismatch` | AI-written, final answer differs from the key | red, warned before publishing |
-| `none` | no solution stored | — |
+1. **Cached first.** If the question already carries a verified AI solution, it is returned instantly and
+   no model is called. The second student pays nothing.
+2. **Write.** The model returns `{solution_latex, final_answer}`, with a strict prompt: KaTeX only
+   (`$…$` / `$$…$$`, `\frac`, `\sqrt`, `\begin{aligned}`), no Markdown, no `\ce`, no `\tag`.
+3. **Format gate.** A structural check rejects code fences, `align`, `\ce`, `\tag`, Markdown headings/bold
+   and unbalanced `$`. One repair pass is attempted; its output is accepted only if it renders *and* keeps
+   every digit. A solution that still would not render is withheld — a broken formula is never shown.
+4. **Prove it against the key.** `final_answer` must equal `questions.correct_answer`: exact/letter match,
+   `answerMatches`, then a 1 % numeric tolerance. Only if all that fails does a second model judge whether
+   the two written forms are equivalent (`0.5` vs `1/2`, `2√3` vs `3.464`).
+5. **One corrective retry.** If it still disagrees, the model is told exactly what the printed key says and
+   redoes the working. If it *still* disagrees, the solution is **withheld** (`unavailable`) and the student
+   sees the official answer with a calm note — never a wrong worked solution.
+6. **Cache.** Verified solutions are written back through `store_ai_solution` (SECURITY DEFINER, token-gated)
+   with `solution_status = ai_verified`.
 
-The solutions PDF labels AI-written solutions and adds a note that they were cross-checked against the key.
-A mismatch is never hidden and never auto-published as if it were official.
+On the client, a student never sees a provider error or "AI busy": retries happen silently behind a small
+queue (two requests at a time), and the worst case is a quiet "open this again in a moment".
+
+| `solution_status` | Meaning |
+| --- | --- |
+| `official` | printed in the source and transcribed verbatim |
+| `ai_verified` | AI-written, proven against the printed key |
+| `ai_unverified` | AI-written, not proven (withheld from students) |
+| `ai_mismatch` | AI-written, final answer differs from the key (never shown) |
+| `none` | no solution stored yet — the student's click generates one |
 
 ### Bulk import shape
 
@@ -302,7 +255,7 @@ Bucket `question-diagrams`: public read, 5 MB limit, `image/webp|png|jpeg`; inse
 
 ### Admin
 
-PDF upload + Gemini extraction, PDF.js cropper with watermark cleaner, WebP upload to Supabase Storage, inline review/edit, dedupe-by-ID publishing, manual CRUD and bulk JSON import.
+Bulk JSON import with per-row validation, manual add/edit/delete, dedupe-by-ID publishing, diagram upload to Supabase Storage, and question-bank search/filter/pagination.
 
 ---
 
@@ -311,7 +264,7 @@ PDF upload + Gemini extraction, PDF.js cropper with watermark cleaner, WebP uplo
 - The platform **never generates fake PYQs** and never publishes a question that is not in an official paper.
 - The platform **never redraws a missing diagram**. If the original figure can't be recovered, the question is flagged `missing_original` and the UI shows “Diagram missing”.
 - Answers are only taken from what the PDF prints. If the answer key is absent, publishing is blocked until the admin fills the official answer from the paper.
-- **Solutions may be AI-written, answers may not.** An AI solution is only labelled `ai_verified` after its final answer matches the printed key (deterministic check + equivalence judge); otherwise it is `ai_unverified` or `ai_mismatch`, surfaced to the admin and flagged in the UI. Solutions PDFs label AI-written solutions. Nothing is silently passed off as official.
+- **Solutions may be AI-written, answers may not.** A student-facing AI solution is shown only after its final answer matches the printed key (deterministic check, then an equivalence judge). Anything that disagrees, or that would not render as clean KaTeX, is withheld — the student sees the official answer and a short note instead. Nothing is silently passed off as official.
 - The question bank starts empty on purpose — empty-state screens explain what to do next.
 
 ---
@@ -323,15 +276,14 @@ app/
   (app)/                     authenticated + guest workspace (sidebar shell)
     dashboard/  chapters/  generate/  paper/[id]/
     mock/  mock/run/  mock/report/[id]/  performance/  analytics/  admin/
-  api/admin/extract-pdf/     Gemini extraction (JWT + is_admin verified)
-  api/admin/publish/         validated upsert, dedupe by ID
-  api/admin/health/          config/model probe
+  api/admin/publish/         validated upsert, dedupe by ID (Bulk JSON + manual)
+  api/solutions/             on-demand AI solution, answer-key verified, cached
   auth/callback/             browser-side PKCE / OTP completion
   login/  page.tsx (landing)  layout.tsx  globals.css
 components/
   app-shell, charts, math-text, question-card, theme-provider, ui, icons
-  admin/ pdf-canvas (PDF.js + crop + watermark filter), extract-workspace,
-         manage-questions, question-form
+  admin/ manage-questions, question-form
+  ai-solution (student-side "write it on demand" block)
   pdf/ pdf-docs (A4 documents), ../lib/pdf/export.ts (pagination → PDF)
 lib/
   types, syllabus (54 units), generator, scoring, mock, data, store,
@@ -347,7 +299,7 @@ middleware.ts
 **Live:** https://jeepyq-omega.vercel.app — Vercel project `jeepyq` (team `yash4941692-9255's projects`), region `iad1`, production target.
 
 1. Push this repo, import it into Vercel (or any Node 20+ host).
-2. Set env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, optional `GEMINI_MODEL`.
+2. Set env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `SOLUTION_TOKEN_SECRET` (must equal `public.app_config.solution_token`), optional `GEMINI_MODEL`.
 3. Add your production URL to Supabase → Authentication → URL Configuration (site URL + redirect allow list).
 4. Enable the Google provider (§4) and grant admin (§5).
 
@@ -362,7 +314,7 @@ Changing an environment variable also needs a redeploy before serverless functio
 
 ### Environment note
 
-The browser talks to Supabase directly (RLS-protected), so students/admins work behind any proxy. **PDF extraction** additionally needs the *server* to reach `*.supabase.co` and `generativelanguage.googleapis.com`. If a hosting/sandbox environment blocks outbound traffic, extraction returns a clear error and the rest of the admin panel (browser-side publish, manual entry, bulk import) keeps working.
+The browser talks to Supabase directly (RLS-protected), so students/admins work behind any proxy. AI worked solutions additionally need the *server* to reach `*.supabase.co` and `generativelanguage.googleapis.com`; if outbound traffic is blocked the student just sees the official answer and a quiet retry note, and the rest of the app keeps working. Without `SOLUTION_TOKEN_SECRET` solutions still render but are not cached.
 
 ---
 
