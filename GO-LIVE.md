@@ -6,7 +6,7 @@
 | --- | --- |
 | Vercel project | `jeepyq` (team *yash4941692-9255's projects*, hobby, region `iad1`) |
 | Project ID | `prj_wtO9wdKlO2fZdIFD1y5KwgQiz49t` |
-| Production deployment | `dpl_83XsyiqZM2Sy6RnAjbY7jYvr6KHZ` → **READY**, PROMOTED to the alias. The Vercel **Deployments → Current** entry is always the authoritative one. |
+| Production deployment | `dpl_9N91nc6f7HeFWq1R9v9DdEaBdVRS` (branch `main`, merge of PR #2) → **READY**, PROMOTED to `jeepyq-omega.vercel.app`. Vercel **Deployments → Current** is always the authoritative one. |
 | Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
 | GitHub repo | `Yash-4941692/JEE-Test-Generator` |
 
@@ -86,9 +86,10 @@ Redirect URLs** and set **Site URL** to it (or ask me and I'll do it).
 Run `npm test` before pushing — it typechecks the app and runs both the markup/engine tests and the
 render tests (the ones that catch literal LaTeX, stray backticks or a stray `$` reaching a student).
 
-Automatic Git deployments are **off** on this project. After a push:
-Vercel → **Deployments** → latest → `⋯` → **Redeploy**. (Or just ask me — I can build the
-deployment from branch `arena/ce05445b-jee-test-generator`.)
+Vercel is connected to GitHub: a push to a working branch only builds a preview, and **merging into
+`main` deploys to production by itself** (the merge of PR #2 did exactly that). So the flow is
+branch → `npm test` → push → open the PR → merge → wait for the green READY → check the live site.
+To ship a branch build without merging, ask me and I will promote that READY deployment to production.
 
 ---
 
