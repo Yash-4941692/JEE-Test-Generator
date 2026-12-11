@@ -49,7 +49,9 @@ const ALLOWED_TOKENS = new Set(
    lux becquerel gray sievert katal mole molar molal molality molarity cosec lim deg max min
    alpha beta gamma delta epsilon theta lambda rho sigma tau phi chi psi omega mu nu
    aq aqs std conc dil sat ppt vol wt eq oxid red oxidised reduced cat stp ntp rt liq calc
-   ref tab nos viz resp temp const coeff eff init final net tot avg approx ans soln`
+   ref tab nos viz resp temp const coeff eff init final net tot avg approx ans soln
+   mg ml kl dl cl mmol ppm ppb upto anhyd di tri mono bi tetra penta hexa iso neo ortho meta
+   para cis trans ene yne oic ous ide ate ite hydr carb oxy nitro sulpha sulfo`
     .split(/\s+/)
     .filter(Boolean),
 );
@@ -124,7 +126,13 @@ export function textIssues(statement: string, dictionary: Set<string>): TextIssu
     issues.push({ code: "shift_header", detail: raw.slice(0, 32) });
   }
 
-  if (/^[\s;,.=|\-~_>*#]+/.test(raw) || (!SENTENCE_STARTERS.test(raw) && /^\s*[a-z]/.test(raw))) {
+  // A numerical question may open with its blank ("____ grams of …"), which is
+  // punctuation to this check but perfectly correct to a student.
+  const opensWithBlank = /^\s*_{2,}/.test(raw);
+  if (
+    (!opensWithBlank && /^[\s;,.=|\-~_>*#]+/.test(raw)) ||
+    (!SENTENCE_STARTERS.test(raw) && /^\s*[a-z]/.test(raw))
+  ) {
     issues.push({ code: "junk_prefix", detail: raw.slice(0, 40) });
   }
 
@@ -141,7 +149,9 @@ export function textIssues(statement: string, dictionary: Set<string>): TextIssu
 
   const noise: string[] = [];
   const unknown: string[] = [];
-  for (const token of words(plain)) {
+  for (const rawToken of words(plain)) {
+    // "…substance 'x'…" — the quote belongs to the sentence, not the word.
+    const token = rawToken.replace(/^'+|'+$/g, "");
     const lower = token.toLowerCase();
     if (lower.length < 2 || lower.length > 8) continue;
     // Units, symbols and list markers are not English words and not noise either.
