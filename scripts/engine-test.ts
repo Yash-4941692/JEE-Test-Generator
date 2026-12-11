@@ -6,6 +6,7 @@ import {
   selectQuestions,
   type PoolQuestion,
 } from "../lib/generator";
+import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections";
 import {
   chosenYears,
   excludedYears,
@@ -522,6 +523,41 @@ check("a chosen span is labelled with its length", yearsLabel(options, [2020]) =
 const poolYears = yearOptionsFromPool(yearsPool);
 check("years can be read off a loaded pool", poolYears.length === 9 && poolYears[0].year === 2023, poolYears.map((y) => y.year));
 check("the pool's own totals match its rows", poolYears.reduce((acc, y) => acc + y.total, 0) === yearsPool.length);
+
+// --- paper sections: Section A Physics / B Chemistry / C Mathematics ---
+const sectionItems = [
+  { subject: "Chemistry" as const },
+  { subject: "Physics" as const },
+  { subject: "Mathematics" as const },
+  { subject: "Physics" as const },
+];
+const sectioned = paperSections(sectionItems);
+check("a paper is split into one section per subject", sectioned.length === 3, sectioned.map((x) => x.subject));
+check("sections run in exam order", sectioned.map((x) => x.subject).join(",") === "Physics,Chemistry,Mathematics");
+check("sections are lettered A, B, C", sectioned.map((x) => x.letter).join("") === "ABC");
+check("each section keeps its own questions", sectioned[0].items.length === 2 && sectioned[1].items.length === 1 && sectioned[2].items.length === 1, sectioned.map((x) => x.items.length));
+check(
+  "numbering runs straight through the paper",
+  sectioned.map((x) => x.firstNumber).join(",") === "1,3,4",
+  sectioned.map((x) => x.firstNumber),
+);
+check('ranges read "Q1–Q2" then "Q3"', sectionRangeLabel(sectioned[0]) === "Q1–Q2" && sectionRangeLabel(sectioned[1]) === "Q3", [
+  sectionRangeLabel(sectioned[0]),
+  sectionRangeLabel(sectioned[1]),
+]);
+check('a one-question paper section reads "Q1"', sectionRangeLabel(paperSections([{ subject: "Physics" }])[0]) === "Q1");
+
+const physicsOnly = paperSections([{ subject: "Physics" }, { subject: "Physics" }]);
+check("a single-subject paper is Section A alone", physicsOnly.length === 1 && physicsOnly[0].letter === "A", physicsOnly.map((x) => x.letter));
+check("no empty sections are shown", paperSections([]).length === 0);
+
+const odd = paperSections([{ subject: "Mathematics" as const }, { subject: "Biology" as any }]);
+check(
+  "an unexpected subject still gets a section, at the end",
+  odd.length === 2 && String(odd[1].subject) === "Biology" && odd[1].letter === "B",
+  odd.map((x) => `${x.letter}:${x.subject}`).join(","),
+);
+check("the letter helper goes past Z without folding", sectionLetter(26) === "[", sectionLetter(26));
 
 // --- display markup: backticks, *italics* and Unicode maths become real formulas ---
 const messy =
