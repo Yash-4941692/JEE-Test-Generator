@@ -1,6 +1,5 @@
 "use client";
 
-import { FeedbackInbox } from "@/components/admin/feedback-inbox";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
@@ -9,6 +8,7 @@ import { fetchSolutionHealth, type SolutionStorageHealth } from "@/lib/api-clien
 import { ALL_CHAPTERS } from "@/lib/syllabus";
 import { Icon } from "@/components/icons";
 import { Notice, SectionHeader, Spinner, Stat } from "@/components/ui";
+import { FeedbackInbox } from "@/components/admin/feedback-inbox";
 import { ManageQuestions } from "@/components/admin/manage-questions";
 
 export default function AdminPage() {

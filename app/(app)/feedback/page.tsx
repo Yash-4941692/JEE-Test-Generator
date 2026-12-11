@@ -46,13 +46,26 @@ export default function FeedbackPage() {
     void loadMine();
   }, [authLoading, loadMine, user?.id]);
 
+  // The page you came from is the most useful "where" — asking people to retype
+  // it is how you get reports that say "/feedback" and nothing else.
+  useEffect(() => {
+    try {
+      const referrer = new URL(document.referrer);
+      if (referrer.origin === window.location.origin && referrer.pathname !== pathname) {
+        setWhere(`${referrer.pathname}${referrer.search}`);
+      }
+    } catch {
+      /* no referrer, or not a URL — leave the field empty */
+    }
+  }, [pathname]);
+
   async function send(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setSent(false);
     setSending(true);
     try {
-      await submitFeedback({ kind, message, page: where.trim() || pathname });
+      await submitFeedback({ kind, message, page: where.trim() || null });
       setMessage("");
       setWhere("");
       setSent(true);
@@ -162,7 +175,7 @@ export default function FeedbackPage() {
               className="input"
               value={where}
               onChange={(e) => setWhere(e.target.value)}
-              placeholder={pathname}
+              placeholder="e.g. /paper/… or the question id"
             />
           </div>
           <div className="flex items-end">
