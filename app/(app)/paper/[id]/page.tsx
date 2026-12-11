@@ -9,7 +9,7 @@ import { printDocAsPdf } from "@/lib/pdf/export";
 import { MARKING, type GeneratedPaper, type MarkingPattern, type Question } from "@/lib/types";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { Icon } from "@/components/icons";
-import { EmptyState, Notice, Spinner } from "@/components/ui";
+import { EmptyState, Notice, Spinner, ConfirmModal } from "@/components/ui";
 import { QuestionCard } from "@/components/question-card";
 import { PaperPdfDocs } from "@/components/pdf/pdf-docs";
 
@@ -38,6 +38,9 @@ export default function PaperPage() {
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<ExportKind | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [guestMarking, setGuestMarking] = useState<MarkingPattern | null>(null);
   const marking: MarkingPattern = profile?.marking_pattern ?? guestMarking ?? "2025_2026";
@@ -70,6 +73,19 @@ export default function PaperPage() {
       cancelled = true;
     };
   }, [authLoading, params.id, store]);
+
+  const removePaper = async () => {
+    if (!paper) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await store.deletePaper(paper.id);
+      router.push("/generate");
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "Could not delete this paper.");
+      setDeleting(false);
+    }
+  };
 
   const marks = questions.length * 4;
   async function handleExport(kind: ExportKind) {
@@ -128,6 +144,17 @@ export default function PaperPage() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              title="Delete this paper"
+              onClick={() => {
+                setDeleteError(null);
+                setConfirmDelete(true);
+              }}
+            >
+              <Icon name="trash" size={14} style={{ color: "var(--danger)" }} /> Delete
+            </button>
             {EXPORTS.map((e) => (
               <button
                 key={e.kind}

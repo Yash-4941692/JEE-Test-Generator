@@ -113,6 +113,85 @@ export function summarizeAttempt(
   };
 }
 
+/**
+ * Chapter performance, mock by mock.
+ *
+ * Analytics used to add every attempt together, which mixed two different exams
+ * into one number ("attempted 5, correct 3" across a 2024 and a 2026 mock). Two
+ * attempts are two different exams: what a student needs is the same chapter
+ * side by side, and whether it moved up or down since the previous mock.
+ *
+ * `points[i]` lines up with `attempts[i]`; a chapter that was not part of that
+ * attempt is `null`, never a zero.
+ */
+export interface ChapterPoint {
+  attempt_id: string;
+  attempted: number;
+  correct: number;
+  incorrect: number;
+  accuracy: number;
+}
+
+export interface ChapterSeries {
+  subject: Subject;
+  chapter: string;
+  points: Array<ChapterPoint | null>;
+  /** Accuracy of the most recent attempt that actually asked this chapter. */
+  latest: number | null;
+  /** Percentage-point change from the previous such attempt (null when there is no second one). */
+  delta: number | null;
+}
+
+/** `attempts` must be chronological (oldest first). */
+export function chapterSeries(attempts: MockAttempt[]): ChapterSeries[] {
+  const order: string[] = [];
+  const byKey = new Map<string, ChapterSeries>();
+
+  attempts.forEach((attempt, index) => {
+    const perChapter = new Map<string, ChapterPoint>();
+    for (const r of attempt.question_results ?? []) {
+      const key = `${r.subject}::${r.chapter}`;
+      const point =
+        perChapter.get(key) ??
+        ({ attempt_id: attempt.id, attempted: 0, correct: 0, incorrect: 0, accuracy: 0 } as ChapterPoint);
+      if (r.status === "correct") {
+        point.correct += 1;
+        point.attempted += 1;
+      } else if (r.status === "incorrect") {
+        point.incorrect += 1;
+        point.attempted += 1;
+      }
+      perChapter.set(key, point);
+    }
+
+    for (const [key, point] of perChapter) {
+      point.accuracy = point.attempted ? Math.round((point.correct / point.attempted) * 100) : 0;
+      let series = byKey.get(key);
+      if (!series) {
+        const [subject, ...rest] = key.split("::");
+        series = {
+          subject: subject as Subject,
+          chapter: rest.join("::"),
+          points: new Array(attempts.length).fill(null),
+          latest: null,
+          delta: null,
+        };
+        byKey.set(key, series);
+        order.push(key);
+      }
+      series.points[index] = point;
+    }
+  });
+
+  return order.map((key) => {
+    const series = byKey.get(key)!;
+    const scored = series.points.filter((p): p is ChapterPoint => Boolean(p) && (p!.attempted > 0));
+    series.latest = scored.length ? scored[scored.length - 1].accuracy : null;
+    series.delta = scored.length >= 2 ? scored[scored.length - 1].accuracy - scored[scored.length - 2].accuracy : null;
+    return series;
+  });
+}
+
 /** Chapter-wise accuracy from attempt history, lowest accuracy first. */
 export interface ChapterAccuracy {
   chapter: string;

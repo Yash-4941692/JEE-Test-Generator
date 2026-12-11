@@ -21,6 +21,8 @@ export interface Store {
   listAttempts(): Promise<MockAttempt[]>;
   getAttempt(id: string): Promise<MockAttempt | null>;
   saveAttempt(attempt: MockAttempt): Promise<MockAttempt>;
+  /** Deletes one attempt — and only the signed-in student's own. */
+  deleteAttempt(id: string): Promise<void>;
   listPapers(): Promise<GeneratedPaper[]>;
   getPaper(id: string): Promise<GeneratedPaper | null>;
   savePaper(paper: GeneratedPaper): Promise<GeneratedPaper>;
@@ -247,6 +249,17 @@ const cloudStore: Store = {
     const { error } = await client.from("generated_papers").delete().eq("id", id);
     if (error) throw new Error(error.message);
   },
+
+  async deleteAttempt(id) {
+    const client = sb();
+    const { data: auth } = await client.auth.getUser();
+    const user = auth.user;
+    if (!user) throw new Error("Not signed in");
+    // RLS already limits this to the student's own rows; the filter makes the
+    // intent explicit and keeps a stale id from touching anything else.
+    const { error } = await client.from("mock_attempts").delete().eq("id", id).eq("user_id", user.id);
+    if (error) throw new Error(error.message);
+  },
 };
 
 const localStore: Store = {
@@ -294,6 +307,9 @@ const localStore: Store = {
   },
   async deletePaper(id) {
     guestStore.deletePaper(id);
+  },
+  async deleteAttempt(id) {
+    guestStore.deleteAttempt(id);
   },
 };
 

@@ -1,12 +1,12 @@
 import { generatePaper, buildMockSelection, computeMockAvailability, selectQuestions, type PoolQuestion } from "../lib/generator";
-import { summarizeAttempt, answerMatches, marksFor } from "../lib/scoring";
+import { summarizeAttempt, answerMatches, marksFor, chapterSeries } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
 import { normalizeDifficulty, normalizeQuestionType, readDifficulty, readQuestionDifficulty } from "../lib/question-type";
 import { ALL_CHAPTERS, SYLLABUS, TOTAL_UNITS, canonicalChapter, suggestChapters } from "../lib/syllabus";
 import { normalizeMarkup } from "../lib/question-markup";
 import { latexProblem } from "../lib/solution-latex";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
-import type { Question, Subject } from "../lib/types";
+import type { MockAttempt, Question, QuestionResult, Subject } from "../lib/types";
 
 const subjects: Subject[] = ["Physics", "Chemistry", "Mathematics"];
 const difficulties = ["Easy", "Moderate", "Hard"] as const;
@@ -373,6 +373,83 @@ check("signature rejects edited numbers", !solutionSignatureValid("q-1", goodSol
 check("signature rejects another question", !solutionSignatureValid("q-2", goodSolution, sig, secret));
 check("signature rejects a missing secret", !solutionSignatureValid("q-1", goodSolution, sig, undefined));
 check("signature rejects a missing signature", !solutionSignatureValid("q-1", goodSolution, undefined, secret));
+
+// ---- chapter analytics: one column per mock, never added together ---------
+function resultOf(
+  subject: Subject,
+  chapter: string,
+  status: QuestionResult["status"],
+): QuestionResult {
+  return {
+    question_id: `${subject}-${chapter}-${Math.random()}`,
+    subject,
+    chapter,
+    concept_cluster: "",
+    type: "MCQ",
+    difficulty: "Moderate",
+    selected_answer: status === "unattempted" ? null : "A",
+    correct_answer: "A",
+    status,
+    marks_awarded: status === "correct" ? 4 : 0,
+    year: 2024,
+    session: "Session 1",
+  } as QuestionResult;
+}
+
+function attemptOf(id: string, created: string, results: QuestionResult[]): MockAttempt {
+  return {
+    id,
+    user_id: null,
+    title: id,
+    is_partial: false,
+    total_marks: 0,
+    max_marks: 300,
+    correct: results.filter((r) => r.status === "correct").length,
+    incorrect: results.filter((r) => r.status === "incorrect").length,
+    unattempted: results.filter((r) => r.status === "unattempted").length,
+    accuracy: 0,
+    time_spent_sec: 0,
+    subject_scores: {} as MockAttempt["subject_scores"],
+    question_results: results,
+    created_at: created,
+  } as MockAttempt;
+}
+
+const mockA = attemptOf("m1", "2026-01-05T00:00:00Z", [
+  resultOf("Physics", "Kinematics", "correct"),
+  resultOf("Physics", "Kinematics", "incorrect"),
+  resultOf("Physics", "Kinematics", "correct"),
+  resultOf("Chemistry", "Thermodynamics", "incorrect"),
+]);
+const mockB = attemptOf("m2", "2026-02-05T00:00:00Z", [
+  resultOf("Physics", "Kinematics", "correct"),
+  resultOf("Physics", "Kinematics", "correct"),
+  resultOf("Physics", "Kinematics", "correct"),
+  resultOf("Physics", "Kinematics", "correct"),
+  resultOf("Mathematics", "Calculus", "unattempted"),
+]);
+
+const series = chapterSeries([mockA, mockB]);
+const kinematics = series.find((c) => c.chapter === "Kinematics");
+const thermo = series.find((c) => c.chapter === "Thermodynamics");
+const calculus = series.find((c) => c.chapter === "Calculus");
+
+check("series keeps one point per mock", kinematics?.points.length === 2);
+check(
+  "first mock is 2 of 3, not merged with the second",
+  kinematics?.points[0]?.correct === 2 && kinematics?.points[0]?.attempted === 3,
+  JSON.stringify(kinematics?.points[0]),
+);
+check(
+  "second mock is 4 of 4 on its own",
+  kinematics?.points[1]?.correct === 4 && kinematics?.points[1]?.attempted === 4,
+  JSON.stringify(kinematics?.points[1]),
+);
+check("a chapter missing from a mock is a gap, not a zero", thermo?.points[1] === null);
+check("two attempts give a trend", kinematics?.delta === 100 - 67, `delta=${kinematics?.delta}`);
+check("a single attempt has no trend", thermo?.delta === null);
+check("a chapter asked but left blank is not scored", calculus?.latest === null && calculus?.points[0] === null);
+check("series lists every chapter once", new Set(series.map((c) => `${c.subject}::${c.chapter}`)).size === series.length);
 
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

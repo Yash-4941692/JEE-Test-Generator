@@ -9,7 +9,7 @@ import { chapterStatsFromResults } from "@/lib/mock";
 import { MARKING, SUBJECTS, type MockAttempt, type Question, type Subject } from "@/lib/types";
 import { formatDateTime, formatDuration, pct } from "@/lib/utils";
 import { Icon } from "@/components/icons";
-import { EmptyState, Notice, Progress, SectionHeader, Spinner, Stat, SubjectDot, Tabs } from "@/components/ui";
+import { ConfirmModal, EmptyState, Notice, Progress, SectionHeader, Spinner, Stat, SubjectDot, Tabs } from "@/components/ui";
 import { BarChart, LineChart } from "@/components/charts";
 import { QuestionCard } from "@/components/question-card";
 import { cn } from "@/lib/utils";
@@ -28,6 +28,9 @@ export default function MockReportPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [subjectFilter, setSubjectFilter] = useState<Subject | "all">("all");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -82,6 +85,19 @@ export default function MockReportPage() {
     });
   }, [attempt, statusFilter, subjectFilter]);
 
+  const deleteAttempt = async () => {
+    if (!attempt) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await store.deleteAttempt(attempt.id);
+      router.push("/performance");
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "Could not delete this attempt.");
+      setDeleting(false);
+    }
+  };
+
   if (authLoading || loading) {
     return (
       <div className="flex items-center gap-2 py-20 text-sm muted"><Spinner size={16} /> Building your report…</div>
@@ -129,9 +145,19 @@ export default function MockReportPage() {
               <span className="badge">{attempt.max_marks} max marks</span>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Link href="/mock" className="btn btn-secondary btn-sm"><Icon name="timer" size={14} /> New mock</Link>
             <Link href="/generate" className="btn btn-primary btn-sm"><Icon name="sparkles" size={14} /> Practice weak areas</Link>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setDeleteError(null);
+                setConfirmDelete(true);
+              }}
+            >
+              <Icon name="trash" size={14} style={{ color: "var(--danger)" }} /> Delete
+            </button>
           </div>
         </div>
       </div>
@@ -290,6 +316,21 @@ export default function MockReportPage() {
         Marking applied: {marking.description}
         {attempt.is_partial && " · Partial-syllabus attempt"}
       </p>
+
+      <ConfirmModal
+        open={confirmDelete}
+        title="Delete this attempt?"
+        description={`${attempt.title} · ${formatDateTime(attempt.created_at)} will be removed from your performance history, along with its chapter figures and this review. This cannot be undone.`}
+        confirmLabel="Delete attempt"
+        tone="danger"
+        loading={deleting}
+        onConfirm={() => void deleteAttempt()}
+        onClose={() => {
+          if (!deleting) setConfirmDelete(false);
+        }}
+      >
+        {deleteError ? <p className="text-xs" style={{ color: "var(--danger)" }}>{deleteError}</p> : null}
+      </ConfirmModal>
     </div>
   );
 }
