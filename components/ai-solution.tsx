@@ -114,9 +114,14 @@ export function AiSolution({
           setItem(found);
           if (found.your_verdict) setMyVote(found.your_verdict);
           if (found.status === "unavailable") {
-            // A stored solution that has just been removed elsewhere keeps the
-            // initial text off screen rather than showing withdrawn material.
-            setPhase(initialSolution ? "ready" : "withheld");
+            // A stored solution that was removed by the vote since this page
+            // loaded must not stay on screen — the votes are the reason it went.
+            if (initialSolution) {
+              setRemoved(true);
+              setPhase("ready");
+            } else {
+              setPhase("withheld");
+            }
           } else {
             setPhase("ready");
           }
@@ -165,6 +170,13 @@ export function AiSolution({
         setTally(result.correct || result.wrong ? { correct: result.correct, wrong: result.wrong } : null);
         setFeedback({ outcome: result.outcome, verdict });
         if (result.outcome === "deleted" || result.outcome === "no_solution") setRemoved(true);
+        // The text just became the question's stored solution: from here the
+        // panel and any further vote treat it as a stored one.
+        if (result.outcome === "saved") {
+          setItem((current) =>
+            current ? { ...current, status: "cached", signature: undefined, your_verdict: verdict } : current,
+          );
+        }
       } catch {
         if (alive.current) setFeedback({ outcome: "error", verdict });
       } finally {
