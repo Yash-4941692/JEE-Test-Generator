@@ -35,6 +35,18 @@ async function withSlot<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Solutions already fetched in this page session, keyed by question id.
+ *
+ * Without this, closing a panel and opening it again starts from nothing: the
+ * question object handed to the card is a snapshot from page load, so the panel
+ * asked the server again and (while that round trip ran) told the student it was
+ * "writing" a solution that had in fact been stored minutes ago. A stored
+ * solution now reappears instantly, and the server is still consulted quietly so
+ * a verdict or a deletion by other students wins.
+ */
+const sessionSolutions = new Map<string, AiSolutionItem>();
+
 /** Calm, non-technical copy. Provider errors are never shown to a student. */
 const UNREACHABLE_COPY =
   "The worked solution is taking longer than usual. Close this and open it again in a moment — it will be here.";
@@ -78,10 +90,18 @@ export function AiSolution({
   initialOfficial?: boolean;
 }) {
   const { user, loading: authLoading } = useAuth();
-  const [phase, setPhase] = useState<Phase>(initialSolution ? "ready" : "idle");
-  const [item, setItem] = useState<AiSolutionItem | null>(
-    initialSolution ? { id: questionId, status: "cached", solution_latex: initialSolution } : null,
-  );
+  const remembered = sessionSolutions.get(questionId) ?? null;
+  const seed: AiSolutionItem | null = remembered
+    ? remembered
+    : initialSolution
+      ? { id: questionId, status: "cached", solution_latex: initialSolution }
+      : null;
+  // A ref, not state: the value must not change when the cache fills up later,
+  // or `run` would change identity and fire a second request.
+  const hasTextAtMount = useRef(Boolean(seed)).current;
+  const [phase, setPhase] = useState<Phase>(seed ? "ready" : "idle");
+  const [item, setItem] = useState<AiSolutionItem | null>(seed);
+  const [openingForAWhile, setOpeningForAWhile] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [myVote, setMyVote] = useState<Verdict | null>(null);
   const [locked, setLocked] = useState(false);
@@ -95,11 +115,11 @@ export function AiSolution({
     if (authLoading) return;
     if (!user) {
       // A stored solution is still readable; only voting needs an account.
-      setPhase(initialSolution ? "ready" : "idle");
+      setPhase(initialSolution || hasTextAtMount ? "ready" : "idle");
       return;
     }
 
-    if (!initialSolution) setPhase("writing");
+    if (!hasTextAtMount) setPhase("writing");
 
     // The server already retries internally (model chain + quota backoff). These two
     // extra passes absorb a longer spike so the student almost never sees a failure.
@@ -115,6 +135,7 @@ export function AiSolution({
         const found = items.find((entry) => entry.id === questionId);
         if (found) {
           setItem(found);
+          if (found.status !== "unavailable") sessionSolutions.set(questionId, found);
           if (found.your_verdict) {
             setMyVote(found.your_verdict);
             setLocked(true);
@@ -122,7 +143,7 @@ export function AiSolution({
           if (found.status === "unavailable") {
             // A stored solution that was removed by the vote since this page
             // loaded must not stay on screen — the votes are the reason it went.
-            if (initialSolution) {
+            if (hasTextAtMount) {
               setRemoved(true);
               setPhase("ready");
             } else {
@@ -134,15 +155,26 @@ export function AiSolution({
           return;
         }
         if (!retryable && error) {
-          if (!initialSolution) setPhase("unreachable");
+          if (!hasTextAtMount) setPhase("unreachable");
           return;
         }
       } catch {
         // Network hiccup or an expired session — try again quietly, then stay calm.
       }
     }
-    if (alive.current && !initialSolution) setPhase("unreachable");
-  }, [authLoading, initialSolution, questionId, user]);
+    if (alive.current && !hasTextAtMount) setPhase("unreachable");
+  }, [authLoading, hasTextAtMount, initialSolution, questionId, user]);
+
+  // A stored solution comes back in well under a second; only a genuinely new
+  // one takes long enough to be described as "writing".
+  useEffect(() => {
+    if (phase !== "writing") {
+      setOpeningForAWhile(false);
+      return;
+    }
+    const timer = setTimeout(() => setOpeningForAWhile(true), 5000);
+    return () => clearTimeout(timer);
+  }, [phase]);
 
   useEffect(() => {
     alive.current = true;
@@ -153,6 +185,7 @@ export function AiSolution({
   }, [run, attempt]);
 
   const retry = () => {
+    setOpeningForAWhile(false);
     setPhase("writing");
     setItem(null);
     setAttempt((value) => value + 1);
@@ -177,13 +210,25 @@ export function AiSolution({
         setLocked(true);
         setTally(result.correct || result.wrong ? { correct: result.correct, wrong: result.wrong } : null);
         setFeedback({ outcome: result.outcome, verdict });
-        if (result.outcome === "deleted" || result.outcome === "no_solution") setRemoved(true);
+        if (result.outcome === "deleted" || result.outcome === "no_solution") {
+          setRemoved(true);
+          sessionSolutions.delete(questionId);
+        }
         // The text just became the question's stored solution: from here the
         // panel and any further vote treat it as a stored one.
         if (result.outcome === "saved") {
-          setItem((current) =>
-            current ? { ...current, status: "cached", signature: undefined, your_verdict: verdict } : current,
-          );
+          setItem((current) => {
+            const next = current ? { ...current, status: "cached" as const, signature: undefined, your_verdict: verdict } : current;
+            if (next) sessionSolutions.set(questionId, next);
+            return next;
+          });
+        } else {
+          setItem((current) => {
+            if (!current) return current;
+            const next = { ...current, your_verdict: verdict };
+            sessionSolutions.set(questionId, next);
+            return next;
+          });
         }
       } catch {
         if (alive.current) setFeedback({ outcome: "error", verdict });
@@ -202,7 +247,10 @@ export function AiSolution({
     return (
       <div className="space-y-1.5" aria-live="polite">
         <p className="flex items-center gap-1.5 text-xs" style={{ color: "var(--primary)" }}>
-          <Spinner size={12} /> Writing the step-by-step solution…
+          <Spinner size={12} />
+          {openingForAWhile
+            ? "No solution is stored for this question yet, so it is being written now — about 15 seconds."
+            : "Opening the worked solution…"}
         </p>
         <div className="h-2 w-11/12 rounded-full" style={{ backgroundColor: "var(--surface-3)" }} />
         <div className="h-2 w-4/5 rounded-full" style={{ backgroundColor: "var(--surface-3)" }} />

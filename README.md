@@ -186,7 +186,10 @@ Flow behind `POST /api/solutions` (bearer JWT, ≤ 3 ids per call):
 
 A verified solution is **stored as soon as it is written** (`store_solution_draft`, status
 `ai_unverified`). Closing the panel and opening it again therefore shows exactly the same working — the
-model is never asked twice for the same question. Only "not correct" votes outnumbering "correct" votes
+model is never asked twice for the same question. Within a page the panel also caches what it fetched, so
+reopening a solution is instant even when the question object on screen predates the write, and the
+loading line says *“Opening the worked solution…”* rather than claiming to be writing one. Only after
+five seconds — far longer than a stored read — does it admit that a new solution is being written. Only "not correct" votes outnumbering "correct" votes
 takes a solution away, so a question nobody has judged stays saved.
 
 Under every solution the student gets **Correct** and **Not correct**, and both answers are thanked.
@@ -280,7 +283,9 @@ Bucket `question-diagrams`: public read, 5 MB limit, `image/webp|png|jpeg`; inse
   (A4 through the browser's **Save as PDF** destination — real text, KaTeX rendered by the browser itself, original diagrams, questions never split across pages, and a per-question rule plus metadata band that separate the questions visually.)
 - **Sunday Full-Length Mock** — 75 Q / 300 marks / 3 h (25 per subject: 20 MCQ + 5 Numerical), 5-colour NTA palette (Not Visited / Not Answered / Answered / Marked / Answered & Marked), subject tabs, 3-hour countdown with auto-submit, submit confirmation, autosave (and resume on any device when signed in), marking toggle: `2025–2026` (+4/−1 both) vs `Pre-2025` (+4/−1 MCQ, +4/0 Numerical).
   - **Shortage policy**: if the selected chapters can't supply 20 MCQ + 5 Numerical per subject, the app shows the exact subject-wise shortage and refuses to substitute unselected chapters or generated questions. A partial CBT is available only through an explicit **“Launch Partial Syllabus CBT”** confirmation; marks are recalculated and the attempt is labelled *partial*.
-- **Performance** — post-mock report (total/subject scores, accuracy, correct/incorrect/unattempted, time), chapter accuracy table weakest-first, Chart.js progression & accuracy graphs, filterable question-by-question review with worked solutions.
+- **Performance** — post-mock report (total/subject scores, accuracy, correct/incorrect/unattempted, time), Chart.js progression & accuracy graphs, filterable question-by-question review with worked solutions.
+  - **Attempts are compared, never merged.** Every mock is its own exam: the chapter table has one column per mock with *correct / attempted* inside that mock only, plus a ▲/▼ trend against the previous mock that asked the same chapter; the subject panel compares the latest mock with the one before it; “weakest chapter” and “accuracy” describe your latest mock, not a blend of all of them. History is kept in full — it is just never added together.
+  - **Deleting an attempt** — the trash button in attempt history, or *Delete* on the report itself, removes that one attempt (score, chapter figures, question review) after a confirmation. Cloud rows are limited to your own by RLS and an explicit `user_id` filter; guest attempts are removed from this browser.
 - **Coverage & Frequency** — 2002–2026 year × session matrix, per-chapter availability for every chapter, and evidence-backed recurring concept clusters (with the exact years they appeared).
 
 ### Admin

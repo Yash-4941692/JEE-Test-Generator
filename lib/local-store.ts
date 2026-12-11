@@ -74,6 +74,12 @@ export const guestStore = {
     const list = guestStore.getAttempts();
     write(KEYS.attempts, [attempt, ...list.filter((a) => a.id !== attempt.id)].slice(0, 200));
   },
+  deleteAttempt(id: string) {
+    write(
+      KEYS.attempts,
+      guestStore.getAttempts().filter((a) => a.id !== id),
+    );
+  },
   getPapers(): GeneratedPaper[] {
     const v = read<GeneratedPaper[]>(KEYS.papers, []);
     return Array.isArray(v) ? v : [];
