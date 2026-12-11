@@ -9,7 +9,7 @@ import { MOCK_STRUCTURE } from "@/lib/generator";
 import { remainingSeconds } from "@/lib/mock";
 import type { GeneratedPaper, MockAttempt, MockState } from "@/lib/types";
 import { MARKING } from "@/lib/types";
-import { SUBJECT_ORDER } from "@/lib/syllabus";
+import { SUBJECT_ORDER, TOTAL_UNITS } from "@/lib/syllabus";
 import { formatDuration, nextSunday, relativeTime, formatDate } from "@/lib/utils";
 import { firstName } from "@/lib/user-name";
 import { Icon } from "@/components/icons";
@@ -152,7 +152,7 @@ export default function DashboardPage() {
         />
         <Stat
           label="Available chapters"
-          value={`${chapters.availability.reduce((a, s) => a + s.availableUnits, 0)} / 54`}
+          value={`${chapters.availability.reduce((a, s) => a + s.availableUnits, 0)} / ${TOTAL_UNITS}`}
           hint="Published in the library"
           icon="book"
         />
@@ -217,7 +217,7 @@ export default function DashboardPage() {
                 access from the Admin Panel.
               </span>
             )}
-            <Link href="/chapters" className="btn btn-secondary btn-sm">Browse the 54-unit syllabus</Link>
+            <Link href="/chapters" className="btn btn-secondary btn-sm">Browse all {TOTAL_UNITS} chapters</Link>
           </div>
         </section>
       ) : chapters.effectiveSelected.length === 0 ? (

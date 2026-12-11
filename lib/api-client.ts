@@ -1,7 +1,7 @@
 "use client";
 
 import { supabaseBrowser } from "./supabase/client";
-import { canonicalChapter } from "./syllabus";
+import { canonicalChapter, chapterError } from "./syllabus";
 import { makeQuestionId } from "./question-id";
 import { SUBJECTS, type Session, type Subject } from "./types";
 import { normalizeQuestionType, readQuestionDifficulty } from "./question-type";
@@ -92,7 +92,7 @@ async function clientPublish(
     }
     const chapter = canonicalChapter(subject as Subject, String(q.chapter ?? ""));
     if (!chapter) {
-      throw new Error(`#${index + 1}: "${q.chapter}" is not an official NTA chapter for ${subject}`);
+      throw new Error(`#${index + 1}: ${chapterError(subject as Subject, String(q.chapter ?? ""))}`);
     }
     const statement = String(q.statement_latex ?? "").trim();
     if (statement.length < 5) throw new Error(`#${index + 1}: statement is empty`);

@@ -2,6 +2,7 @@ import { generatePaper, buildMockSelection, computeMockAvailability, selectQuest
 import { summarizeAttempt, answerMatches, marksFor } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
 import { normalizeDifficulty, normalizeQuestionType, readDifficulty, readQuestionDifficulty } from "../lib/question-type";
+import { ALL_CHAPTERS, SYLLABUS, TOTAL_UNITS, canonicalChapter, suggestChapters } from "../lib/syllabus";
 import { latexProblem } from "../lib/solution-latex";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
 import type { Question, Subject } from "../lib/types";
@@ -199,6 +200,50 @@ for (const item of mixedFile) mix[readQuestionDifficulty(item).value] += 1;
 check("mixed import keeps 2 Easy", mix.Easy === 2, mix.Easy);
 check("mixed import keeps 1 Moderate", mix.Moderate === 1, mix.Moderate);
 check("mixed import keeps 3 Hard", mix.Hard === 3, mix.Hard);
+
+// --- chapter list: chapter-level, not NTA-unit level ---
+const physics = SYLLABUS.Physics.map((c) => c.name);
+const chemistry = SYLLABUS.Chemistry.map((c) => c.name);
+const maths = SYLLABUS.Mathematics.map((c) => c.name);
+
+check("Physics has 28 chapters", physics.length === 28, physics.length);
+check("Chemistry has 21 chapters", chemistry.length === 21, chemistry.length);
+check("Mathematics has 22 chapters", maths.length === 22, maths.length);
+check("TOTAL_UNITS matches the list", TOTAL_UNITS === ALL_CHAPTERS.length, TOTAL_UNITS);
+
+const allNames = ALL_CHAPTERS.map((c) => c.chapter);
+check("no duplicate chapter name", new Set(allNames).size === allNames.length);
+check("every chapter has topics", ALL_CHAPTERS.every((c) => c.topics.length > 0));
+
+// The combined NTA-unit names must be gone, and the split ones present.
+for (const gone of ["Optics", "Atoms and Nuclei", "Oscillations and Waves", "Electronic Devices", "Electrostatics", "Mechanical Properties of Solids and Fluids", "Electromagnetic Induction and Alternating Currents", "Magnetic Effects of Current and Magnetism", "Rotational Motion and Rigid Body Dynamics"]) {
+  check(`combined chapter "${gone}" is gone`, !physics.includes(gone));
+}
+for (const present of ["Circular Motion", "Semiconductors", "Oscillations", "Waves", "Ray Optics", "Wave Optics", "Atoms", "Nuclei", "Electromagnetic Induction", "Alternating Current", "Mechanical Properties of Solids", "Mechanical Properties of Fluids", "Electric Charges and Fields", "Magnetism and Matter"]) {
+  check(`chapter "${present}" exists`, physics.includes(present));
+}
+check("Kinematics stays a single chapter", canonicalChapter("Physics", "Kinematics") === "Kinematics");
+
+// Legacy unit names that map onto exactly one chapter still import.
+check('"Electronic Devices" -> Semiconductors', canonicalChapter("Physics", "Electronic Devices") === "Semiconductors");
+check(
+  '"Rotational Motion and Rigid Body Dynamics" -> Rotational Motion',
+  canonicalChapter("Physics", "Rotational Motion and Rigid Body Dynamics") === "Rotational Motion",
+);
+check('"kinematics " still resolves', canonicalChapter("Physics", " kinematics ") === "Kinematics");
+check('"Units & Measurement" still resolves', canonicalChapter("Physics", "Units & Measurement") === "Units and Measurements");
+
+// A name that was split in two must not be guessed; it gets suggestions instead.
+check('"Optics" is no longer a chapter', canonicalChapter("Physics", "Optics") === null);
+const opticsHints = suggestChapters("Physics", "Optics");
+check('"Optics" suggests Ray Optics', opticsHints.includes("Ray Optics"), opticsHints);
+check('"Optics" suggests Wave Optics', opticsHints.includes("Wave Optics"), opticsHints);
+check('"Atoms and Nuclei" is no longer a chapter', canonicalChapter("Physics", "Atoms and Nuclei") === null);
+const atomsHints = suggestChapters("Physics", "Atoms and Nuclei");
+check('"Atoms and Nuclei" suggests Atoms', atomsHints.includes("Atoms"), atomsHints);
+check('"Atoms and Nuclei" suggests Nuclei', atomsHints.includes("Nuclei"), atomsHints);
+check('"Thermodynamics" is still accepted', canonicalChapter("Physics", "thermodynamics") === "Thermodynamics");
+check('unknown chapter "Quantum Field Theory" stays null', canonicalChapter("Physics", "Quantum Field Theory") === null);
 
 // --- explicit MCQ / integer mix (custom + JEE Main pattern) ---
 const typed = generatePaper({ pool, subjects, count: 0, mcq: 6, numerical: 3, mode: "practice", seed: 7 });

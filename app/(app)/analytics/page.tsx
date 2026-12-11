@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { fetchChapterCounts, fetchConceptClusters, fetchCoverageMeta, type CoverageRow } from "@/lib/data";
-import { ALL_CHAPTERS, SUBJECT_ORDER } from "@/lib/syllabus";
+import { ALL_CHAPTERS, SUBJECT_ORDER, TOTAL_UNITS } from "@/lib/syllabus";
 import type { ChapterCount, ConceptCluster, Subject } from "@/lib/types";
 import { chapterKey } from "@/lib/types";
 import { Icon } from "@/components/icons";
@@ -116,7 +116,7 @@ export default function AnalyticsPage() {
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Published PYQs" value={totalQuestions.toLocaleString("en-IN")} hint={`${uploadedChapters} of 54 chapters`} icon="database" tone="brand" />
+            <Stat label="Published PYQs" value={totalQuestions.toLocaleString("en-IN")} hint={`${uploadedChapters} of ${TOTAL_UNITS} chapters`} icon="database" tone="brand" />
             <Stat label="Years covered" value={`${yearsWithData}`} hint="2002 – 2026 window" icon="calendar" />
             <Stat label="Concept clusters" value={clusters.length} hint="Recurring, tagged concepts" icon="layers" />
             <Stat

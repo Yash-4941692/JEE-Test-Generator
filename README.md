@@ -261,7 +261,7 @@ Bucket `question-diagrams`: public read, 5 MB limit, `image/webp|png|jpeg`; inse
 ### Student
 
 - **Dashboard** — selected vs. available chapters, subject completion bars, eligible PYQ count, Sunday mock readiness, weekly score progression, strongest/weakest chapters, recent papers and attempts, resume-in-progress banner.
-- **Syllabus & Chapters** — all **54 official NTA units** (20 Physics, 20 Chemistry, 14 Mathematics) with live per-chapter counts. Chapters with **0 questions are marked “Not Uploaded Yet” and disabled**; they unlock automatically when the admin publishes. Per-chapter toggles, per-subject select all/none, global select/deselect-all-available, marking-scheme switch.
+- **Syllabus & Chapters** — all **chapter-level splits of the NTA syllabus** (28 Physics, 21 Chemistry, 22 Mathematics) with live per-chapter counts. Chapters with **0 questions are marked “Not Uploaded Yet” and disabled**; they unlock automatically when the admin publishes. Per-chapter toggles, per-subject select all/none, global select/deselect-all-available, marking-scheme switch.
 - **Paper Generator** — 4 modes (Revision / Practice / Challenge / Weak Chapter), Combined PCM or single subject, 5–100 questions with eligible count shown live, year/session/shift badge on every question, and three exports:
   1. Question Paper
   2. Answer Key
@@ -270,7 +270,7 @@ Bucket `question-diagrams`: public read, 5 MB limit, `image/webp|png|jpeg`; inse
 - **Sunday Full-Length Mock** — 75 Q / 300 marks / 3 h (25 per subject: 20 MCQ + 5 Numerical), 5-colour NTA palette (Not Visited / Not Answered / Answered / Marked / Answered & Marked), subject tabs, 3-hour countdown with auto-submit, submit confirmation, autosave (and resume on any device when signed in), marking toggle: `2025–2026` (+4/−1 both) vs `Pre-2025` (+4/−1 MCQ, +4/0 Numerical).
   - **Shortage policy**: if the selected chapters can't supply 20 MCQ + 5 Numerical per subject, the app shows the exact subject-wise shortage and refuses to substitute unselected chapters or generated questions. A partial CBT is available only through an explicit **“Launch Partial Syllabus CBT”** confirmation; marks are recalculated and the attempt is labelled *partial*.
 - **Performance** — post-mock report (total/subject scores, accuracy, correct/incorrect/unattempted, time), chapter accuracy table weakest-first, Chart.js progression & accuracy graphs, filterable question-by-question review with worked solutions.
-- **Coverage & Frequency** — 2002–2026 year × session matrix, per-chapter availability for all 54 units, and evidence-backed recurring concept clusters (with the exact years they appeared).
+- **Coverage & Frequency** — 2002–2026 year × session matrix, per-chapter availability for every chapter, and evidence-backed recurring concept clusters (with the exact years they appeared).
 
 ### Admin
 
@@ -306,7 +306,7 @@ components/
   ai-solution (student-side "write it on demand" block)
   pdf/ pdf-docs (A4 documents), ../lib/pdf/export.ts (pagination → PDF)
 lib/
-  types, syllabus (54 units), generator, scoring, mock, data, store,
+  types, syllabus (chapter-level), generator, scoring, mock, data, store,
   use-chapters, auth-context, supabase/{client,server}, pdf/export, api-client
 supabase/migrations/0001_init.sql
 middleware.ts

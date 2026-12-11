@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminSearchQuestions } from "@/lib/data";
 import { publishQuestions } from "@/lib/api-client";
 import { supabaseBrowser } from "@/lib/supabase/client";
-import { SUBJECT_ORDER } from "@/lib/syllabus";
+import { SUBJECT_ORDER, canonicalChapter, suggestChapters } from "@/lib/syllabus";
 import { readQuestionDifficulty } from "@/lib/question-type";
 import type { Difficulty, Question, Subject } from "@/lib/types";
 import { Icon } from "@/components/icons";
@@ -21,6 +21,8 @@ type ImportPreview =
       unrecognised: [string, number][];
       total: number;
       flattened: boolean;
+      chapters: { name: string; count: number }[];
+      unknownChapters: { name: string; subject: string; suggestions: string[] }[];
     };
 
 export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
@@ -109,6 +111,8 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
     if (!list.length) return { error: "The array is empty." as const };
     const mix = { Easy: 0, Moderate: 0, Hard: 0 };
     const unrecognised = new Map<string, number>();
+    const chapters = new Map<string, number>();
+    const unknownChapters = new Map<string, { name: string; subject: string; suggestions: string[] }>();
     for (const item of list) {
       const record = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
       const reading = readQuestionDifficulty(record);
@@ -117,6 +121,26 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
         const label = reading.raw || "(missing)";
         unrecognised.set(label, (unrecognised.get(label) ?? 0) + 1);
       }
+      // Chapter check: an unknown name is the other way an import fails, and the
+      // closest matches are far quicker to read here than in the error toast.
+      const rawChapter = String(record.chapter ?? "").trim();
+      const subject = String(record.subject ?? "");
+      if (!rawChapter) continue;
+      if (SUBJECT_ORDER.includes(subject as Subject)) {
+        const canonical = canonicalChapter(subject as Subject, rawChapter);
+        if (canonical) {
+          chapters.set(canonical, (chapters.get(canonical) ?? 0) + 1);
+          continue;
+        }
+        const key = `${subject}::${rawChapter.toLowerCase()}`;
+        if (!unknownChapters.has(key)) {
+          unknownChapters.set(key, {
+            name: rawChapter,
+            subject,
+            suggestions: suggestChapters(subject as Subject, rawChapter),
+          });
+        }
+      }
     }
     return {
       count: list.length,
@@ -124,6 +148,11 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
       unrecognised: [...unrecognised.entries()].slice(0, 4),
       total: unrecognised.size,
       flattened: list.length > 1 && mix.Easy === 0 && mix.Hard === 0,
+      chapters: [...chapters.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([name, count]) => ({ name, count })),
+      unknownChapters: [...unknownChapters.values()].slice(0, 4),
     };
   }, [importText]);
 
@@ -394,7 +423,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
             and the keys <code>difficulty, difficulty_level, level, complexity, hardness</code>;
             emphasis in <code>**bold**</code> is supported.
             Optional: <code>options_json</code> (A–D), <code>solution_latex, concept, concept_cluster, diagram_urls,
-            diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the official NTA list.
+            diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the chapter list (e.g. <code>Kinematics</code>, <code>Circular Motion</code>, <code>Semiconductors</code>); an unknown name is rejected with the closest matches.
           </p>
           {importPreview && "error" in importPreview && (
             <p className="text-xs muted">{importPreview.error}</p>
@@ -414,6 +443,23 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
                   {importPreview.total > importPreview.unrecognised.length ? " …" : ""}
                 </Notice>
               )}
+              {importPreview.chapters.length > 0 && (
+                <p className="text-xs muted">
+                  Chapters:{" "}
+                  {importPreview.chapters.map((c) => `${c.name} ×${c.count}`).join(" · ")}
+                  {importPreview.chapters.length === 6 ? " …" : ""}
+                </p>
+              )}
+              {importPreview.unknownChapters.map((c) => (
+                <Notice key={`${c.subject}-${c.name}`} tone="danger" icon="alert">
+                  <strong>
+                    “{c.name}” is not a {c.subject} chapter.
+                  </strong>{" "}
+                  {c.suggestions.length
+                    ? `Did you mean ${c.suggestions.map((s) => `“${s}”`).join(" or ")}?`
+                    : "Pick a name from the chapters page."}
+                </Notice>
+              ))}
               {importPreview.flattened && importPreview.unrecognised.length === 0 && (
                 <Notice tone="warn" icon="alert">
                   Every question in this file is tagged the same way — the site will show them all as Moderate.

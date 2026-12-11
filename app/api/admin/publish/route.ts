@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateRequest } from "@/lib/supabase/server";
-import { canonicalChapter } from "@/lib/syllabus";
+import { canonicalChapter, chapterError } from "@/lib/syllabus";
 import { SUBJECTS, type Difficulty, type QuestionType, type Session, type Subject } from "@/lib/types";
 import { makeQuestionId } from "@/lib/question-id";
 import { normalizeQuestionType, readQuestionDifficulty } from "@/lib/question-type";
@@ -73,7 +73,7 @@ export async function POST(request: Request) {
     }
     const canonical = canonicalChapter(subject as Subject, String(q.chapter ?? ""));
     if (!canonical) {
-      errors.push({ index, id: q.id, message: `"${q.chapter}" is not an official NTA chapter for ${subject}` });
+      errors.push({ index, id: q.id, message: chapterError(subject as Subject, String(q.chapter ?? "")) });
       return;
     }
     const statement = String(q.statement_latex ?? "").trim();

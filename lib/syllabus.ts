@@ -1,10 +1,19 @@
 import type { Subject } from "./types";
 
 /**
- * Official NTA JEE Main Paper 1 syllabus — 54 units
- * (20 Physics + 20 Chemistry + 14 Mathematics).
- * Chapter names here are canonical: the Admin uploader uses them verbatim so
- * that question counts, gating and analytics all line up.
+ * JEE Main Paper 1 chapters — chapter level, not NTA "unit" level.
+ *
+ * The NTA syllabus groups 20 Physics (etc.) *units*, and several of those units
+ * cover two or three textbook chapters ("Oscillations and Waves", "Optics",
+ * "Atoms and Nuclei", "Electronic Devices"). Importing one JSON per chapter is
+ * the normal workflow, so those combined names were split: every entry below is
+ * one chapter and holds one JSON file. The only remaining multi-topic entry is
+ * "Kinematics", which deliberately keeps straight-line, relative and projectile
+ * motion together; circular motion is its own chapter.
+ *
+ * Names here are canonical: the Admin uploader matches them verbatim (through
+ * `canonicalChapter`, which tolerates "&", case, plurals and the legacy
+ * unit-level names in `LEGACY_CHAPTER_ALIASES`).
  */
 export interface SyllabusChapter {
   name: string;
@@ -14,25 +23,33 @@ export interface SyllabusChapter {
 export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
   Physics: [
     { name: "Units and Measurements", topics: ["SI units & dimensions", "Dimensional analysis", "Errors & significant figures", "Vernier & screw gauge"] },
-    { name: "Kinematics", topics: ["Motion in a straight line", "Relative velocity", "Projectile motion", "Uniform circular motion"] },
-    { name: "Laws of Motion", topics: ["Newton's laws", "Friction", "Pulley & constraint relations", "Circular motion dynamics"] },
+    { name: "Kinematics", topics: ["Motion in a straight line", "Relative velocity", "Projectile motion", "Motion graphs"] },
+    { name: "Circular Motion", topics: ["Uniform circular motion", "Angular kinematics", "Centripetal & tangential acceleration", "Banking & conical pendulum"] },
+    { name: "Laws of Motion", topics: ["Newton's laws", "Friction", "Pulley & constraint relations", "Pseudo forces"] },
     { name: "Work, Energy and Power", topics: ["Work–energy theorem", "Conservation of energy", "Potential energy & springs", "Power"] },
-    { name: "Rotational Motion and Rigid Body Dynamics", topics: ["Moment of inertia", "Torque & angular momentum", "Rolling motion", "Equilibrium of rigid bodies"] },
+    { name: "Rotational Motion", topics: ["Moment of inertia", "Torque & angular momentum", "Rolling motion", "Equilibrium of rigid bodies"] },
     { name: "Gravitation", topics: ["Universal law of gravitation", "Orbital & escape velocity", "Kepler's laws", "Gravitational potential"] },
-    { name: "Mechanical Properties of Solids and Fluids", topics: ["Stress, strain & moduli", "Bernoulli & continuity", "Viscosity & terminal velocity", "Surface tension & capillarity"] },
+    { name: "Mechanical Properties of Solids", topics: ["Stress, strain & moduli", "Hooke's law", "Elastic potential energy", "Poisson's ratio"] },
+    { name: "Mechanical Properties of Fluids", topics: ["Pressure & buoyancy", "Bernoulli & continuity", "Viscosity & terminal velocity", "Surface tension & capillarity"] },
     { name: "Thermal Properties of Matter", topics: ["Thermal expansion", "Calorimetry & latent heat", "Heat transfer", "Newton's law of cooling"] },
     { name: "Thermodynamics", topics: ["First law", "Isothermal & adiabatic processes", "Second law & entropy", "Carnot engine & efficiency"] },
     { name: "Kinetic Theory of Gases", topics: ["Ideal gas laws", "Kinetic interpretation of temperature", "Degrees of freedom & mean free path", "Specific heats"] },
-    { name: "Oscillations and Waves", topics: ["SHM equations & energy", "Pendulums & springs", "Wave equation & superposition", "Beats, organ pipes & resonance"] },
-    { name: "Electrostatics", topics: ["Coulomb's law & field", "Gauss's law", "Potential & capacitance", "Dielectrics & energy storage"] },
-    { name: "Current Electricity", topics: ["Ohm's law & resistivity", "Kirchhoff's laws", "Wheatstone bridge & potentiometer", "Electrical power"] },
-    { name: "Magnetic Effects of Current and Magnetism", topics: ["Biot–Savart & Ampere's law", "Force on moving charges", "Magnetic dipole & moving coil galvanometer", "Para/dia/ferromagnetism"] },
-    { name: "Electromagnetic Induction and Alternating Currents", topics: ["Faraday & Lenz laws", "Self & mutual inductance", "AC circuits & resonance", "Transformers"] },
+    { name: "Oscillations", topics: ["SHM equations & energy", "Pendulums & springs", "Damped oscillations", "Forced oscillations & resonance"] },
+    { name: "Waves", topics: ["Wave equation & superposition", "Standing waves", "Beats & organ pipes", "Doppler effect"] },
+    { name: "Electric Charges and Fields", topics: ["Coulomb's law & field", "Gauss's law", "Electric dipole", "Field of continuous distributions"] },
+    { name: "Electrostatic Potential and Capacitance", topics: ["Potential & potential energy", "Equipotential surfaces", "Capacitance & dielectrics", "Combinations & energy storage"] },
+    { name: "Current Electricity", topics: ["Ohm's law & resistivity", "Kirchhoff's laws", "Wheatstone bridge & potentiometer", "Cells & electrical power"] },
+    { name: "Moving Charges and Magnetism", topics: ["Biot–Savart & Ampere's law", "Force on moving charges", "Cyclotron", "Moving coil galvanometer"] },
+    { name: "Magnetism and Matter", topics: ["Magnetic dipole & moment", "Para/dia/ferromagnetism", "Earth's magnetism", "Hysteresis"] },
+    { name: "Electromagnetic Induction", topics: ["Faraday & Lenz laws", "Motional emf", "Self & mutual inductance", "Eddy currents"] },
+    { name: "Alternating Current", topics: ["AC circuits & phasors", "Impedance & resonance", "Power factor", "Transformers"] },
     { name: "Electromagnetic Waves", topics: ["Displacement current", "Electromagnetic spectrum", "Wave properties & energy density"] },
-    { name: "Optics", topics: ["Reflection & refraction", "Lenses & mirrors", "Interference & Young's double slit", "Diffraction & polarisation"] },
+    { name: "Ray Optics", topics: ["Reflection & refraction", "Lenses & mirrors", "Prism & dispersion", "Optical instruments"] },
+    { name: "Wave Optics", topics: ["Interference & Young's double slit", "Diffraction", "Polarisation", "Huygens principle"] },
     { name: "Dual Nature of Matter and Radiation", topics: ["Photoelectric effect", "de Broglie wavelength", "Davisson–Germer experiment"] },
-    { name: "Atoms and Nuclei", topics: ["Bohr model & spectra", "Nuclear binding energy", "Radioactivity & decay law", "Fission & fusion"] },
-    { name: "Electronic Devices", topics: ["Semiconductors & doping", "p-n junction & diode", "Rectifiers & zener", "Logic gates"] },
+    { name: "Atoms", topics: ["Rutherford scattering", "Bohr model & spectra", "Hydrogen series", "X-rays"] },
+    { name: "Nuclei", topics: ["Nuclear size & density", "Binding energy & mass defect", "Radioactivity & decay law", "Fission & fusion"] },
+    { name: "Semiconductors", topics: ["Semiconductors & doping", "p-n junction & diode", "Rectifiers & zener", "Logic gates"] },
   ],
   Chemistry: [
     { name: "Some Basic Concepts in Chemistry", topics: ["Mole concept & stoichiometry", "Concentration terms", "Empirical & molecular formula"] },
@@ -41,7 +58,8 @@ export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
     { name: "Chemical Thermodynamics", topics: ["First law & enthalpy", "Hess's law", "Entropy & Gibbs energy", "Spontaneity"] },
     { name: "Solutions", topics: ["Raoult's law", "Colligative properties", "Henry's law", "Van't Hoff factor"] },
     { name: "Equilibrium", topics: ["Law of mass action", "Kp & Kc", "Ionic equilibria & buffers", "Solubility product"] },
-    { name: "Redox Reactions and Electrochemistry", topics: ["Oxidation numbers & balancing", "Nernst equation", "Electrochemical cells", "Conductance & Kohlrausch law"] },
+    { name: "Redox Reactions", topics: ["Oxidation numbers", "Balancing redox equations", "Redox titrations", "Electrode processes"] },
+    { name: "Electrochemistry", topics: ["Nernst equation", "Electrochemical cells", "Conductance & Kohlrausch law", "Electrolysis & batteries"] },
     { name: "Chemical Kinetics", topics: ["Rate laws & order", "Integrated rate equations", "Half-life", "Arrhenius & catalysis"] },
     { name: "Classification of Elements and Periodicity in Properties", topics: ["Periodic trends", "Atomic & ionic radii", "Ionisation enthalpy & electron gain", "Anomalies"] },
     { name: "p-Block Elements", topics: ["Group 13–14 trends", "Group 15–16 compounds", "Group 17 & 18 chemistry", "Oxides & oxoacids"] },
@@ -57,20 +75,28 @@ export const SYLLABUS: Record<Subject, SyllabusChapter[]> = {
     { name: "Principles Related to Practical Chemistry", topics: ["Salt analysis (cations & anions)", "Titrations", "Detection of functional groups", "Chemical tests"] },
   ],
   Mathematics: [
-    { name: "Sets, Relations and Functions", topics: ["Sets & Venn diagrams", "Types of relations", "Functions & composition", "Inverse trigonometric functions"] },
-    { name: "Complex Numbers and Quadratic Equations", topics: ["Algebra of complex numbers", "Argand plane & modulus/argument", "Roots of unity", "Quadratic equations & nature of roots"] },
-    { name: "Matrices and Determinants", topics: ["Matrix algebra & types", "Determinants & properties", "Adjoint & inverse", "System of linear equations"] },
+    { name: "Sets", topics: ["Set operations & Venn diagrams", "Power sets & subsets", "Cardinality", "De Morgan's laws"] },
+    { name: "Relations and Functions", topics: ["Types of relations", "Equivalence relations", "Functions & composition", "Domain, range & inverse"] },
+    { name: "Complex Numbers", topics: ["Algebra of complex numbers", "Argand plane & modulus/argument", "Roots of unity", "De Moivre's theorem"] },
+    { name: "Quadratic Equations", topics: ["Nature of roots", "Relation between roots & coefficients", "Common roots", "Quadratic expressions & range"] },
+    { name: "Matrices", topics: ["Matrix algebra & types", "Transpose & symmetric matrices", "Elementary operations", "Rank"] },
+    { name: "Determinants", topics: ["Determinant properties", "Adjoint & inverse", "System of linear equations", "Area & Cramer's rule"] },
     { name: "Permutations and Combinations", topics: ["Fundamental principle", "Arrangements & selections", "Distribution problems", "Circular permutations"] },
     { name: "Binomial Theorem", topics: ["General & middle term", "Binomial coefficients", "Series expansions", "Multinomial results"] },
     { name: "Sequences and Series", topics: ["AP, GP & HP", "AM–GM–HM inequalities", "Sum of special series", "Recurrence relations"] },
-    { name: "Limit, Continuity and Differentiability", topics: ["Limits & standard forms", "Continuity & differentiability", "Differentiation techniques", "Rolle's & Lagrange's MVT"] },
-    { name: "Integral Calculus", topics: ["Indefinite integrals", "Definite integrals & properties", "Area under curves", "Differential equation basics"] },
+    { name: "Limit, Continuity and Differentiability", topics: ["Limits & standard forms", "Continuity", "Differentiability", "Rolle's & Lagrange's MVT"] },
+    { name: "Integral Calculus", topics: ["Indefinite integrals", "Definite integrals & properties", "Area under curves", "Reduction formulae"] },
     { name: "Differential Equations", topics: ["Order & degree", "Variable separable", "Linear differential equations", "Applications"] },
-    { name: "Coordinate Geometry", topics: ["Straight lines & pair of lines", "Circles", "Parabola, ellipse & hyperbola", "Tangents & normals"] },
+    { name: "Straight Lines", topics: ["Slope & equations of a line", "Distance & angle formulae", "Pair of straight lines", "Family of lines"] },
+    { name: "Circle", topics: ["Equation & tangents", "Chord of contact", "Family of circles", "Radical axis"] },
+    { name: "Conic Sections", topics: ["Parabola", "Ellipse", "Hyperbola", "Tangents & normals"] },
     { name: "Three Dimensional Geometry", topics: ["Direction cosines & ratios", "Line in space", "Plane equations", "Shortest distance"] },
     { name: "Vector Algebra", topics: ["Vector addition & products", "Scalar & vector triple product", "Angle between vectors", "Applications to geometry"] },
-    { name: "Statistics and Probability", topics: ["Mean, median, variance", "Conditional probability", "Bayes' theorem", "Binomial distribution"] },
-    { name: "Trigonometry", topics: ["Trigonometric ratios & identities", "Trigonometric equations", "Heights & distances", "Inverse trigonometric functions"] },
+    { name: "Statistics", topics: ["Mean, median & mode", "Variance & standard deviation", "Mean deviation", "Grouped data"] },
+    { name: "Probability", topics: ["Classical probability", "Conditional probability", "Bayes' theorem", "Binomial distribution"] },
+    { name: "Trigonometric Ratios and Identities", topics: ["Ratios & standard angles", "Identities & transformations", "Multiple & submultiple angles", "Heights & distances"] },
+    { name: "Trigonometric Equations", topics: ["General solutions", "Equations with compound angles", "Range of expressions", "Inequalities"] },
+    { name: "Inverse Trigonometric Functions", topics: ["Principal values", "Identities", "Equations", "Graphs & domains"] },
   ],
 };
 
@@ -93,7 +119,7 @@ export const ALL_CHAPTERS: { subject: Subject; chapter: string; topics: string[]
     SYLLABUS[subject].map((c) => ({ subject, chapter: c.name, topics: c.topics })),
   );
 
-export const TOTAL_UNITS = ALL_CHAPTERS.length; // 54
+export const TOTAL_UNITS = ALL_CHAPTERS.length;
 
 export function chaptersOf(subject: Subject): string[] {
   return SYLLABUS[subject].map((c) => c.name);
@@ -113,16 +139,74 @@ function chapterKey(value: string): string {
     .trim();
 }
 
+/**
+ * Former NTA-unit names that map onto exactly one chapter today. Combined names
+ * that were split in two ("Optics" → Ray Optics + Wave Optics) are deliberately
+ * absent: guessing which half an old file meant would misfile questions. Those
+ * get a "did you mean" hint instead.
+ */
+export const LEGACY_CHAPTER_ALIASES: Record<Subject, Record<string, string>> = {
+  Physics: {
+    "rotational motion and rigid body dynamics": "Rotational Motion",
+    "electronic devices": "Semiconductors",
+    "semiconductor devices": "Semiconductors",
+    "semiconductors and electronic devices": "Semiconductors",
+  },
+  Chemistry: {},
+  Mathematics: {},
+};
+
 export function canonicalChapter(subject: Subject, chapter: string): string | null {
   const needle = chapterKey(chapter);
   if (!needle) return null;
   const chapters = SYLLABUS[subject];
   const exact = chapters.find((c) => chapterKey(c.name) === needle);
   if (exact) return exact.name;
+
+  const legacy = LEGACY_CHAPTER_ALIASES[subject][needle] ?? LEGACY_CHAPTER_ALIASES[subject][needle.replace(/s\b/g, "")];
+  if (legacy) return legacy;
+
   // "Units and Measurement" (singular) or "Units & Measurements" both hit "Units and Measurements".
   const singular = needle.replace(/s\b/g, "");
   const nearMiss = chapters.find((c) => chapterKey(c.name).replace(/s\b/g, "") === singular);
   return nearMiss ? nearMiss.name : null;
+}
+
+const STOP_WORDS = new Set(["and", "the", "of", "in", "for", "its", "a", "an", "to", "with"]);
+
+function meaningfulWords(value: string): string[] {
+  return chapterKey(value)
+    .split(" ")
+    .filter((word) => word.length > 1 && !STOP_WORDS.has(word));
+}
+
+/**
+ * Closest chapter names, used when an import names a chapter we do not have
+ * (usually an old combined name such as "Optics" or "Atoms and Nuclei").
+ */
+export function suggestChapters(subject: Subject, chapter: string, limit = 3): string[] {
+  const words = new Set(meaningfulWords(chapter));
+  if (!words.size) return [];
+  const scored = SYLLABUS[subject]
+    .map((c) => {
+      const nameWords = new Set(meaningfulWords(c.name));
+      let score = 0;
+      for (const word of words) {
+        if (nameWords.has(word)) score += 2;
+        else if ([...nameWords].some((n) => n.startsWith(word.slice(0, 4)) && word.length > 3)) score += 1;
+      }
+      return { name: c.name, score };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map((entry) => entry.name);
+}
+
+/** Human message for an unreadable chapter, with suggestions when we have them. */
+export function chapterError(subject: Subject, chapter: string): string {
+  const suggestions = suggestChapters(subject, chapter);
+  const base = `"${chapter}" is not a chapter for ${subject}`;
+  return suggestions.length ? `${base}. Did you mean: ${suggestions.join(", ")}?` : base;
 }
 
 export function chapterTopics(subject: Subject, chapter: string): string[] {

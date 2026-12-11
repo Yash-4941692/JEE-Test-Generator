@@ -30,7 +30,7 @@ const FEATURES: { icon: IconName; title: string; body: string }[] = [
   {
     icon: "lock",
     title: "Strict chapter gating",
-    body: `All ${TOTAL_UNITS} official NTA units are listed. A chapter unlocks the moment questions are published — until then it is clearly marked “Not Uploaded Yet”.`,
+    body: `All ${TOTAL_UNITS} chapters are listed. A chapter unlocks the moment questions are published — until then it is clearly marked “Not Uploaded Yet”.`,
   },
   {
     icon: "download",
@@ -99,7 +99,7 @@ export default async function LandingPage() {
 
           <dl className="mt-10 grid grid-cols-2 gap-5 sm:grid-cols-4">
             {[
-              { k: TOTAL_UNITS, v: "Official NTA units" },
+              { k: TOTAL_UNITS, v: "Chapters, one JSON each" },
               { k: "75 / 300", v: "Q / marks per mock" },
               { k: 3, v: "Printable PDF exports" },
               { k: "2002–2026", v: "PYQ coverage window" },
@@ -129,7 +129,7 @@ export default async function LandingPage() {
 
         <section className="card mt-12 grid gap-8 p-7 sm:grid-cols-3 sm:p-9">
           {[
-            { n: "01", t: "Choose your chapters", d: "All 54 units are listed with live question counts. Only chapters with uploaded PYQs are selectable." },
+            { n: "01", t: "Choose your chapters", d: `All ${TOTAL_UNITS} chapters are listed with live question counts. Only chapters with uploaded PYQs are selectable.` },
             { n: "02", t: "Generate or attempt", d: "Build a focused paper in any of four modes, or launch the Sunday full-length mock when your syllabus is ready." },
             { n: "03", t: "Diagnose and repeat", d: "Chapter-wise accuracy, strongest/weakest areas and recurring concepts guide the next round." },
           ].map((s) => (

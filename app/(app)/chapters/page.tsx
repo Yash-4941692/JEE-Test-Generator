@@ -45,8 +45,8 @@ export default function ChaptersPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Syllabus & Chapters</h1>
           <p className="mt-1 text-sm muted">
-            Official NTA JEE Main Paper 1 syllabus — {TOTAL_UNITS} units. Only chapters with published
-            PYQs can be selected.
+            JEE Main Paper 1 chapters — {TOTAL_UNITS} in all, one JSON import each. Only chapters with
+            published PYQs can be selected.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -66,8 +66,8 @@ export default function ChaptersPage() {
       {error && <Notice tone="danger" icon="alert" title="Chapter data issue">{error}</Notice>}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <MiniStat label="Available units" value={`${availableUnits} / ${TOTAL_UNITS}`} hint="Chapters with questions" />
-        <MiniStat label="Selected units" value={`${selectedUnits}`} hint="Used for papers & mocks" />
+        <MiniStat label="Available chapters" value={`${availableUnits} / ${TOTAL_UNITS}`} hint="Chapters with questions" />
+        <MiniStat label="Selected chapters" value={`${selectedUnits}`} hint="Used for papers & mocks" />
         <MiniStat label="Eligible PYQs" value={totalSelectedQuestions.toLocaleString("en-IN")} hint={`of ${totalAvailableQuestions.toLocaleString("en-IN")} in the library`} />
         <MiniStat label="Marking scheme" value={marking === "2025_2026" ? "2025–26" : "Pre-2025"} hint={marking === "2025_2026" ? "+4 / −1 for both" : "+4/−1 MCQ · +4/0 Numerical"} />
       </div>
