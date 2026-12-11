@@ -41,9 +41,11 @@ Vercel → project `jeepyq` → **Settings → Deployment Protection → Vercel 
 2. **APIs & Services → OAuth consent screen** → *External* → app name, your email, developer email → Save.
    While the app is in *Testing*, add your Gmail under **Test users**.
 3. **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application**
-   - Authorised JavaScript origins: `https://jeepyqs.vercel.app`
    - Authorised redirect URI (**must match exactly**):
      `https://vrjelxrbuvynpbcjwmcn.supabase.co/auth/v1/callback`
+   - Leave *Authorised JavaScript origins* empty. This app never talks to Google from the browser —
+     Supabase runs the whole flow on its own domain — so the redirect URI above is the only field
+     that matters, and changing the site's domain does not change it.
    - Create → copy **Client ID** and **Client secret**.
 4. Supabase → project `JEE-Main-Paper-Generator` → **Authentication → Sign In / Providers → Google**
    → toggle **Enable**, paste Client ID + Secret → **Save**.
