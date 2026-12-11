@@ -246,8 +246,22 @@ const cloudStore: Store = {
 
   async deletePaper(id) {
     const client = sb();
-    const { error } = await client.from("generated_papers").delete().eq("id", id);
+    const { data: auth } = await client.auth.getUser();
+    const user = auth.user;
+    if (!user) throw new Error("Not signed in");
+    // Ask for the deleted row back. A delete that RLS filters out returns no
+    // error and no rows, which looks exactly like success — so an empty result
+    // is reported instead of leaving a paper on screen that no longer exists.
+    const { data, error } = await client
+      .from("generated_papers")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", user.id)
+      .select("id");
     if (error) throw new Error(error.message);
+    if (!data || data.length === 0) {
+      throw new Error("This paper is not in your account any more — reload to refresh the list.");
+    }
   },
 
   async deleteAttempt(id) {

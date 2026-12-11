@@ -82,7 +82,7 @@ export default function PaperPage() {
     setDeleteError(null);
     try {
       await store.deletePaper(paper.id);
-      router.push("/generate");
+      router.push("/activity");
     } catch (e) {
       setDeleteError(e instanceof Error ? e.message : "Could not delete this paper.");
       setDeleting(false);
@@ -231,6 +231,27 @@ export default function PaperPage() {
       </p>
 
       {/* Off-screen A4 documents used by the PDF exporter */}
+      <ConfirmModal
+        open={confirmDelete}
+        onClose={() => {
+          if (deleting) return;
+          setConfirmDelete(false);
+          setDeleteError(null);
+        }}
+        title="Delete this paper?"
+        description="It disappears from your history and from Recent activity. The questions themselves stay in the bank."
+        confirmLabel="Delete paper"
+        tone="danger"
+        loading={deleting}
+        onConfirm={removePaper}
+      >
+        {deleteError ? (
+          <p className="rounded-lg px-2.5 py-2 text-xs" style={{ backgroundColor: "var(--danger-soft)", color: "var(--danger)" }}>
+            {deleteError}
+          </p>
+        ) : null}
+      </ConfirmModal>
+
       <div className="pdf-host">
         <PaperPdfDocs
           paperTitle={paper.title}

@@ -7,6 +7,7 @@ import {
   type PoolQuestion,
 } from "../lib/generator";
 import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections";
+import { activityCounts, filterActivity, mergeActivity, paperEntry, attemptEntry } from "../lib/activity";
 import {
   chosenYears,
   excludedYears,
@@ -558,6 +559,55 @@ check(
   odd.map((x) => `${x.letter}:${x.subject}`).join(","),
 );
 check("the letter helper goes past Z without folding", sectionLetter(26) === "[", sectionLetter(26));
+
+// --- activity: papers and mocks in one list, newest first ---
+const madeAt = (iso: string) => iso;
+const paperA = {
+  id: "p-old",
+  user_id: null,
+  title: "Practice Paper · Physics",
+  mode: "practice",
+  subject_scope: "Physics",
+  question_ids: ["a", "b", "c"],
+  created_at: madeAt("2026-12-01T09:00:00.000Z"),
+};
+const paperB = { ...paperA, id: "p-new", title: "Challenge Paper · Combined PCM", question_ids: ["a"], created_at: madeAt("2026-12-10T09:00:00.000Z") };
+const mockNew = {
+  id: "m-new",
+  user_id: null,
+  title: "Sunday Full-Length Mock · 75 Q",
+  is_partial: false,
+  total_marks: 212,
+  max_marks: 300,
+  correct: 55,
+  incorrect: 18,
+  unattempted: 2,
+  accuracy: 75,
+  time_spent_sec: 9000,
+  subject_scores: {},
+  question_results: [],
+  created_at: madeAt("2026-12-11T09:00:00.000Z"),
+} as MockAttempt;
+
+const feed = mergeActivity([paperA, paperB] as never, [mockNew]);
+check("activity merges papers and mocks", feed.length === 3, feed.length);
+check("activity is newest first across both kinds", feed.map((e) => e.id).join(",") === "m-new,p-new,p-old", feed.map((e) => e.id));
+check("papers and mocks are told apart", feed.filter((e) => e.kind === "paper").length === 2 && feed.filter((e) => e.kind === "mock").length === 1);
+check("a paper shows its question count and scope", (() => {
+  const entry = paperEntry(paperA as never);
+  return entry.detail === "3 questions" && entry.sub === "Physics" && entry.href === "/paper/p-old";
+})(), paperEntry(paperA as never));
+check("a mock shows its marks and accuracy", (() => {
+  const entry = attemptEntry(mockNew);
+  return entry.detail === "212/300 marks" && entry.sub.includes("75%") && entry.href === "/mock/report/m-new";
+})(), attemptEntry(mockNew));
+check("a one-question paper reads singular", paperEntry({ ...paperB, question_ids: ["a"] } as never).detail === "1 question");
+check("an unparseable date sorts last instead of breaking", mergeActivity([{ ...paperA, created_at: "not a date" }] as never, [mockNew])[0].id === "m-new");
+check("filters isolate one kind", filterActivity(feed, "mock").length === 1 && filterActivity(feed, "paper").length === 2 && filterActivity(feed, "all").length === 3);
+check("filter counts match the list", (() => {
+  const counts = activityCounts(feed);
+  return counts.all === 3 && counts.paper === 2 && counts.mock === 1;
+})(), activityCounts(feed));
 
 // --- display markup: backticks, *italics* and Unicode maths become real formulas ---
 const messy =
