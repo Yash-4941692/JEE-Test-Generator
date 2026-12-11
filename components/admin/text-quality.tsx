@@ -41,11 +41,13 @@ export function TextQualityCard() {
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/api/questions/audit");
+      const response = await fetch(`/api/questions/audit${refresh ? "?refresh=1" : ""}`, {
+        cache: "no-store",
+      });
       const payload = (await response.json()) as AuditPayload & { error?: string };
       if (!response.ok) throw new Error(payload.error ?? "Could not scan the bank.");
       setData(payload);
@@ -58,6 +60,14 @@ export function TextQualityCard() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Importing questions is a different component; when it says the bank changed,
+  // this list is already out of date.
+  useEffect(() => {
+    const onChanged = () => void load(true);
+    window.addEventListener("questions:changed", onChanged);
+    return () => window.removeEventListener("questions:changed", onChanged);
   }, [load]);
 
   const items = useMemo(() => {
@@ -86,7 +96,7 @@ export function TextQualityCard() {
           }
           subtitle="Statements the PDF extraction damaged. These never enter a paper — the pool the generator draws from is checked against the same rules."
         />
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()} disabled={loading}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load(true)} disabled={loading}>
           {loading ? <Spinner size={13} /> : <Icon name="refresh" size={13} />} Rescan
         </button>
       </div>
@@ -146,6 +156,12 @@ export function TextQualityCard() {
               </div>
             </div>
           )}
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] muted">
+            <Icon name="refresh" size={11} />
+            Scanned {new Date(data.scannedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} · the list is
+            recalculated on every scan, so press Rescan after an import rather than trusting an old list.
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-56 flex-1">

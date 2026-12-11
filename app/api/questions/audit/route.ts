@@ -32,15 +32,28 @@ const TTL_MS = 5 * 60 * 1000;
 let cache: { at: number; payload: AuditPayload } | null = null;
 
 /**
+ * The scan is memoised because it reads the whole bank — but an import has to be
+ * visible immediately, so the client asks for `?refresh=1`, and no layer between
+ * here and the browser is allowed to keep its own copy. A stale list after a
+ * clean re-import is indistinguishable from the re-import having failed.
+ */
+function json(payload: AuditPayload) {
+  return NextResponse.json(payload, {
+    headers: { "Cache-Control": "no-store, max-age=0, must-revalidate" },
+  });
+}
+
+/**
  * Reads the whole bank and says which statements a student should never see.
  *
  * This is the same check the paper generator now runs before it picks anything,
  * so the number here is not a warning about a possibility — it is the exact set
  * of questions that cannot reach a paper.
  */
-export async function GET() {
-  if (cache && Date.now() - cache.at < TTL_MS) {
-    return NextResponse.json(cache.payload);
+export async function GET(request: Request) {
+  const refresh = new URL(request.url).searchParams.get("refresh") === "1";
+  if (!refresh && cache && Date.now() - cache.at < TTL_MS) {
+    return json(cache.payload);
   }
 
   const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -103,5 +116,5 @@ export async function GET() {
   };
 
   cache = { at: Date.now(), payload };
-  return NextResponse.json(payload);
+  return json(payload);
 }
