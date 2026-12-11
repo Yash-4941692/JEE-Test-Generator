@@ -927,5 +927,12 @@ check(
   textIssues("$6.023 \\times 10^{22}$ molecules are present in 10 g of a substance 'x'. The molarity of a solution is asked.", words).length === 0,
   issueSummary(textIssues("10 g of a substance 'x'. The molarity of a solution is asked.", words)),
 );
+check(
+  "a possessive is a word with a tail, not a new word",
+  textIssues("The van't Hoff factor of the solution is 2.67 at this concentration and the temperature is asked.", words).length === 0,
+  issueSummary(textIssues("The van't Hoff factor of the solution is asked here.", words)),
+);
+check("esu is a unit", textIssues("A potential difference V esu is applied between two charged plates and the field is asked.", words).length === 0);
+
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
