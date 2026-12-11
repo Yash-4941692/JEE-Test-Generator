@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useChapterData } from "@/lib/use-chapters";
-import { fetchQuestionPool, fetchQuestionsByIds } from "@/lib/data";
+import { fetchQuestionPool, fetchQuestionsByIds, fetchYearCounts } from "@/lib/data";
+import { totalsForYears, yearOptions, yearsLabel, type YearCount } from "@/lib/years";
+import { YearFilter } from "@/components/year-filter";
 import { generatePaper } from "@/lib/generator";
 import { chapterAccuracy } from "@/lib/scoring";
 import { MARKING, type MarkingPattern, type MockAttempt, type PaperMode, type Subject } from "@/lib/types";
@@ -58,6 +60,9 @@ export default function GeneratePage() {
   const [mcqCount, setMcqCount] = useState(15);
   const [numericalCount, setNumericalCount] = useState(5);
   const [attempts, setAttempts] = useState<MockAttempt[]>([]);
+  const [yearCounts, setYearCounts] = useState<YearCount[]>([]);
+  /** null = every year; the picker never leaves this empty. */
+  const [years, setYears] = useState<number[] | null>(null);
   const [generating, setGenerating] = useState(false);
   const [stage, setStage] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +71,20 @@ export default function GeneratePage() {
     if (authLoading) return;
     store.listAttempts().then(setAttempts).catch(() => setAttempts([]));
   }, [store, authLoading, user?.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchYearCounts()
+      .then((rows) => {
+        if (!cancelled) setYearCounts(rows);
+      })
+      .catch(() => {
+        /* the picker falls back to the chapter totals */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const marking: MarkingPattern = profile?.marking_pattern ?? chapters.marking;
 
@@ -81,24 +100,53 @@ export default function GeneratePage() {
 
   const weakAvailable = useMemo(() => chapterAccuracy(attempts).some((c) => c.attempts >= 3), [attempts]);
 
-  /** MCQ / integer availability for the chapters in scope (strictly selected ones). */
+  /** Chapter keys inside the current scope — a single subject, or all of them. */
+  const scopeKeys = useMemo(
+    () =>
+      scope === "combined"
+        ? chapters.effectiveSelected
+        : chapters.effectiveSelected.filter((k) => k.startsWith(`${scope}::`)),
+    [scope, chapters.effectiveSelected],
+  );
+
+  /** Years the chapters in scope actually have questions in, newest first. */
+  const scopeYears = useMemo(() => yearOptions(yearCounts, scopeKeys), [yearCounts, scopeKeys]);
+
+  /**
+   * MCQ / integer availability for the chapters in scope, narrowed to the chosen
+   * years. Falls back to the chapter totals when the year breakdown isn't loaded,
+   * so the generator never shows zero availability it can't justify.
+   */
   const typePool = useMemo(() => {
-    const tally = (keys: string[]) => {
-      const out = { mcq: 0, numerical: 0 };
+    const tallyFromYears = (keys: string[]) => totalsForYears(yearOptions(yearCounts, keys), years);
+    if (yearCounts.length) {
+      const perSubject = Object.fromEntries(
+        SUBJECT_ORDER.map((sub) => [
+          sub,
+          tallyFromYears(scopeKeys.filter((k) => k.startsWith(`${sub}::`))),
+        ]),
+      ) as Record<Subject, { total: number; mcq: number; numerical: number }>;
+      return { all: tallyFromYears(scopeKeys), perSubject };
+    }
+    const tallyFromChapters = (keys: string[]) => {
+      const out = { total: 0, mcq: 0, numerical: 0 };
       for (const key of keys) {
         const stat = chapters.countByKey.get(key);
         if (!stat) continue;
+        out.total += stat.total;
         out.mcq += stat.mcq;
         out.numerical += stat.numerical;
       }
       return out;
     };
-    const all = tally(chapters.effectiveSelected);
     const perSubject = Object.fromEntries(
-      SUBJECT_ORDER.map((sub) => [sub, tally(chapters.effectiveSelected.filter((k) => k.startsWith(`${sub}::`)))]),
-    ) as Record<Subject, { mcq: number; numerical: number }>;
-    return { all, perSubject };
-  }, [chapters.countByKey, chapters.effectiveSelected]);
+      SUBJECT_ORDER.map((sub) => [
+        sub,
+        tallyFromChapters(scopeKeys.filter((k) => k.startsWith(`${sub}::`))),
+      ]),
+    ) as Record<Subject, { total: number; mcq: number; numerical: number }>;
+    return { all: tallyFromChapters(scopeKeys), perSubject };
+  }, [yearCounts, years, scopeKeys, chapters.countByKey]);
 
   const subjectsInScope: Subject[] = scope === "combined" ? availableSubjects : [scope];
 
@@ -145,17 +193,17 @@ export default function GeneratePage() {
       return;
     }
     if (totalWanted === 0) {
-      setError("Choose at least one MCQ or one integer-type question.");
+      setError(
+        scopeYears.length && typePool.all.total === 0
+          ? "No questions fall in the years you selected — switch a year back on."
+          : "Choose at least one MCQ or one integer-type question.",
+      );
       return;
     }
     setGenerating(true);
     try {
       setStage("Loading eligible questions…");
-      const pool = await fetchQuestionPool(
-        scope === "combined"
-          ? chapters.effectiveSelected
-          : chapters.effectiveSelected.filter((k) => k.startsWith(`${scope}::`)),
-      );
+      const pool = await fetchQuestionPool(scopeKeys);
 
       const subjects: Subject[] = subjectsInScope;
 
@@ -173,10 +221,13 @@ export default function GeneratePage() {
         numerical: wanted.numerical,
         mode,
         chapterAccuracy: accMap,
+        years: years ?? undefined,
       });
 
       if (!selection.questions.length) {
-        setError("No questions matched this configuration. Try widening your chapters or mode.");
+        setError(
+          "No questions matched this configuration. Try widening your chapters, years or mode.",
+        );
         return;
       }
 
@@ -377,6 +428,14 @@ export default function GeneratePage() {
             </div>
           </section>
 
+          <section className="card p-5">
+            <SectionHeader
+              title="3 · Years"
+              subtitle="Every question comes from one of these years — switch off any year you want to keep unused."
+            />
+            <YearFilter options={scopeYears} selected={years} onChange={setYears} />
+          </section>
+
           {error && <Notice tone="danger" icon="alert" title="Generation failed">{error}</Notice>}
         </div>
 
@@ -387,6 +446,7 @@ export default function GeneratePage() {
             <dl className="mt-3 space-y-2 text-sm">
               <Row label="Mode" value={MODES.find((m) => m.id === mode)!.label} />
               <Row label="Scope" value={scope === "combined" ? "Combined PCM" : scope} />
+              <Row label="Years" value={scopeYears.length ? yearsLabel(scopeYears, years) : "—"} />
               <Row label="MCQs" value={`${wanted.mcq}`} />
               <Row label="Integer type" value={`${wanted.numerical}`} />
               <Row label="Questions" value={`${totalWanted}`} />

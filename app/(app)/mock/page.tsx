@@ -6,13 +6,15 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useChapterData } from "@/lib/use-chapters";
 import { fetchQuestionsByIds, fetchQuestionPool } from "@/lib/data";
+import { yearOptionsFromPool } from "@/lib/years";
+import { YearFilter } from "@/components/year-filter";
 import { MOCK_STRUCTURE, buildMockSelection, type PoolQuestion } from "@/lib/generator";
 import { createMockState, remainingSeconds } from "@/lib/mock";
 import { MARKING, type MarkingPattern, type MockAttempt, type MockSetupSubjectAvailability, type MockState, type Subject } from "@/lib/types";
 import { SUBJECT_ORDER } from "@/lib/syllabus";
 import { formatDate, formatDuration, nextSunday, relativeTime } from "@/lib/utils";
 import { Icon } from "@/components/icons";
-import { ConfirmModal, EmptyState, Notice, Progress, Spinner, SubjectDot } from "@/components/ui";
+import { ConfirmModal, EmptyState, Notice, Progress, SectionHeader, Spinner, SubjectDot } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
 export default function MockPage() {
@@ -27,6 +29,8 @@ export default function MockPage() {
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmPartial, setConfirmPartial] = useState(false);
+  /** null = every year; the picker never leaves this empty. */
+  const [years, setYears] = useState<number[] | null>(null);
   const [confirmAbandon, setConfirmAbandon] = useState(false);
 
   const marking: MarkingPattern = profile?.marking_pattern ?? chapters.marking;
@@ -68,10 +72,13 @@ export default function MockPage() {
     };
   }, [chapters.loading, chapters.effectiveSelected.join("|")]);
 
+  /** Years present in the selected chapters, newest first. */
+  const mockYears = useMemo(() => yearOptionsFromPool(pool ?? []), [pool]);
+
   const selection = useMemo(() => {
     if (!pool) return null;
-    return buildMockSelection(pool, SUBJECT_ORDER, { allowPartial: true });
-  }, [pool]);
+    return buildMockSelection(pool, SUBJECT_ORDER, { allowPartial: true, years: years ?? undefined });
+  }, [pool, years]);
 
   const availability: MockSetupSubjectAvailability[] = selection?.availability ?? [];
   const canFull = selection?.canLaunchFull ?? false;
@@ -92,7 +99,10 @@ export default function MockPage() {
     setLaunching(true);
     setError(null);
     try {
-      const built = buildMockSelection(pool ?? [], SUBJECT_ORDER, { allowPartial });
+      const built = buildMockSelection(pool ?? [], SUBJECT_ORDER, {
+        allowPartial,
+        years: years ?? undefined,
+      });
       if (!built.questions.length) {
         setError("There are no eligible questions in your selected chapters yet.");
         return;
@@ -173,6 +183,14 @@ export default function MockPage() {
 
       {error && <Notice tone="danger" icon="alert" title="Could not start the mock">{error}</Notice>}
 
+      <section className="card p-5">
+        <SectionHeader
+          title="Years in this mock"
+          subtitle="Take questions from every year, or switch off the ones you want to keep unused."
+        />
+        <YearFilter options={mockYears} selected={years} onChange={setYears} />
+      </section>
+
       <div className="grid gap-4 lg:grid-cols-3">
         <section className="card p-5 lg:col-span-2">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -224,7 +242,7 @@ export default function MockPage() {
           {!canFull && (
             <div className="mt-5">
               <Notice tone="warn" icon="alert" title="Not enough authentic PYQs for a full 75-question paper">
-                Your selected chapters don&apos;t contain {MOCK_STRUCTURE.mcqPerSubject} MCQs and{" "}
+                Your selected chapters and years don&apos;t contain {MOCK_STRUCTURE.mcqPerSubject} MCQs and{" "}
                 {MOCK_STRUCTURE.numericalPerSubject} numericals per subject. The platform will
                 <strong> never</strong> pull questions from unselected chapters or invent questions. You can
                 either select more chapters (only those marked available) or explicitly opt into a partial

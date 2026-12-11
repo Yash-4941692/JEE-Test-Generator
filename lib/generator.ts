@@ -33,7 +33,21 @@ export interface GenerateRequest {
   mode: PaperMode;
   /** map of `Subject::Chapter` -> accuracy percent (0-100) */
   chapterAccuracy?: Record<string, { accuracy: number; attempts: number }>;
+  /** exam years to draw from; omitted or empty means every year */
+  years?: number[];
   seed?: number;
+}
+
+/**
+ * Restrict a pool to the chosen exam years. An empty or missing list means "all
+ * years", never "no questions" — the picker refuses to switch off the last year,
+ * and a configuration that silently produced an empty paper would be worse than
+ * a filter that forgot itself.
+ */
+export function filterPoolByYears(pool: PoolQuestion[], years?: number[] | null): PoolQuestion[] {
+  if (!years || years.length === 0) return pool;
+  const keep = new Set(years);
+  return pool.filter((q) => keep.has(q.year));
 }
 
 const DIFFICULTY_TARGETS: Record<PaperMode, Record<Difficulty, number>> = {
@@ -221,6 +235,7 @@ export interface GeneratedSelection {
 
 export function generatePaper(req: GenerateRequest): GeneratedSelection {
   const rand = mulberry32(req.seed ?? Math.floor(Math.random() * 1_000_000));
+  const pool = filterPoolByYears(req.pool, req.years);
   const typed = req.mcq !== undefined || req.numerical !== undefined;
   const requested = typed ? Math.max(0, (req.mcq ?? 0) + (req.numerical ?? 0)) : req.count;
 
@@ -231,7 +246,7 @@ export function generatePaper(req: GenerateRequest): GeneratedSelection {
   const out: PoolQuestion[] = [];
 
   for (const subject of req.subjects) {
-    const subjectPool = req.pool.filter((q) => q.subject === subject);
+    const subjectPool = pool.filter((q) => q.subject === subject);
     const opts = { chapterAccuracy: req.chapterAccuracy, rand };
 
     if (typed) {
@@ -321,10 +336,13 @@ export interface MockSelection {
 export function buildMockSelection(
   pool: PoolQuestion[],
   subjects: Subject[],
-  options: { allowPartial: boolean; seed?: number; markPartial?: boolean } = { allowPartial: false },
+  options: { allowPartial: boolean; seed?: number; markPartial?: boolean; years?: number[] } = {
+    allowPartial: false,
+  },
 ): MockSelection {
   const rand = mulberry32(options.seed ?? Math.floor(Math.random() * 1_000_000));
-  const availability = computeMockAvailability(pool, subjects);
+  const scoped = filterPoolByYears(pool, options.years);
+  const availability = computeMockAvailability(scoped, subjects);
   const canLaunchFull = availability.every((a) => a.enough);
 
   if (!canLaunchFull && !options.allowPartial) {
@@ -333,7 +351,7 @@ export function buildMockSelection(
 
   const questions: PoolQuestion[] = [];
   for (const subject of subjects) {
-    const subjectPool = pool.filter((q) => q.subject === subject);
+    const subjectPool = scoped.filter((q) => q.subject === subject);
     const mcqs = selectQuestions(
       subjectPool.filter((q) => q.type === "MCQ"),
       MOCK_STRUCTURE.mcqPerSubject,

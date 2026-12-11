@@ -5,6 +5,7 @@ import { supabaseBrowser } from "./supabase/client";
 import type { ChapterCount, ConceptCluster, Question, Subject } from "./types";
 import { chapterKey } from "./types";
 import type { PoolQuestion } from "./generator";
+import type { YearCount } from "./years";
 
 const QUESTION_COLUMNS =
   "id,year,session,exam_date,shift,subject,chapter,concept,concept_cluster,type,difficulty,statement_latex,options_json,correct_answer,solution_latex,solution_status,diagram_urls,diagram_status,source_ref,created_at";
@@ -119,6 +120,26 @@ export async function fetchQuestionPool(selectedKeys: string[]): Promise<PoolQue
       session: r.session as PoolQuestion["session"],
       concept_cluster: String(r.concept_cluster ?? ""),
     }));
+}
+
+/**
+ * Questions per chapter per exam year — the year picker's data source. One row
+ * per (chapter, year), so this stays small even when the bank is large.
+ */
+export async function fetchYearCounts(): Promise<YearCount[]> {
+  const { data, error } = await client()
+    .from("chapter_year_counts")
+    .select("subject,chapter,year,total,mcq,numerical")
+    .order("year", { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) => ({
+    subject: row.subject as Subject,
+    chapter: String(row.chapter),
+    year: Number(row.year),
+    total: Number(row.total ?? 0),
+    mcq: Number(row.mcq ?? 0),
+    numerical: Number(row.numerical ?? 0),
+  }));
 }
 
 /** Counts available questions per selected chapter, without fetching bodies. */

@@ -1,4 +1,23 @@
-import { generatePaper, buildMockSelection, computeMockAvailability, selectQuestions, type PoolQuestion } from "../lib/generator";
+import {
+  generatePaper,
+  buildMockSelection,
+  computeMockAvailability,
+  filterPoolByYears,
+  selectQuestions,
+  type PoolQuestion,
+} from "../lib/generator";
+import {
+  chosenYears,
+  excludedYears,
+  isAllYears,
+  lastNYears,
+  toggleYear,
+  totalsForYears,
+  yearOptions,
+  yearOptionsFromPool,
+  yearRangeLabel,
+  yearsLabel,
+} from "../lib/years";
 import { summarizeAttempt, answerMatches, marksFor, chapterSeries } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
 import { normalizeDifficulty, normalizeQuestionType, readDifficulty, readQuestionDifficulty } from "../lib/question-type";
@@ -436,6 +455,73 @@ for (const subject of subjects) {
   check(`${subject} gets exactly 25 (20 + 5)`, mine.length === 25 && mine.filter((q) => q.type === "NUMERICAL").length === 5, mine.length);
 }
 
+
+// --- year filter: papers and mocks draw only from the years the student chose ---
+const yearsPool = makePool();
+check("no filter keeps the whole pool", filterPoolByYears(yearsPool, undefined).length === yearsPool.length);
+check("an empty list means every year, not none", filterPoolByYears(yearsPool, []).length === yearsPool.length);
+const onlyLate = filterPoolByYears(yearsPool, [2021, 2022]);
+check("filter keeps only the chosen years", onlyLate.length > 0 && onlyLate.every((q) => q.year === 2021 || q.year === 2022), onlyLate.length);
+
+const latePaper = generatePaper({ pool: yearsPool, subjects, count: 30, mode: "practice", years: [2020, 2021], seed: 9 });
+check("a paper honours the year filter", latePaper.questions.every((q) => q.year === 2020 || q.year === 2021), [
+  ...new Set(latePaper.questions.map((q) => q.year)),
+]);
+check("a paper still fills when the years allow it", latePaper.delivered === 30, latePaper.delivered);
+
+// Three years × 24 questions per subject (120 / 5 years worth in this fixture) is
+// not enough for 75, so the shortfall has to be reported rather than papered over.
+const thinYears = generatePaper({ pool: yearsPool, subjects, count: 400, mode: "practice", years: [2019], seed: 4 });
+check("a narrow year filter shortens the paper", thinYears.delivered < 400 && thinYears.delivered > 0, thinYears.delivered);
+check(
+  "the shortfall is reported, not hidden",
+  thinYears.shortfall === 400 - thinYears.delivered,
+  { delivered: thinYears.delivered, shortfall: thinYears.shortfall },
+);
+check("a year nobody wrote questions in yields nothing", generatePaper({ pool: yearsPool, subjects, count: 10, mode: "practice", years: [1999] }).delivered === 0);
+
+const mockYears = buildMockSelection(yearsPool, subjects, { allowPartial: true, years: [2020], seed: 2 });
+check("the mock honours the year filter", mockYears.questions.length > 0 && mockYears.questions.every((q) => q.year === 2020), [
+  ...new Set(mockYears.questions.map((q) => q.year)),
+]);
+check("a one-year mock cannot be a full 75-question paper", mockYears.canLaunchFull === false && mockYears.isPartial, mockYears.questions.length);
+check(
+  "mock availability is measured on the filtered pool",
+  mockYears.availability.every((a) => a.mcqAvailable <= yearsPool.filter((q) => q.subject === a.subject && q.year === 2020).length),
+);
+
+// --- year picker helpers (`lib/years.ts`) ---
+const yearRows = [
+  { subject: "Physics" as const, chapter: "A", year: 2020, total: 5, mcq: 3, numerical: 2 },
+  { subject: "Physics" as const, chapter: "A", year: 2022, total: 7, mcq: 5, numerical: 2 },
+  { subject: "Chemistry" as const, chapter: "B", year: 2022, total: 4, mcq: 4, numerical: 0 },
+  { subject: "Mathematics" as const, chapter: "C", year: 2024, total: 9, mcq: 9, numerical: 0 },
+];
+const options = yearOptions(yearRows, ["Physics::A", "Chemistry::B"]);
+check("only years of the chapters in scope are offered", options.map((o) => o.year).join(",") === "2022,2020", options.map((o) => o.year));
+check("a year sums every chapter in scope", options.find((o) => o.year === 2022)!.total === 11, options[0]);
+check("the picker offers years newest first", options[0].year === 2022);
+
+check("no selection means all years", isAllYears(null, options));
+check("an empty selection means all years", isAllYears([], options));
+check("choosing every year counts as all years", isAllYears([2020, 2022], options));
+check("one year off is not all years", !isAllYears([2022], options));
+check("chosen years read oldest first", chosenYears([2022, 2020], options).join(",") === "2020,2022");
+check("totals follow the chosen years", totalsForYears(options, [2022]).total === 11, totalsForYears(options, [2022]));
+check("all-year totals include everything in scope", totalsForYears(options, null).total === 16, totalsForYears(options, null));
+check("switching a year off starts from all years", toggleYear(null, 2020, options).join(",") === "2022");
+check("switching it back on restores it", toggleYear([2022], 2020, options).join(",") === "2020,2022");
+check("presets take the newest years", lastNYears(options, 1).join(",") === "2022", lastNYears(options, 1));
+check("excluded years are what is left off", excludedYears(options, [2022]).join(",") === "2020");
+check("a run of years reads as a range", yearRangeLabel([2019, 2020, 2021, 2022]) === "2019–2022", yearRangeLabel([2019, 2020, 2021, 2022]));
+check("a two-year run reads as a pair, not a range", yearRangeLabel([2019, 2020]) === "2019, 2020", yearRangeLabel([2019, 2020]));
+check("gaps become ranges", yearRangeLabel([2002, 2003, 2004, 2011, 2019, 2020, 2021]) === "2002–2004, 2011, 2019–2021", yearRangeLabel([2002, 2003, 2004, 2011, 2019, 2020, 2021]));
+check('all years is labelled "All 2 years"', yearsLabel(options, null) === "All 2 years", yearsLabel(options, null));
+check("a chosen span is labelled with its length", yearsLabel(options, [2020]) === "2020", yearsLabel(options, [2020]));
+
+const poolYears = yearOptionsFromPool(yearsPool);
+check("years can be read off a loaded pool", poolYears.length === 9 && poolYears[0].year === 2023, poolYears.map((y) => y.year));
+check("the pool's own totals match its rows", poolYears.reduce((acc, y) => acc + y.total, 0) === yearsPool.length);
 
 // --- display markup: backticks, *italics* and Unicode maths become real formulas ---
 const messy =
