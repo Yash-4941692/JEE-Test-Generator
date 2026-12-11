@@ -3,7 +3,7 @@ import { authenticateRequest } from "@/lib/supabase/server";
 import { canonicalChapter } from "@/lib/syllabus";
 import { SUBJECTS, type Difficulty, type QuestionType, type Session, type Subject } from "@/lib/types";
 import { makeQuestionId } from "@/lib/question-id";
-import { normalizeDifficulty, normalizeQuestionType } from "@/lib/question-type";
+import { normalizeQuestionType, readQuestionDifficulty } from "@/lib/question-type";
 
 export const runtime = "nodejs";
 
@@ -19,6 +19,11 @@ interface IncomingQuestion {
   concept_cluster?: string;
   type?: string;
   difficulty?: string;
+  difficulty_level?: string;
+  level?: string;
+  complexity?: string;
+  hardness?: string;
+  diff?: string;
   statement_latex?: string;
   options_json?: Record<string, string>;
   correct_answer?: string;
@@ -57,6 +62,8 @@ export async function POST(request: Request) {
 
   const errors: { index: number; id?: string; message: string }[] = [];
   const rows: Record<string, unknown>[] = [];
+  const difficultyMix = { Easy: 0, Moderate: 0, Hard: 0 };
+  const unrecognised = new Map<string, number>();
 
   incoming.forEach((q, index) => {
     const subject = String(q.subject ?? "");
@@ -93,7 +100,13 @@ export async function POST(request: Request) {
       return;
     }
     const session: Session = q.session === "Session 2" ? "Session 2" : "Session 1";
-    const difficulty: Difficulty = normalizeDifficulty(q.difficulty);
+    const reading = readQuestionDifficulty(q as unknown as Record<string, unknown>);
+    const difficulty: Difficulty = reading.value;
+    difficultyMix[difficulty] += 1;
+    if (!reading.recognised) {
+      const label = reading.raw || "(missing)";
+      unrecognised.set(label, (unrecognised.get(label) ?? 0) + 1);
+    }
 
     const diagrams = Array.isArray(q.diagram_urls) ? q.diagram_urls.filter((u) => typeof u === "string") : [];
     let diagramStatus: "none" | "attached" | "missing_original";
@@ -152,5 +165,7 @@ export async function POST(request: Request) {
     inserted: ids.filter((id) => !existingIds.has(id)).length,
     updated: ids.filter((id) => existingIds.has(id)).length,
     total: rows.length,
+    difficultyMix,
+    unrecognisedDifficulties: [...unrecognised.keys()].slice(0, 8),
   });
 }

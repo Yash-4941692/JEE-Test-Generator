@@ -1,16 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminSearchQuestions } from "@/lib/data";
 import { publishQuestions } from "@/lib/api-client";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { SUBJECT_ORDER } from "@/lib/syllabus";
+import { readQuestionDifficulty } from "@/lib/question-type";
 import type { Difficulty, Question, Subject } from "@/lib/types";
 import { Icon } from "@/components/icons";
 import { ConfirmModal, Modal, Notice, SectionHeader, Spinner, SubjectDot } from "@/components/ui";
 import { QuestionForm, type QuestionFormSeed } from "./question-form";
 
 const PAGE_SIZE = 20;
+
+type ImportPreview =
+  | { error: string }
+  | {
+      count: number;
+      mix: { Easy: number; Moderate: number; Hard: number };
+      unrecognised: [string, number][];
+      total: number;
+      flattened: boolean;
+    };
 
 export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
   const [rows, setRows] = useState<Question[]>([]);
@@ -79,6 +90,43 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
     }
   }
 
+  /**
+   * Live difficulty read-out for the pasted JSON. The bank can arrive with a
+   * `difficulty` the importer cannot interpret ("Easy (1)", `{ "level": "Hard" }`),
+   * and silent flattening to Moderate used to be invisible until a student opened
+   * a paper. Counting before the write makes it obvious.
+   */
+  const importPreview = useMemo<ImportPreview | null>(() => {
+    const text = importText.trim();
+    if (!text) return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { error: "Waiting for valid JSON…" as const };
+    }
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    if (!list.length) return { error: "The array is empty." as const };
+    const mix = { Easy: 0, Moderate: 0, Hard: 0 };
+    const unrecognised = new Map<string, number>();
+    for (const item of list) {
+      const record = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const reading = readQuestionDifficulty(record);
+      mix[reading.value] += 1;
+      if (!reading.recognised) {
+        const label = reading.raw || "(missing)";
+        unrecognised.set(label, (unrecognised.get(label) ?? 0) + 1);
+      }
+    }
+    return {
+      count: list.length,
+      mix,
+      unrecognised: [...unrecognised.entries()].slice(0, 4),
+      total: unrecognised.size,
+      flattened: list.length > 1 && mix.Easy === 0 && mix.Hard === 0,
+    };
+  }, [importText]);
+
   async function handleImport() {
     setImportMessage(null);
     let parsed: unknown;
@@ -92,7 +140,17 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
     setImporting(true);
     try {
       const { result } = await publishQuestions(list as Record<string, unknown>[]);
-      setImportMessage(`Imported ${result.total} questions (${result.inserted} new, ${result.updated} updated).`);
+      const mix = result.difficultyMix;
+      const missed = result.unrecognisedDifficulties ?? [];
+      let summary = `Imported ${result.total} questions (${result.inserted} new, ${result.updated} updated).`;
+      if (mix) summary += ` Difficulty: ${mix.Easy} Easy · ${mix.Moderate} Moderate · ${mix.Hard} Hard.`;
+      if (missed.length) {
+        summary += ` ${missed.length} difficulty value(s) not recognised (${missed
+          .slice(0, 3)
+          .map((v) => `"${v}"`)
+          .join(", ")}) — stored as Moderate; fix them in the JSON and import again.`;
+      }
+      setImportMessage(summary);
       setImportText("");
       await load();
       onChanged();
@@ -331,11 +389,39 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
           )}
           <p className="text-xs muted">
             Required fields: <code>year, session, subject, chapter, type, difficulty, statement_latex, correct_answer</code>.
-            Difficulty accepts <code>Easy / Moderate / Hard</code> and common synonyms (<code>Medium</code>, <code>Difficult</code>, <code>Tough</code>, <code>1/2/3</code>);
+            Difficulty accepts <code>Easy / Moderate / Hard</code>, synonyms (<code>Medium</code>, <code>Difficult</code>, <code>Tough</code>, <code>1/2/3</code>),
+            labels such as <code>Easy (1)</code> / <code>Level 2</code> / <code>L3</code>, a nested <code>{'{"level": "Hard"}'}</code>,
+            and the keys <code>difficulty, difficulty_level, level, complexity, hardness</code>;
             emphasis in <code>**bold**</code> is supported.
             Optional: <code>options_json</code> (A–D), <code>solution_latex, concept, concept_cluster, diagram_urls,
             diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the official NTA list.
           </p>
+          {importPreview && "error" in importPreview && (
+            <p className="text-xs muted">{importPreview.error}</p>
+          )}
+          {importPreview && "count" in importPreview && (
+            <div className="space-y-2">
+              <p className="text-xs muted">
+                {importPreview.count.toLocaleString("en-IN")} question(s) ·{" "}
+                <strong>{importPreview.mix.Easy} Easy</strong> · {importPreview.mix.Moderate} Moderate ·{" "}
+                <strong>{importPreview.mix.Hard} Hard</strong>
+              </p>
+              {importPreview.unrecognised.length > 0 && (
+                <Notice tone="warn" icon="alert">
+                  {importPreview.total} difficulty value(s) will be stored as Moderate because they are not
+                  recognised:{" "}
+                  {importPreview.unrecognised.map(([label, n]) => `"${label}" ×${n}`).join(", ")}
+                  {importPreview.total > importPreview.unrecognised.length ? " …" : ""}
+                </Notice>
+              )}
+              {importPreview.flattened && importPreview.unrecognised.length === 0 && (
+                <Notice tone="warn" icon="alert">
+                  Every question in this file is tagged the same way — the site will show them all as Moderate.
+                  Check the source file if that is not intended.
+                </Notice>
+              )}
+            </div>
+          )}
           <textarea
             className="textarea font-mono text-[11px]"
             rows={12}

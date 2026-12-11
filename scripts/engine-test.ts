@@ -1,7 +1,7 @@
 import { generatePaper, buildMockSelection, computeMockAvailability, selectQuestions, type PoolQuestion } from "../lib/generator";
 import { summarizeAttempt, answerMatches, marksFor } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
-import { normalizeDifficulty, normalizeQuestionType } from "../lib/question-type";
+import { normalizeDifficulty, normalizeQuestionType, readDifficulty, readQuestionDifficulty } from "../lib/question-type";
 import { latexProblem } from "../lib/solution-latex";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
 import type { Question, Subject } from "../lib/types";
@@ -130,6 +130,75 @@ for (const label of ["Moderate", "Medium", "medium", "Average", "Normal", "2", u
 for (const label of ["Hard", "hard", "Difficult", "difficult", "Tough", "Advanced", "3"]) {
   check(`difficulty "${label}" -> Hard`, normalizeDifficulty(label) === "Hard");
 }
+
+// Imports carry difficulty in more shapes than a bare "Easy"/"Moderate"/"Hard".
+// Anything here that used to fall through silently became "Moderate" and made a
+// whole chapter look uniform on the site.
+const difficultyShapes: [string, unknown, "Easy" | "Moderate" | "Hard"][] = [
+  ["Easy (1)", "Easy (1)", "Easy"],
+  ["easy level 1", "easy level 1", "Easy"],
+  ["L1", "L1", "Easy"],
+  ["LVL 1", "Lvl 1", "Easy"],
+  ["1 - Easy", "1 - Easy", "Easy"],
+  ["E1", "E1", "Easy"],
+  ["Medium (2)", "Medium (2)", "Moderate"],
+  ["Level 2", "Level 2", "Moderate"],
+  ["L2", "L2", "Moderate"],
+  ["Mod", "Mod", "Moderate"],
+  ["Balanced", "Balanced", "Moderate"],
+  ["Hard (3)", "Hard (3)", "Hard"],
+  ["Level 3", "Level 3", "Hard"],
+  ["L3", "L3", "Hard"],
+  ["Very Hard", "Very Hard", "Hard"],
+  ["H3", "H3", "Hard"],
+  ["4 (five-point scale)", 4, "Hard"],
+  ["5 (five-point scale)", 5, "Hard"],
+  ['nested {"level":"Hard"}', { level: "Hard" }, "Hard"],
+  ['nested {"label":"Easy"}', { label: "Easy" }, "Easy"],
+  ["numeric 1", 1, "Easy"],
+  ["numeric 2", 2, "Moderate"],
+  ["numeric 3", 3, "Hard"],
+];
+for (const [name, raw, expected] of difficultyShapes) {
+  const reading = readDifficulty(raw);
+  check(`difficulty shape ${name} -> ${expected}`, reading.value === expected, reading.value);
+  check(`difficulty shape ${name} is recognised`, reading.recognised === true, reading.raw);
+}
+
+// Alternate key spellings, so `difficulty_level: "Hard"` cannot silently flatten.
+const keyShapes: [string, Record<string, unknown>, "Easy" | "Moderate" | "Hard", boolean][] = [
+  ["difficulty_level", { difficulty_level: "Hard" }, "Hard", true],
+  ["difficultyLevel", { difficultyLevel: "Easy" }, "Easy", true],
+  ["level", { level: "Hard" }, "Hard", true],
+  ["complexity", { complexity: "Easy" }, "Easy", true],
+  ["hardness", { hardness: "Medium" }, "Moderate", true],
+  ["missing key", { difficulty: undefined }, "Moderate", false],
+  ["blank value", { difficulty: "  " }, "Moderate", false],
+  ["unknown word", { difficulty: "Savage" }, "Moderate", false],
+];
+for (const [name, record, expected, recognised] of keyShapes) {
+  const reading = readQuestionDifficulty(record);
+  check(`difficulty key ${name} -> ${expected}`, reading.value === expected, reading.value);
+  check(
+    `difficulty key ${name} recognised=${recognised}`,
+    reading.recognised === recognised,
+    reading.raw,
+  );
+}
+// The three the site must never lose: a mixed file keeps its mix.
+const mixedFile = [
+  { difficulty: "Easy" },
+  { difficulty: "Easy (1)" },
+  { difficulty: "Moderate" },
+  { difficulty: "Hard" },
+  { difficulty: { level: "Hard" } },
+  { difficulty: "hard" },
+];
+const mix = { Easy: 0, Moderate: 0, Hard: 0 };
+for (const item of mixedFile) mix[readQuestionDifficulty(item).value] += 1;
+check("mixed import keeps 2 Easy", mix.Easy === 2, mix.Easy);
+check("mixed import keeps 1 Moderate", mix.Moderate === 1, mix.Moderate);
+check("mixed import keeps 3 Hard", mix.Hard === 3, mix.Hard);
 
 // --- explicit MCQ / integer mix (custom + JEE Main pattern) ---
 const typed = generatePaper({ pool, subjects, count: 0, mcq: 6, numerical: 3, mode: "practice", seed: 7 });

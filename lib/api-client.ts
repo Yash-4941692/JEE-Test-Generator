@@ -4,7 +4,7 @@ import { supabaseBrowser } from "./supabase/client";
 import { canonicalChapter } from "./syllabus";
 import { makeQuestionId } from "./question-id";
 import { SUBJECTS, type Session, type Subject } from "./types";
-import { normalizeDifficulty, normalizeQuestionType } from "./question-type";
+import { normalizeQuestionType, readQuestionDifficulty } from "./question-type";
 import type { PublishError, PublishResult } from "./admin-types";
 import type { SolutionStatus } from "./types";
 
@@ -82,6 +82,9 @@ function normalizeSolutionStatus(value: unknown, solution: string): SolutionStat
 async function clientPublish(
   questions: Array<Record<string, unknown>>,
 ): Promise<{ result: PublishResult; errors: PublishError[] }> {
+  const difficultyMix = { Easy: 0, Moderate: 0, Hard: 0 };
+  const unrecognised = new Set<string>();
+
   const rows = questions.map((q, index) => {
     const subject = String(q.subject ?? "");
     if (!SUBJECTS.includes(subject as Subject)) {
@@ -102,6 +105,9 @@ async function clientPublish(
     const type = normalizeQuestionType(q.type, rawOptions);
     const options = type === "MCQ" ? rawOptions : {};
     const session: Session = q.session === "Session 2" ? "Session 2" : "Session 1";
+    const reading = readQuestionDifficulty(q);
+    difficultyMix[reading.value] += 1;
+    if (!reading.recognised) unrecognised.add(reading.raw || "(missing)");
     const diagramUrls = Array.isArray(q.diagram_urls) ? (q.diagram_urls as string[]) : [];
     const diagramStatus =
       diagramUrls.length > 0
@@ -121,7 +127,7 @@ async function clientPublish(
       concept: String(q.concept ?? ""),
       concept_cluster: String(q.concept_cluster ?? ""),
       type,
-      difficulty: normalizeDifficulty(q.difficulty),
+      difficulty: reading.value,
       statement_latex: statement,
       options_json: options,
       correct_answer: answer,
@@ -148,6 +154,8 @@ async function clientPublish(
       inserted: ids.filter((id) => !existingIds.has(id)).length,
       updated: ids.filter((id) => existingIds.has(id)).length,
       total: rows.length,
+      difficultyMix,
+      unrecognisedDifficulties: [...unrecognised].slice(0, 8),
     },
     errors: [],
   };
