@@ -198,6 +198,12 @@ Under every solution the student gets **Correct** and **Not correct**, and both 
 | **Nothing** | The solution stays stored and unjudged (`ai_unverified`); the next reader is served it without another model call. |
 | **Anything, a second time** | Refused (`already_voted`). One student has one verdict per solution, so the buttons disappear after the first tap. |
 
+The Admin Panel carries a **solution storage** card: it replays a stored solution through
+`store_solution_draft`, so the database itself says whether the server's `SOLUTION_TOKEN_SECRET` is the
+token it accepts (`verified`) or not (`token_mismatch` — the one misconfiguration that would make every
+reopened solution regenerate). Counts of official, student-confirmed and awaiting-vote solutions sit
+next to it.
+
 Every write still goes through a `SECURITY DEFINER` function; `store_solution_draft` needs the server
 secret (so a browser cannot plant a solution), and neither function can overwrite an official solution.
 
@@ -330,10 +336,14 @@ middleware.ts
 
 ### Releasing new code
 
-Automatic Git deployments are switched **off** on this project (pushes do not build). After pushing a change:
+The Vercel project is connected to GitHub, so deployments follow the branches:
 
-- Vercel → project `jeepyq` → **Deployments** → latest deployment → `⋯` → **Redeploy**, or
-- build a new deployment from the `arena/ce05445b-jee-test-generator` branch with target `production`.
+- a push to a working branch builds a **preview** deployment (never the live site);
+- a merge into **`main`** builds and **promotes** a production deployment automatically — that is how
+  `jeepyq-omega.vercel.app` gets updated (verified: the merge of PR #2 deployed itself);
+- to ship a branch build without merging, promote that READY deployment to `production` explicitly.
+
+Run `npm test` before pushing, and check the deployed build once it is READY.
 
 Changing an environment variable also needs a redeploy before serverless functions see the new value.
 

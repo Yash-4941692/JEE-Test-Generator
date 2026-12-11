@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { fetchChapterCounts } from "@/lib/data";
+import { fetchSolutionHealth, type SolutionStorageHealth } from "@/lib/api-client";
 import { ALL_CHAPTERS } from "@/lib/syllabus";
 import { Icon } from "@/components/icons";
 import { Notice, SectionHeader, Spinner, Stat } from "@/components/ui";
@@ -14,6 +15,8 @@ export default function AdminPage() {
   const [stats, setStats] = useState<{ total: number; chapters: number } | null>(null);
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [health, setHealth] = useState<SolutionStorageHealth | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
 
   const refreshStats = useCallback(async () => {
     try {
@@ -30,6 +33,17 @@ export default function AdminPage() {
   useEffect(() => {
     if (!isAdmin) return;
     void refreshStats();
+    let cancelled = false;
+    fetchSolutionHealth()
+      .then((h) => {
+        if (!cancelled) setHealth(h);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setHealthError(e instanceof Error ? e.message : "Could not check solution storage.");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isAdmin, refreshStats]);
 
   async function handleClaim() {
@@ -132,6 +146,8 @@ export default function AdminPage() {
         <Stat label="Import routes" value="2" hint="Bulk JSON · manual entry" icon="upload" tone="success" />
       </div>
 
+      <SolutionStorageCard health={health} error={healthError} />
+
       <ManageQuestions onChanged={refreshStats} />
 
       <div className="card p-4 text-[11px] leading-relaxed muted">
@@ -143,6 +159,54 @@ export default function AdminPage() {
           answer key before a student can read it.
         </p>
       </div>
+    </div>
+  );
+}
+
+/**
+ * One honest line about persistence: a written solution is only worth reading
+ * twice if the second reader gets the same text. The probe behind this card asks
+ * the database whether the server's token is the one it accepts.
+ */
+function SolutionStorageCard({ health, error }: { health: SolutionStorageHealth | null; error: string | null }) {
+  const tone =
+    health?.storage === "verified"
+      ? { color: "var(--success)", icon: "check" as const, title: "Solution storage verified" }
+      : health?.storage === "no_sample"
+        ? { color: "var(--fg-soft)", icon: "info" as const, title: "Not tested yet" }
+        : health
+          ? { color: "var(--danger)", icon: "alert" as const, title: "Solution storage is not working" }
+          : { color: "var(--fg-soft)", icon: "info" as const, title: "Checking solution storage…" };
+
+  const body =
+    health?.storage === "verified"
+      ? "A worked solution is saved the moment it is written, so closing and reopening the question shows the same text instead of writing a new one."
+      : health?.storage === "token_mismatch"
+        ? "SOLUTION_TOKEN_SECRET does not match public.app_config.solution_token, so written solutions are never kept and every reader gets a new one. Set the Vercel variable to the value stored in the database, then redeploy."
+        : health?.storage === "no_secret"
+          ? "SOLUTION_TOKEN_SECRET is not set on the server, so written solutions are not kept between visits."
+          : health?.storage === "no_sample"
+            ? "No stored solution to test with yet. Open any question's worked solution once, then reload this page."
+            : health?.storage === "unknown"
+              ? "The check itself failed. The site keeps working; solutions may not be saved between visits."
+              : "Checking whether written solutions are kept…";
+
+  return (
+    <div className="card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-sm font-semibold" style={{ color: tone.color }}>
+          <Icon name={tone.icon} size={14} /> {tone.title}
+        </p>
+        {health ? (
+          <span className="flex flex-wrap items-center gap-1.5 text-[10px] muted">
+            <span className="badge">{health.counts.official} official</span>
+            <span className="badge">{health.counts.confirmed} confirmed by students</span>
+            <span className="badge">{health.counts.unconfirmed} saved, awaiting a vote</span>
+          </span>
+        ) : null}
+      </div>
+      <p className="mt-1.5 text-[11px] leading-relaxed muted">{body}</p>
+      {error ? <p className="mt-1 text-[11px]" style={{ color: "var(--danger)" }}>{error}</p> : null}
     </div>
   );
 }

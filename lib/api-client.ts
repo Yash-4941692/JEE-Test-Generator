@@ -200,6 +200,30 @@ export type SolutionVoteOutcome =
   | "already_voted"
   | "missing";
 
+/** Result of the admin health probe — see app/api/admin/solution-health/route.ts. */
+export type SolutionStorageHealth = {
+  storage: "verified" | "token_mismatch" | "no_secret" | "no_sample" | "unknown";
+  counts: { official: number; confirmed: number; unconfirmed: number };
+  checked_id: string | null;
+};
+
+/**
+ * Checks that written solutions are actually being kept: the server replays a
+ * stored solution through `store_solution_draft`, which only answers `exists`
+ * when the token it was given matches the one in the database.
+ */
+export async function fetchSolutionHealth(): Promise<SolutionStorageHealth> {
+  const headers = await authHeader();
+  const res = await fetchWithRetry("/api/admin/solution-health", { headers });
+  const json = (await res.json().catch(() => ({}))) as Partial<SolutionStorageHealth> & { error?: string };
+  if (!res.ok) throw new Error(json.error ?? `Could not check solution storage (${res.status})`);
+  return {
+    storage: json.storage ?? "unknown",
+    counts: json.counts ?? { official: 0, confirmed: 0, unconfirmed: 0 },
+    checked_id: json.checked_id ?? null,
+  };
+}
+
 export type SolutionVoteResult = {
   outcome: SolutionVoteOutcome;
   correct: number;
