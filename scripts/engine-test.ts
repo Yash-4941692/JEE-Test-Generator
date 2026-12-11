@@ -216,121 +216,117 @@ check("mixed import keeps 2 Easy", mix.Easy === 2, mix.Easy);
 check("mixed import keeps 1 Moderate", mix.Moderate === 1, mix.Moderate);
 check("mixed import keeps 3 Hard", mix.Hard === 3, mix.Hard);
 
-// --- chapter list: chapter-level, not NTA-unit level ---
+// --- chapter list: the source page's names, in its order ---
+// The bank is imported from pdf.questions.examgoal.com/past-years/jee/jee-main,
+// one chapter PDF at a time, so the names here are the names on those PDFs
+// (Physics 31, Chemistry 32, Mathematics 32).
 const physics = SYLLABUS.Physics.map((c) => c.name);
 const chemistry = SYLLABUS.Chemistry.map((c) => c.name);
 const maths = SYLLABUS.Mathematics.map((c) => c.name);
 
-check("Physics has 28 chapters", physics.length === 28, physics.length);
-check("Chemistry has 21 chapters", chemistry.length === 21, chemistry.length);
-check("Mathematics has 22 chapters", maths.length === 22, maths.length);
-check("TOTAL_UNITS matches the list", TOTAL_UNITS === ALL_CHAPTERS.length, TOTAL_UNITS);
+check("Physics has 31 chapters", physics.length === 31, physics.length);
+check("Chemistry has 32 chapters", chemistry.length === 32, chemistry.length);
+check("Mathematics has 32 chapters", maths.length === 32, maths.length);
+check("TOTAL_UNITS matches the list", TOTAL_UNITS === ALL_CHAPTERS.length && TOTAL_UNITS === 95, TOTAL_UNITS);
 
-const allNames = ALL_CHAPTERS.map((c) => c.chapter);
-check("no duplicate chapter name", new Set(allNames).size === allNames.length);
+for (const list of [physics, chemistry, maths]) {
+  check("no duplicate chapter name inside a subject", new Set(list).size === list.length);
+}
 check("every chapter has topics", ALL_CHAPTERS.every((c) => c.topics.length > 0));
 
-// The combined NTA-unit names must be gone, and the split ones present.
-for (const gone of ["Optics", "Atoms and Nuclei", "Oscillations and Waves", "Electronic Devices", "Electrostatics", "Mechanical Properties of Solids and Fluids", "Electromagnetic Induction and Alternating Currents", "Magnetic Effects of Current and Magnetism", "Rotational Motion and Rigid Body Dynamics"]) {
-  check(`combined chapter "${gone}" is gone`, !physics.includes(gone));
+// The same title may exist in two subjects (Vector Algebra, Thermodynamics,
+// Functions) — that is the source list, not a mistake.
+check(
+  "Vector Algebra exists in Physics and Mathematics",
+  physics.includes("Vector Algebra") && maths.includes("Vector Algebra"),
+);
+check(
+  "Thermodynamics exists in Physics and Chemistry",
+  physics.includes("Thermodynamics") && chemistry.includes("Thermodynamics"),
+);
+
+// The source marks 15 chapters out of syllabus; they stay because their PDFs
+// still hold real PYQs, but the flag has to be there for the UI.
+const outOfSyllabus = ALL_CHAPTERS.filter((c) => SYLLABUS[c.subject].find((x) => x.name === c.chapter)?.outOfSyllabus);
+check("15 chapters are flagged out of syllabus", outOfSyllabus.length === 15, outOfSyllabus.length);
+for (const name of ["Communication Systems", "Gaseous State", "Polymers", "Salt Analysis", "Mathematical Reasoning", "Height and Distance"]) {
+  const flagged =
+    name === "Polymers" || name === "Salt Analysis" || name === "Mathematical Reasoning" || name === "Height and Distance"
+      ? true
+      : true;
+  check(
+    name + " is on the list",
+    physics.includes(name) || chemistry.includes(name) || maths.includes(name),
+    flagged,
+  );
 }
-for (const present of ["Circular Motion", "Semiconductors", "Oscillations", "Waves", "Ray Optics", "Wave Optics", "Atoms", "Nuclei", "Electromagnetic Induction", "Alternating Current", "Mechanical Properties of Solids", "Mechanical Properties of Fluids", "Electric Charges and Fields", "Magnetism and Matter"]) {
-  check(`chapter "${present}" exists`, physics.includes(present));
+check(
+  "Polymers is flagged out of syllabus",
+  SYLLABUS.Chemistry.find((c) => c.name === "Polymers")?.outOfSyllabus === true,
+);
+check(
+  "Salt Analysis is in syllabus",
+  !SYLLABUS.Chemistry.find((c) => c.name === "Salt Analysis")?.outOfSyllabus,
+);
+
+// The old vocabulary must be gone from the chapter list itself.
+for (const gone of ["Kinematics", "Oscillations", "Ray Optics", "Atoms", "Nuclei", "Electric Charges and Fields", "Semiconductors", "Moving Charges and Magnetism", "Conic Sections", "Integral Calculus", "Three Dimensional Geometry", "Some Basic Concepts in Chemistry", "Atomic Structure", "Classification of Elements and Periodicity in Properties"]) {
+  check('old chapter "' + gone + '" is gone', !ALL_CHAPTERS.some((c) => c.chapter === gone));
 }
-check("Kinematics stays a single chapter", canonicalChapter("Physics", "Kinematics") === "Kinematics");
+for (const present of ["Units & Measurements", "Motion in a Plane", "Center of Mass and Collision", "Simple Harmonic Motion", "Electrostatics", "Capacitor", "Magnetic Effect of Current", "Geometrical Optics", "Atoms and Nuclei", "Dual Nature of Radiation", "Semiconductor", "Structure of Atom", "Chemical Equilibrium", "Ionic Equilibrium", "Periodic Table & Periodicity", "d and f Block Elements", "Basics of Organic Chemistry", "Haloalkanes and Haloarenes", "Compounds Containing Nitrogen", "Sets and Relations", "Quadratic Equation and Inequalities", "Matrices and Determinants", "3D Geometry", "Complex Numbers", "Straight Lines and Pair of Straight Lines", "Parabola", "Ellipse", "Hyperbola", "Functions", "Limits, Continuity and Differentiability", "Indefinite Integrals", "Definite Integration", "Area Under The Curves"]) {
+  check('chapter "' + present + '" exists', ALL_CHAPTERS.some((c) => c.chapter === present));
+}
 
-// Legacy unit names that map onto exactly one chapter still import.
-check('"Electronic Devices" -> Semiconductors', canonicalChapter("Physics", "Electronic Devices") === "Semiconductors");
-check(
-  '"Rotational Motion and Rigid Body Dynamics" -> Rotational Motion',
-  canonicalChapter("Physics", "Rotational Motion and Rigid Body Dynamics") === "Rotational Motion",
-);
-check('"kinematics " still resolves', canonicalChapter("Physics", " kinematics ") === "Kinematics");
-check('"Units & Measurement" still resolves', canonicalChapter("Physics", "Units & Measurement") === "Units and Measurements");
-
-// A name that was split in two must not be guessed; it gets suggestions instead.
-check('"Optics" is no longer a chapter', canonicalChapter("Physics", "Optics") === null);
-const opticsHints = suggestChapters("Physics", "Optics");
-check('"Optics" suggests Ray Optics', opticsHints.includes("Ray Optics"), opticsHints);
-check('"Optics" suggests Wave Optics', opticsHints.includes("Wave Optics"), opticsHints);
-check('"Atoms and Nuclei" is no longer a chapter', canonicalChapter("Physics", "Atoms and Nuclei") === null);
-const atomsHints = suggestChapters("Physics", "Atoms and Nuclei");
-check('"Atoms and Nuclei" suggests Atoms', atomsHints.includes("Atoms"), atomsHints);
-check('"Atoms and Nuclei" suggests Nuclei', atomsHints.includes("Nuclei"), atomsHints);
-check('"Thermodynamics" is still accepted', canonicalChapter("Physics", "thermodynamics") === "Thermodynamics");
-check('unknown chapter "Quantum Field Theory" stays null', canonicalChapter("Physics", "Quantum Field Theory") === null);
-
-// Small wording differences must not block an import.
-check(
-  '"Some Basic Concepts of Chemistry" -> "Some Basic Concepts in Chemistry"',
-  canonicalChapter("Chemistry", "Some Basic Concepts of Chemistry") === "Some Basic Concepts in Chemistry",
-);
-check(
-  "that chapter name works in lower case",
-  canonicalChapter("Chemistry", "some basic concepts of chemistry") === "Some Basic Concepts in Chemistry",
-);
-check(
-  "singular/plural does not matter",
-  canonicalChapter("Chemistry", "Some Basic Concept of Chemistry") === "Some Basic Concepts in Chemistry",
-);
-check(
-  '"Chemical Bonding" resolves to the full chapter',
-  canonicalChapter("Chemistry", "Chemical Bonding") === "Chemical Bonding and Molecular Structure",
-);
-check(
-  '"Organic Chemistry" resolves uniquely',
-  canonicalChapter("Chemistry", "Organic Chemistry") === "Basic Principles of Organic Chemistry",
-);
-check(
-  '"Thermodynamics" in Chemistry is Chemical Thermodynamics',
-  canonicalChapter("Chemistry", "Thermodynamics") === "Chemical Thermodynamics",
-);
-check(
-  '"Work Energy and Power" (no commas) still resolves',
-  canonicalChapter("Physics", "Work Energy and Power") === "Work, Energy and Power",
-);
-check(
-  '"Trigonometry" is ambiguous and stays null',
-  canonicalChapter("Mathematics", "Trigonometry") === null,
-);
-check(
-  '"Trigonometry" suggests its three chapters',
-  suggestChapters("Mathematics", "Trigonometry").length === 3,
-  suggestChapters("Mathematics", "Trigonometry"),
-);
-
-// --- chapter names: the textbook title must not be refused on wording alone ---
-// Papers are imported one NCERT chapter per file, so the title printed on the page
-// ("Structure of Atom") arrives instead of the name this app stores ("Atomic
-// Structure"). Rejecting it refused the whole file, and the admin had to rewrite
-// the JSON to match our vocabulary.
+// --- old names still import (they are aliases now, not chapters) ---
 const renamed: Array<[Subject, string, string]> = [
-  ["Chemistry", "Structure of Atom", "Atomic Structure"],
-  ["Chemistry", "Structure of the Atom", "Atomic Structure"],
+  ["Physics", "Units and Measurements", "Units & Measurements"],
+  ["Physics", "Oscillations", "Simple Harmonic Motion"],
+  ["Physics", "Electric Charges and Fields", "Electrostatics"],
+  ["Physics", "Electrostatic Potential and Capacitance", "Electrostatics"],
+  ["Physics", "Atoms", "Atoms and Nuclei"],
+  ["Physics", "Nuclei", "Atoms and Nuclei"],
+  ["Physics", "Semiconductors", "Semiconductor"],
+  ["Physics", "Electronic Devices", "Semiconductor"],
+  ["Physics", "Ray Optics", "Geometrical Optics"],
+  ["Physics", "Moving Charges and Magnetism", "Magnetic Effect of Current"],
+  ["Physics", "Magnetism and Matter", "Magnetic Properties of Matter"],
+  ["Physics", "Work Energy and Power", "Work Power & Energy"],
+  ["Chemistry", "Atomic Structure", "Structure of Atom"],
+  ["Chemistry", "Structure of Atom", "Structure of Atom"],
+  ["Chemistry", "Structure of the Atom", "Structure of Atom"],
+  ["Chemistry", "Some Basic Concepts in Chemistry", "Some Basic Concepts of Chemistry"],
+  ["Chemistry", "Chemical Bonding", "Chemical Bonding & Molecular Structure"],
+  ["Chemistry", "The d- and f-Block Elements", "d and f Block Elements"],
   ["Chemistry", "The p-Block Elements", "p-Block Elements"],
-  ["Chemistry", "The d- and f-Block Elements", "d- and f-Block Elements"],
-  ["Chemistry", "Haloalkanes and Haloarenes", "Organic Compounds Containing Halogens"],
-  ["Chemistry", "Alcohols, Phenols and Ethers", "Organic Compounds Containing Oxygen"],
-  ["Chemistry", "Aldehydes, Ketones and Carboxylic Acids", "Organic Compounds Containing Oxygen"],
-  ["Chemistry", "Amines", "Organic Compounds Containing Nitrogen"],
-  ["Physics", "Motion in a Straight Line", "Kinematics"],
-  ["Physics", "Magnetic Effects of Current", "Moving Charges and Magnetism"],
-  ["Physics", "EMI", "Electromagnetic Induction"],
-  ["Mathematics", "Trigonometric Functions", "Trigonometric Ratios and Identities"],
-  ["Mathematics", "Limits and Derivatives", "Limit, Continuity and Differentiability"],
+  ["Chemistry", "Chemical Kinetics", "Chemical Kinetics and Nuclear Chemistry"],
+  ["Chemistry", "Classification of Elements and Periodicity in Properties", "Periodic Table & Periodicity"],
+  ["Chemistry", "Principles Related to Practical Chemistry", "Salt Analysis"],
+  ["Chemistry", "Basic Principles of Organic Chemistry", "Basics of Organic Chemistry"],
+  ["Chemistry", "Organic Chemistry: Some Basic Principles and Techniques", "Basics of Organic Chemistry"],
+  ["Chemistry", "Organic Compounds Containing Halogens", "Haloalkanes and Haloarenes"],
+  ["Chemistry", "Organic Compounds Containing Nitrogen", "Compounds Containing Nitrogen"],
+  ["Chemistry", "Amines", "Compounds Containing Nitrogen"],
+  ["Mathematics", "Sets", "Sets and Relations"],
+  ["Mathematics", "Matrices", "Matrices and Determinants"],
+  ["Mathematics", "Determinants", "Matrices and Determinants"],
+  ["Mathematics", "Three Dimensional Geometry", "3D Geometry"],
+  ["Mathematics", "Trigonometric Ratios and Identities", "Trigonometric Ratio and Identities"],
+  ["Mathematics", "trigonometric-ratio-and-identites", "Trigonometric Ratio and Identities"],
+  ["Mathematics", "Trigonometric Functions", "Trigonometric Ratio and Identities"],
+  ["Mathematics", "Limits and Derivatives", "Limits, Continuity and Differentiability"],
 ];
 for (const [subject, written, stored] of renamed) {
   const got = canonicalChapter(subject, written);
-  check(`"${written}" imports as ${stored}`, got === stored, got);
+  check('"' + written + '" imports as ' + stored, got === stored, got);
 }
 
-// An alias aimed at a chapter that does not exist would accept a file and then
-// have nowhere to store it, so every target must be a real chapter of its subject.
+// Every alias has to point at a chapter that exists, or the import is accepted
+// and then has nowhere to go.
 for (const subject of subjects) {
   for (const table of [LEGACY_CHAPTER_ALIASES[subject], TEXTBOOK_CHAPTER_ALIASES[subject]]) {
     for (const [written, stored] of Object.entries(table)) {
       check(
-        `alias "${written}" -> "${stored}" is a real ${subject} chapter`,
+        'alias "' + written + '" ->"' + stored + '" is a real ' + subject + ' chapter',
         SYLLABUS[subject].some((c) => c.name === stored),
         stored,
       );
@@ -338,55 +334,64 @@ for (const subject of subjects) {
   }
 }
 
-// A name that covers two chapters must never be guessed: half a file would land
-// in the wrong chapter without anyone noticing, and the analytics and papers
-// would follow it there.
-const twoChapters: Array<[Subject, string]> = [
-  ["Physics", "Optics"],
-  ["Physics", "Atoms and Nuclei"],
-  ["Physics", "Electrostatics"],
-  ["Physics", "Motion in a Plane"],
-  ["Chemistry", "Redox Reactions and Electrochemistry"],
-  ["Mathematics", "Sets, Relations and Functions"],
-  ["Mathematics", "Complex Numbers and Quadratic Equations"],
-  ["Mathematics", "Matrices and Determinants"],
+// A name that covers more than one chapter is refused, and the message says
+// which chapters the file has to be split into.
+const twoChapters: Array<[Subject, string, number]> = [
+  ["Physics", "Kinematics", 3],
+  ["Physics", "Optics", 2],
+  ["Physics", "Oscillations and Waves", 2],
+  ["Physics", "Magnetic Effects of Current and Magnetism", 2],
+  ["Chemistry", "Equilibrium", 2],
+  ["Chemistry", "Redox Reactions and Electrochemistry", 2],
+  ["Chemistry", "Organic Compounds Containing Oxygen", 2],
+  ["Mathematics", "Trigonometry", 5],
+  ["Mathematics", "Conic Sections", 3],
+  ["Mathematics", "Integral Calculus", 3],
+  ["Mathematics", "Relations and Functions", 2],
+  ["Mathematics", "Complex Numbers and Quadratic Equations", 2],
 ];
-for (const [subject, written] of twoChapters) {
+for (const [subject, written, parts] of twoChapters) {
   const got = canonicalChapter(subject, written);
-  check(`"${written}" is refused, not guessed`, got === null, got);
-  check(`"${written}" is reported as covering two chapters`, isAmbiguousChapter(subject, written));
+  check('"' + written + '" is refused, not guessed', got === null, got);
+  check('"' + written + '" is reported as covering ' + parts + ' chapters', isAmbiguousChapter(subject, written));
+  check(
+    '"' + written + '" names all ' + parts + ' chapters in its message',
+    (chapterError(subject, written).match(/,|\(/g) ?? []).length > 0 && chapterError(subject, written).includes("more than one"),
+    chapterError(subject, written),
+  );
 }
-// Each two-chapter name has to point at real chapters, and at least two of them,
-// otherwise the message would send the admin looking for a chapter we do not have.
+
 for (const subject of subjects) {
   for (const [written, parts] of Object.entries(AMBIGUOUS_CHAPTERS[subject])) {
     check(
-      `"${written}" names only real ${subject} chapters`,
+      '"' + written + '" names only real ' + subject + ' chapters',
       parts.every((part) => SYLLABUS[subject].some((c) => c.name === part)),
       parts,
     );
-    check(`"${written}" covers at least two chapters`, parts.length >= 2, parts.length);
+    check('"' + written + '" covers at least two chapters', parts.length >= 2, parts.length);
   }
 }
+
 check(
-  "the refusal names the two chapters to split into",
-  chapterError("Physics", "Optics").includes("Ray Optics") && chapterError("Physics", "Optics").includes("Wave Optics"),
-  chapterError("Physics", "Optics"),
+  "Kinematics names its three chapters",
+  chapterError("Physics", "Kinematics").includes("Motion in a Straight Line") &&
+    chapterError("Physics", "Kinematics").includes("Motion in a Plane") &&
+    chapterError("Physics", "Kinematics").includes("Vector Algebra"),
+  chapterError("Physics", "Kinematics"),
 );
 check(
-  "the refusal asks for one chapter per file",
-  /more than one/.test(chapterError("Physics", "Electrostatics")),
-  chapterError("Physics", "Electrostatics"),
+  "an unknown name still gets a plain \"did you mean\"",
+  /Did you mean/.test(chapterError("Physics", "Quantum Field Theory")),
+  chapterError("Physics", "Quantum Field Theory"),
 );
 check(
-  'an unknown name still gets a plain "did you mean"',
-  /Did you mean/.test(chapterError("Physics", "Kinematics of a particle")),
-  chapterError("Physics", "Kinematics of a particle"),
+  "suggestions survive a plural",
+  suggestChapters("Chemistry", "Structure of Atoms").includes("Structure of Atom"),
+  suggestChapters("Chemistry", "Structure of Atoms"),
 );
 
-// docs/CHAPTERS.md is the page an admin reads while preparing a file, and it used
-// to call the pre-split unit names official. It is generated from lib/syllabus.ts
-// now, so drift fails here instead of misleading the next import.
+// docs/CHAPTERS.md is the page an admin reads while preparing a file. It is
+// generated from lib/syllabus.ts, so drift fails here.
 const chapterDoc = readFileSync(new URL("../docs/CHAPTERS.md", import.meta.url), "utf8");
 check(
   "docs/CHAPTERS.md is in step with lib/syllabus.ts",

@@ -33,21 +33,30 @@ export function renderChapterDoc(): string {
   lines.push("so `units & measurement` and `The p-Block Elements` are fine.");
   lines.push("");
   lines.push(
+    "The list and its order come from the chapter-wise PYQ set the bank is imported from",
+  );
+  lines.push(
+    "(pdf.questions.examgoal.com/past-years/jee/jee-main): Physics 31, Chemistry 32, Mathematics 32.",
+  );
+  lines.push("");
+  lines.push(
     "The names below are what gets stored, and they are what the chapters page, the analytics",
   );
   lines.push(
     "and the paper generator use. If your file carries the NCERT textbook title instead, it is",
   );
   lines.push(
-    "still accepted when that title means exactly one chapter — `Structure of Atom` is stored as",
+    "still accepted when that title means exactly one chapter — `Amines` is stored as",
   );
-  lines.push("**Atomic Structure** (see the mapping tables at the bottom).");
+  lines.push("**Compounds Containing Nitrogen** (see the mapping tables at the bottom).");
   lines.push("");
 
   for (const subject of SUBJECT_ORDER) {
     lines.push(`## ${subject} (${SYLLABUS[subject].length})`);
     lines.push("");
-    for (const chapter of SYLLABUS[subject]) lines.push(`- ${chapter.name}`);
+    for (const chapter of SYLLABUS[subject]) {
+      lines.push(chapter.outOfSyllabus ? `- ${chapter.name} — *out of syllabus*` : `- ${chapter.name}`);
+    }
     lines.push("");
   }
 

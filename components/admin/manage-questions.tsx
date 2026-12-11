@@ -480,7 +480,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
             and the keys <code>difficulty, difficulty_level, level, complexity, hardness</code>;
             emphasis in <code>**bold**</code> is supported.
             Optional: <code>options_json</code> (A–D), <code>solution_latex, concept, concept_cluster, diagram_urls,
-            diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the chapter list (e.g. <code>Kinematics</code>, <code>Circular Motion</code>, <code>Semiconductors</code>); an unknown name is rejected with the closest matches. The NCERT title is read as the chapter it means (<code>Structure of Atom</code> → <code>Atomic Structure</code>); a name that covers two chapters is refused, so split that file.
+            diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the chapter list (e.g. <code>Units &amp; Measurements</code>, <code>Circular Motion</code>, <code>Semiconductor</code>); an unknown name is rejected with the closest matches. The NCERT title is read as the chapter it means (<code>Amines</code> → <code>Compounds Containing Nitrogen</code>); a name that covers two chapters is refused, so split that file.
           </p>
           <div
             className="rounded-xl border border-dashed p-3 transition-colors"
@@ -616,7 +616,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
             <textarea
               className="textarea font-mono text-[11px]"
               rows={12}
-              placeholder='[{ "year": 2023, "session": "Session 1", "subject": "Physics", "chapter": "Kinematics", "type": "MCQ", "difficulty": "Moderate", "statement_latex": "…", "options_json": { "A": "…" }, "correct_answer": "B" }]'
+              placeholder='[{ "year": 2023, "session": "Session 1", "subject": "Physics", "chapter": "Units & Measurements", "type": "MCQ", "difficulty": "Moderate", "statement_latex": "…", "options_json": { "A": "…" }, "correct_answer": "B" }]'
               value={importText}
               onChange={(event) => {
                 setImportText(event.target.value);
