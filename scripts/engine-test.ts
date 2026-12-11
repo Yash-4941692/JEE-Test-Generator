@@ -246,6 +246,45 @@ check('"Atoms and Nuclei" suggests Nuclei', atomsHints.includes("Nuclei"), atoms
 check('"Thermodynamics" is still accepted', canonicalChapter("Physics", "thermodynamics") === "Thermodynamics");
 check('unknown chapter "Quantum Field Theory" stays null', canonicalChapter("Physics", "Quantum Field Theory") === null);
 
+// Small wording differences must not block an import.
+check(
+  '"Some Basic Concepts of Chemistry" -> "Some Basic Concepts in Chemistry"',
+  canonicalChapter("Chemistry", "Some Basic Concepts of Chemistry") === "Some Basic Concepts in Chemistry",
+);
+check(
+  "that chapter name works in lower case",
+  canonicalChapter("Chemistry", "some basic concepts of chemistry") === "Some Basic Concepts in Chemistry",
+);
+check(
+  "singular/plural does not matter",
+  canonicalChapter("Chemistry", "Some Basic Concept of Chemistry") === "Some Basic Concepts in Chemistry",
+);
+check(
+  '"Chemical Bonding" resolves to the full chapter',
+  canonicalChapter("Chemistry", "Chemical Bonding") === "Chemical Bonding and Molecular Structure",
+);
+check(
+  '"Organic Chemistry" resolves uniquely',
+  canonicalChapter("Chemistry", "Organic Chemistry") === "Basic Principles of Organic Chemistry",
+);
+check(
+  '"Thermodynamics" in Chemistry is Chemical Thermodynamics',
+  canonicalChapter("Chemistry", "Thermodynamics") === "Chemical Thermodynamics",
+);
+check(
+  '"Work Energy and Power" (no commas) still resolves',
+  canonicalChapter("Physics", "Work Energy and Power") === "Work, Energy and Power",
+);
+check(
+  '"Trigonometry" is ambiguous and stays null',
+  canonicalChapter("Mathematics", "Trigonometry") === null,
+);
+check(
+  '"Trigonometry" suggests its three chapters',
+  suggestChapters("Mathematics", "Trigonometry").length === 3,
+  suggestChapters("Mathematics", "Trigonometry"),
+);
+
 // --- explicit MCQ / integer mix (custom + JEE Main pattern) ---
 const typed = generatePaper({ pool, subjects, count: 0, mcq: 6, numerical: 3, mode: "practice", seed: 7 });
 const typedMcq = typed.questions.filter((q) => q.type === "MCQ").length;

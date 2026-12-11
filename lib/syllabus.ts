@@ -156,6 +156,25 @@ export const LEGACY_CHAPTER_ALIASES: Record<Subject, Record<string, string>> = {
   Mathematics: {},
 };
 
+const STOP_WORDS = new Set(["and", "the", "of", "in", "for", "its", "a", "an", "to", "with"]);
+
+/** "Concepts" and "Concept" should not be two different chapters. */
+function normalizeWord(word: string): string {
+  return word.length > 3 ? word.replace(/s$/, "") : word;
+}
+
+function meaningfulWords(value: string): string[] {
+  return chapterKey(value)
+    .split(" ")
+    .filter((word) => word.length > 1 && !STOP_WORDS.has(word))
+    .map(normalizeWord);
+}
+
+function isSubset(small: Set<string>, big: Set<string>): boolean {
+  for (const word of small) if (!big.has(word)) return false;
+  return true;
+}
+
 export function canonicalChapter(subject: Subject, chapter: string): string | null {
   const needle = chapterKey(chapter);
   if (!needle) return null;
@@ -169,15 +188,21 @@ export function canonicalChapter(subject: Subject, chapter: string): string | nu
   // "Units and Measurement" (singular) or "Units & Measurements" both hit "Units and Measurements".
   const singular = needle.replace(/s\b/g, "");
   const nearMiss = chapters.find((c) => chapterKey(c.name).replace(/s\b/g, "") === singular);
-  return nearMiss ? nearMiss.name : null;
-}
+  if (nearMiss) return nearMiss.name;
 
-const STOP_WORDS = new Set(["and", "the", "of", "in", "for", "its", "a", "an", "to", "with"]);
-
-function meaningfulWords(value: string): string[] {
-  return chapterKey(value)
-    .split(" ")
-    .filter((word) => word.length > 1 && !STOP_WORDS.has(word));
+  // Wording differences that leave the same words behind: "Some Basic Concepts
+  // of Chemistry" for "…in Chemistry", "Chemical Bonding" for "Chemical Bonding
+  // and Molecular Structure". Only accepted when exactly one chapter fits, so
+  // shorthand like "Optics" still cannot pick a side.
+  const words = new Set(meaningfulWords(chapter));
+  if (!words.size) return null;
+  const candidates = chapters.filter((c) => {
+    const chapterWords = new Set(meaningfulWords(c.name));
+    return words.size <= chapterWords.size
+      ? isSubset(words, chapterWords)
+      : isSubset(chapterWords, words);
+  });
+  return candidates.length === 1 ? candidates[0].name : null;
 }
 
 /**

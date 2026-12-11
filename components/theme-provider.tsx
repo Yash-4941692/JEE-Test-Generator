@@ -11,17 +11,21 @@ const ThemeContext = createContext<{ theme: Theme; setTheme: (t: Theme) => void;
   toggle: () => {},
 });
 
+/**
+ * Light is the default look of the site, whatever the operating system is set
+ * to. A visitor who picks dark mode keeps it: their choice is stored under
+ * `jeepg.theme` and restored before the first paint.
+ */
 export const themeBootstrapScript = `
-(function(){try{var t=localStorage.getItem('jeepg.theme');if(!t){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}if(t==='dark'){document.documentElement.classList.add('dark');}document.documentElement.dataset.theme=t;}catch(e){}})();
+(function(){try{var t=localStorage.getItem('jeepg.theme');if(t!=='dark'&&t!=='light'){t='light';}if(t==='dark'){document.documentElement.classList.add('dark');}document.documentElement.dataset.theme=t;}catch(e){}})();
 `;
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>("light");
 
   useEffect(() => {
-    const stored = (localStorage.getItem("jeepg.theme") as Theme | null) ?? null;
-    const initial: Theme =
-      stored ?? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    const stored = localStorage.getItem("jeepg.theme");
+    const initial: Theme = stored === "dark" || stored === "light" ? stored : "light";
     setThemeState(initial);
     applyTheme(initial);
   }, []);
