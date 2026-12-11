@@ -52,7 +52,8 @@ const ALLOWED_TOKENS = new Set(
    ref tab nos viz resp temp const coeff eff init final net tot avg approx ans soln
    mg ml kl dl cl mmol ppm ppb upto anhyd di tri mono bi tetra penta hexa iso neo ortho meta
    para cis trans ene yne oic ous ide ate ite hydr carb oxy nitro sulpha sulfo
-   de di bi tri multi mono tetra penta hexa iso neo ortho meta anti syn non pre post semi sub`
+   de di bi tri multi mono tetra penta hexa iso neo ortho meta anti syn non pre post semi sub
+   esu statvolt abamp`
     .split(/\s+/)
     .filter(Boolean),
 );
@@ -169,7 +170,10 @@ export function textIssues(statement: string, dictionary: Set<string>): TextIssu
     // ("diborane", "conductometric") is legitimately absent from it, and long
     // words are where that vocabulary lives; OCR dust is short.
     if (lower.length > 5) continue;
-    if (lower.length === 2 ? KNOWN_TWO_LETTER.has(lower) : dictionary.has(lower)) continue;
+    // "van't Hoff" and "Bohr's" are words with a possessive tail, not new words.
+    const stem = lower.split("'")[0];
+    if (stem.length < 2) continue;
+    if (stem.length === 2 ? KNOWN_TWO_LETTER.has(stem) : dictionary.has(stem)) continue;
     unknown.push(token);
   }
 
