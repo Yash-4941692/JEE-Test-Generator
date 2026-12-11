@@ -6,7 +6,7 @@
 | --- | --- |
 | Vercel project | `jeepyq` (team *yash4941692-9255's projects*, hobby, region `iad1`) |
 | Project ID | `prj_wtO9wdKlO2fZdIFD1y5KwgQiz49t` |
-| Production deployment | `dpl_9N91nc6f7HeFWq1R9v9DdEaBdVRS` (branch `main`, merge of PR #2) → **READY**, PROMOTED to `jeepyq-omega.vercel.app`. Vercel **Deployments → Current** is always the authoritative one. |
+| Production deployment | The newest `main` deployment — Vercel → `jeepyq` → **Deployments**, the entry marked **Current** (auto-promoted on every merge into `main`). |
 | Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
 | GitHub repo | `Yash-4941692/JEE-Test-Generator` |
 
