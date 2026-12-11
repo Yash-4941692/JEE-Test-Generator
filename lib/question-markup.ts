@@ -15,7 +15,7 @@
 const MATH_SPAN_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\$[^$\n]+?\$|\\\([\s\S]+?\\\))/g;
 
 const GREEK = "αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ";
-const SYMBOLS = "°∘×÷≤≥≠≈±·∙∞√∑∫∂∇→←↔⇒⇐∈∉⊂⊃∪∩∴∼∝∠⊥∥";
+const SYMBOLS = "°∘×÷≤≥≠≈±·∙∞√∑∫∂∇→←↔⇒⇐∈∉⊂⊃∪∩∴∼∝∠⊥∥⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺";
 
 const UNICODE_TO_LATEX: Record<string, string> = {
   "°": "^{\\circ}",
@@ -85,9 +85,16 @@ const UNICODE_TO_LATEX: Record<string, string> = {
   Φ: "\\Phi ",
   Ψ: "\\Psi ",
   Ω: "\\Omega ",
+  "⁰": "^{0}",
   "¹": "^{1}",
   "²": "^{2}",
   "³": "^{3}",
+  "⁴": "^{4}",
+  "⁵": "^{5}",
+  "⁶": "^{6}",
+  "⁷": "^{7}",
+  "⁸": "^{8}",
+  "⁹": "^{9}",
 };
 
 const PUNCTUATION = "+-/=<>{}[]|,^%:;.!?()\\";
@@ -109,11 +116,38 @@ export function looksLikeLatex(value: string): boolean {
   return /\\[a-zA-Z]+|[\^_{}]/.test(value);
 }
 
+const SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺";
+const SUPERSCRIPT_DIGITS: Record<string, string> = {
+  "⁰": "0",
+  "¹": "1",
+  "²": "2",
+  "³": "3",
+  "⁴": "4",
+  "⁵": "5",
+  "⁶": "6",
+  "⁷": "7",
+  "⁸": "8",
+  "⁹": "9",
+  "⁻": "-",
+  "⁺": "+",
+};
+
 function toLatex(run: string): string {
   let out = "";
   for (let i = 0; i < run.length; i++) {
     const char = run[i];
     const next = run[i + 1] ?? "";
+    // A superscript run stays one exponent: ⁻¹ → ^{-1}, ² → ^{2}.
+    if (SUPERSCRIPTS.includes(char)) {
+      let exponent = "";
+      while (i < run.length && SUPERSCRIPTS.includes(run[i])) {
+        exponent += SUPERSCRIPT_DIGITS[run[i]];
+        i += 1;
+      }
+      i -= 1;
+      out += `^{${exponent}}`;
+      continue;
+    }
     // 100°C / 45°F: the unit stays upright instead of turning into an italic C.
     if ((char === "°" || char === "∘") && /[A-Za-z]/.test(next)) {
       out += `^{\\circ}\\mathrm{${next}}`;
@@ -147,6 +181,39 @@ function splitTrailing(run: string): { body: string; trailing: string } {
  * Wraps bare Unicode maths (θ, 45°, 0∘<θ<360∘) in `$…$` so KaTeX typesets it.
  * Runs stop at whitespace, so ordinary words are never swallowed.
  */
+/** A chunk of prose that can sit inside a formula ("10⁶", "2", "m/s"). */
+function isFormulaToken(chunk: string): boolean {
+  if (!chunk || chunk.length > 8) return false;
+  if (![...chunk].every((char) => isMathChar(char))) return false;
+  return /[0-9]/.test(chunk) || [...chunk].some(isMathSymbol);
+}
+
+function expandRight(text: string, end: number): number {
+  if (text[end] !== " ") return end;
+  let cursor = end + 1;
+  while (cursor < text.length && text[cursor] !== " ") cursor += 1;
+  return isFormulaToken(text.slice(end + 1, cursor)) ? cursor : end;
+}
+
+/** Drops a leading bracket the formula never closes, e.g. the "(" in "(≤ 2". */
+function trimLeadingBrackets(body: string): string {
+  let out = body;
+  for (const [open, close] of [
+    ["(", ")"],
+    ["[", "]"],
+  ] as const) {
+    while (out.startsWith(open) && out.split(open).length > out.split(close).length) {
+      out = out.slice(1);
+    }
+  }
+  return out;
+}
+
+/**
+ * Wraps bare Unicode maths (θ, 45°, 0∘<θ<360∘, ≤ 2 m/s²) in `$…$` so KaTeX
+ * typesets it. A run may cross single spaces while its neighbours are numbers or
+ * symbols, so "2:3 ≤ 1 × 10⁶" stays one formula; ordinary words stop it.
+ */
 function mathifyUnicodeRuns(text: string): string {
   let out = "";
   let index = 0;
@@ -157,20 +224,35 @@ function mathifyUnicodeRuns(text: string): string {
       index += 1;
       continue;
     }
+    const start = index;
     let end = index;
     while (end < text.length && isMathChar(text[end])) end += 1;
-    const run = text.slice(index, end);
-    const { body, trailing } = splitTrailing(run);
-    const hasSymbol = [...body].some(isMathSymbol);
-    const isPlainNumber = /^[\d.,]+$/.test(body);
-    if (body && hasSymbol && !isPlainNumber) out += `$${toLatex(body)}$${trailing}`;
-    else out += run;
+    // Only a run that already looks like maths may reach across a space —
+    // otherwise the word "at" would pull in the "100°C" that follows it.
+    const seed = /[0-9]/.test(text.slice(start, end)) || [...text.slice(start, end)].some(isMathSymbol);
+    if (seed) {
+      for (;;) {
+        const grown = expandRight(text, end);
+        if (grown === end) break;
+        end = grown;
+      }
+    }
+    const run = text.slice(start, end);
+    const { body } = splitTrailing(run);
+    let trimmed = trimLeadingBrackets(body);
+    trimmed = trimmed.replace(/[.,:;!?]+$/, "");
+    const hasSymbol = [...trimmed].some(isMathSymbol);
+    const isPlainNumber = /^[\d.,]+$/.test(trimmed);
+    if (trimmed && hasSymbol && !isPlainNumber) {
+      out += `$${toLatex(trimmed)}$${run.slice(body.length)}`;
+    } else {
+      out += run;
+    }
     index = end;
   }
   return out;
 }
 
-/** Applies `fn` to the prose between existing maths spans, never inside one. */
 function mapProse(text: string, fn: (chunk: string) => string): string {
   const re = new RegExp(MATH_SPAN_RE.source, "g");
   let out = "";
