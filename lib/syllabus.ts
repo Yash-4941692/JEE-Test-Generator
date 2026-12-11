@@ -12,8 +12,13 @@ import type { Subject } from "./types";
  * motion together; circular motion is its own chapter.
  *
  * Names here are canonical: the Admin uploader matches them verbatim (through
- * `canonicalChapter`, which tolerates "&", case, plurals and the legacy
- * unit-level names in `LEGACY_CHAPTER_ALIASES`).
+ * `canonicalChapter`, which tolerates "&", case, plurals, a leading "The" and
+ * the other spellings listed in `LEGACY_CHAPTER_ALIASES` and
+ * `TEXTBOOK_CHAPTER_ALIASES`). A name that covers *two* chapters is rejected
+ * rather than guessed — see `AMBIGUOUS_CHAPTERS`.
+ *
+ * `docs/CHAPTERS.md` is generated from this file; run `npm run docs:chapters`
+ * after editing the lists below.
  */
 export interface SyllabusChapter {
   name: string;
@@ -130,13 +135,24 @@ export function isOfficialChapter(chapter: string): boolean {
   return ALL_CHAPTERS.some((c) => c.chapter.toLowerCase() === needle);
 }
 
-/** Loose key so "Units & Measurements", "units and measurement" and "UNITS-AND-MEASUREMENTS" all match. */
+/**
+ * Loose key so "Units & Measurements", "units and measurement" and
+ * "UNITS-AND-MEASUREMENTS" all match. A leading article is dropped too, so
+ * "The p-Block Elements" (the NCERT title) is the same key as "p-Block
+ * Elements".
+ */
 function chapterKey(value: string): string {
   return value
     .toLowerCase()
     .replace(/&/g, " and ")
     .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+    .trim()
+    .replace(/^the\s+/, "");
+}
+
+/** "elements" and "element" should not be two different chapters. */
+function singular(value: string): string {
+  return value.replace(/s\b/g, "");
 }
 
 /**
@@ -155,6 +171,115 @@ export const LEGACY_CHAPTER_ALIASES: Record<Subject, Record<string, string>> = {
   Chemistry: {},
   Mathematics: {},
 };
+
+/**
+ * Textbook (NCERT) and past-paper titles that mean exactly one chapter here.
+ *
+ * Papers are imported straight from the NCERT/exam PDFs, so the title printed on
+ * the page is what lands in the JSON: "Structure of Atom" for the chapter this
+ * app calls "Atomic Structure". The word comparison below cannot bridge that on
+ * its own ("atom" and "atomic" are different words), so the import used to fail
+ * with "not a chapter for Chemistry" and the whole file was refused. These
+ * entries are the names the comparison cannot work out for itself.
+ *
+ * Only a title that means *one* chapter belongs here. A title that covers two of
+ * ours goes in `AMBIGUOUS_CHAPTERS` instead, where it still gets a hint.
+ */
+export const TEXTBOOK_CHAPTER_ALIASES: Record<Subject, Record<string, string>> = {
+  Physics: {
+    "motion in a straight line": "Kinematics",
+    "magnetic effects of current": "Moving Charges and Magnetism",
+    emi: "Electromagnetic Induction",
+  },
+  Chemistry: {
+    "structure of atom": "Atomic Structure",
+    "haloalkanes and haloarenes": "Organic Compounds Containing Halogens",
+    "alcohols phenols and ethers": "Organic Compounds Containing Oxygen",
+    "aldehydes ketones and carboxylic acids": "Organic Compounds Containing Oxygen",
+    amines: "Organic Compounds Containing Nitrogen",
+  },
+  Mathematics: {
+    "trigonometric functions": "Trigonometric Ratios and Identities",
+    "limits and derivatives": "Limit, Continuity and Differentiability",
+  },
+};
+
+/**
+ * Names that are real, but cover more than one chapter here, with the chapters
+ * each one covers. They are never resolved by guesswork — picking one half would
+ * silently misfile half a file — so the import is refused and the message names
+ * the two chapters the file has to be split into.
+ */
+export const AMBIGUOUS_CHAPTERS: Record<Subject, Record<string, string[]>> = {
+  Physics: {
+    Optics: ["Ray Optics", "Wave Optics"],
+    "Atoms and Nuclei": ["Atoms", "Nuclei"],
+    "Oscillations and Waves": ["Oscillations", "Waves"],
+    Electrostatics: ["Electric Charges and Fields", "Electrostatic Potential and Capacitance"],
+    "Mechanical Properties of Solids and Fluids": [
+      "Mechanical Properties of Solids",
+      "Mechanical Properties of Fluids",
+    ],
+    "Electromagnetic Induction and Alternating Currents": [
+      "Electromagnetic Induction",
+      "Alternating Current",
+    ],
+    "Magnetic Effects of Current and Magnetism": [
+      "Moving Charges and Magnetism",
+      "Magnetism and Matter",
+    ],
+    "Motion in a Plane": ["Kinematics", "Circular Motion"],
+  },
+  Chemistry: {
+    "Redox Reactions and Electrochemistry": ["Redox Reactions", "Electrochemistry"],
+  },
+  Mathematics: {
+    Trigonometry: ["Trigonometric Ratios and Identities", "Trigonometric Equations", "Inverse Trigonometric Functions"],
+    "Sets, Relations and Functions": ["Sets", "Relations and Functions"],
+    "Complex Numbers and Quadratic Equations": ["Complex Numbers", "Quadratic Equations"],
+    "Matrices and Determinants": ["Matrices", "Determinants"],
+  },
+};
+
+/** Every accepted spelling, keyed by `chapterKey` so case/punctuation/plurals/lookups all agree. */
+const ALIAS_INDEX: Record<Subject, Map<string, string>> = {
+  Physics: new Map(),
+  Chemistry: new Map(),
+  Mathematics: new Map(),
+};
+
+/** The same spellings, kept as words so "Structure of the Atom" also resolves. */
+const ALIAS_WORDS: Record<Subject, { written: string; target: string }[]> = {
+  Physics: [],
+  Chemistry: [],
+  Mathematics: [],
+};
+
+for (const subject of SUBJECT_ORDER) {
+  for (const table of [LEGACY_CHAPTER_ALIASES[subject], TEXTBOOK_CHAPTER_ALIASES[subject]]) {
+    for (const [written, canonical] of Object.entries(table)) {
+      const key = chapterKey(written);
+      ALIAS_INDEX[subject].set(key, canonical);
+      ALIAS_INDEX[subject].set(singular(key), canonical);
+      ALIAS_WORDS[subject].push({ written, target: canonical });
+    }
+  }
+}
+
+/** The chapters a two-chapter name stands for, or null when the name is fine. */
+export function ambiguousChapters(subject: Subject, chapter: string): string[] | null {
+  const needle = chapterKey(chapter);
+  if (!needle) return null;
+  for (const [written, parts] of Object.entries(AMBIGUOUS_CHAPTERS[subject])) {
+    const key = chapterKey(written);
+    if (key === needle || singular(key) === singular(needle)) return parts;
+  }
+  return null;
+}
+
+export function isAmbiguousChapter(subject: Subject, chapter: string): boolean {
+  return ambiguousChapters(subject, chapter) !== null;
+}
 
 const STOP_WORDS = new Set(["and", "the", "of", "in", "for", "its", "a", "an", "to", "with"]);
 
@@ -175,6 +300,15 @@ function isSubset(small: Set<string>, big: Set<string>): boolean {
   return true;
 }
 
+/** Same words, different filler: "Some Basic Concepts of Chemistry" ~ "…in Chemistry". */
+function wordsFit(query: Set<string>, candidate: string): boolean {
+  const candidateWords = new Set(meaningfulWords(candidate));
+  if (!candidateWords.size) return false;
+  return query.size <= candidateWords.size
+    ? isSubset(query, candidateWords)
+    : isSubset(candidateWords, query);
+}
+
 export function canonicalChapter(subject: Subject, chapter: string): string | null {
   const needle = chapterKey(chapter);
   if (!needle) return null;
@@ -182,27 +316,28 @@ export function canonicalChapter(subject: Subject, chapter: string): string | nu
   const exact = chapters.find((c) => chapterKey(c.name) === needle);
   if (exact) return exact.name;
 
-  const legacy = LEGACY_CHAPTER_ALIASES[subject][needle] ?? LEGACY_CHAPTER_ALIASES[subject][needle.replace(/s\b/g, "")];
-  if (legacy) return legacy;
+  const alias = ALIAS_INDEX[subject].get(needle) ?? ALIAS_INDEX[subject].get(singular(needle));
+  if (alias) return alias;
+
+  // A name that covers two chapters ("Optics", "Atoms and Nuclei",
+  // "Electrostatics") is refused here, before any fuzzy step could pick a side.
+  if (isAmbiguousChapter(subject, chapter)) return null;
 
   // "Units and Measurement" (singular) or "Units & Measurements" both hit "Units and Measurements".
-  const singular = needle.replace(/s\b/g, "");
-  const nearMiss = chapters.find((c) => chapterKey(c.name).replace(/s\b/g, "") === singular);
+  const nearMiss = chapters.find((c) => singular(chapterKey(c.name)) === singular(needle));
   if (nearMiss) return nearMiss.name;
 
   // Wording differences that leave the same words behind: "Some Basic Concepts
   // of Chemistry" for "…in Chemistry", "Chemical Bonding" for "Chemical Bonding
-  // and Molecular Structure". Only accepted when exactly one chapter fits, so
-  // shorthand like "Optics" still cannot pick a side.
+  // and Molecular Structure", "Structure of the Atom" for "Structure of Atom".
+  // Only accepted when exactly one chapter fits, so shorthand like "Optics"
+  // still cannot pick a side.
   const words = new Set(meaningfulWords(chapter));
   if (!words.size) return null;
-  const candidates = chapters.filter((c) => {
-    const chapterWords = new Set(meaningfulWords(c.name));
-    return words.size <= chapterWords.size
-      ? isSubset(words, chapterWords)
-      : isSubset(chapterWords, words);
-  });
-  return candidates.length === 1 ? candidates[0].name : null;
+  const targets = new Set<string>();
+  for (const c of chapters) if (wordsFit(words, c.name)) targets.add(c.name);
+  for (const alias of ALIAS_WORDS[subject]) if (wordsFit(words, alias.written)) targets.add(alias.target);
+  return targets.size === 1 ? [...targets][0] : null;
 }
 
 /**
@@ -227,8 +362,15 @@ export function suggestChapters(subject: Subject, chapter: string, limit = 3): s
   return scored.slice(0, limit).map((entry) => entry.name);
 }
 
-/** Human message for an unreadable chapter, with suggestions when we have them. */
+/**
+ * Human message for an unreadable chapter, with suggestions when we have them.
+ * A name that covers two chapters says so, because the fix is to split the file.
+ */
 export function chapterError(subject: Subject, chapter: string): string {
+  const parts = ambiguousChapters(subject, chapter);
+  if (parts) {
+    return `"${chapter}" covers more than one ${subject} chapter (${parts.join(", ")}) — put one chapter per file`;
+  }
   const suggestions = suggestChapters(subject, chapter);
   const base = `"${chapter}" is not a chapter for ${subject}`;
   return suggestions.length ? `${base}. Did you mean: ${suggestions.join(", ")}?` : base;

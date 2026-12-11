@@ -2,7 +2,20 @@ import { generatePaper, buildMockSelection, computeMockAvailability, selectQuest
 import { summarizeAttempt, answerMatches, marksFor, chapterSeries } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
 import { normalizeDifficulty, normalizeQuestionType, readDifficulty, readQuestionDifficulty } from "../lib/question-type";
-import { ALL_CHAPTERS, SYLLABUS, TOTAL_UNITS, canonicalChapter, suggestChapters } from "../lib/syllabus";
+import { readFileSync } from "node:fs";
+import { renderChapterDoc } from "../lib/chapter-doc";
+import {
+  ALL_CHAPTERS,
+  AMBIGUOUS_CHAPTERS,
+  LEGACY_CHAPTER_ALIASES,
+  SYLLABUS,
+  TEXTBOOK_CHAPTER_ALIASES,
+  TOTAL_UNITS,
+  canonicalChapter,
+  chapterError,
+  isAmbiguousChapter,
+  suggestChapters,
+} from "../lib/syllabus";
 import { normalizeMarkup } from "../lib/question-markup";
 import { latexProblem } from "../lib/solution-latex";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
@@ -283,6 +296,101 @@ check(
   '"Trigonometry" suggests its three chapters',
   suggestChapters("Mathematics", "Trigonometry").length === 3,
   suggestChapters("Mathematics", "Trigonometry"),
+);
+
+// --- chapter names: the textbook title must not be refused on wording alone ---
+// Papers are imported one NCERT chapter per file, so the title printed on the page
+// ("Structure of Atom") arrives instead of the name this app stores ("Atomic
+// Structure"). Rejecting it refused the whole file, and the admin had to rewrite
+// the JSON to match our vocabulary.
+const renamed: Array<[Subject, string, string]> = [
+  ["Chemistry", "Structure of Atom", "Atomic Structure"],
+  ["Chemistry", "Structure of the Atom", "Atomic Structure"],
+  ["Chemistry", "The p-Block Elements", "p-Block Elements"],
+  ["Chemistry", "The d- and f-Block Elements", "d- and f-Block Elements"],
+  ["Chemistry", "Haloalkanes and Haloarenes", "Organic Compounds Containing Halogens"],
+  ["Chemistry", "Alcohols, Phenols and Ethers", "Organic Compounds Containing Oxygen"],
+  ["Chemistry", "Aldehydes, Ketones and Carboxylic Acids", "Organic Compounds Containing Oxygen"],
+  ["Chemistry", "Amines", "Organic Compounds Containing Nitrogen"],
+  ["Physics", "Motion in a Straight Line", "Kinematics"],
+  ["Physics", "Magnetic Effects of Current", "Moving Charges and Magnetism"],
+  ["Physics", "EMI", "Electromagnetic Induction"],
+  ["Mathematics", "Trigonometric Functions", "Trigonometric Ratios and Identities"],
+  ["Mathematics", "Limits and Derivatives", "Limit, Continuity and Differentiability"],
+];
+for (const [subject, written, stored] of renamed) {
+  const got = canonicalChapter(subject, written);
+  check(`"${written}" imports as ${stored}`, got === stored, got);
+}
+
+// An alias aimed at a chapter that does not exist would accept a file and then
+// have nowhere to store it, so every target must be a real chapter of its subject.
+for (const subject of subjects) {
+  for (const table of [LEGACY_CHAPTER_ALIASES[subject], TEXTBOOK_CHAPTER_ALIASES[subject]]) {
+    for (const [written, stored] of Object.entries(table)) {
+      check(
+        `alias "${written}" -> "${stored}" is a real ${subject} chapter`,
+        SYLLABUS[subject].some((c) => c.name === stored),
+        stored,
+      );
+    }
+  }
+}
+
+// A name that covers two chapters must never be guessed: half a file would land
+// in the wrong chapter without anyone noticing, and the analytics and papers
+// would follow it there.
+const twoChapters: Array<[Subject, string]> = [
+  ["Physics", "Optics"],
+  ["Physics", "Atoms and Nuclei"],
+  ["Physics", "Electrostatics"],
+  ["Physics", "Motion in a Plane"],
+  ["Chemistry", "Redox Reactions and Electrochemistry"],
+  ["Mathematics", "Sets, Relations and Functions"],
+  ["Mathematics", "Complex Numbers and Quadratic Equations"],
+  ["Mathematics", "Matrices and Determinants"],
+];
+for (const [subject, written] of twoChapters) {
+  const got = canonicalChapter(subject, written);
+  check(`"${written}" is refused, not guessed`, got === null, got);
+  check(`"${written}" is reported as covering two chapters`, isAmbiguousChapter(subject, written));
+}
+// Each two-chapter name has to point at real chapters, and at least two of them,
+// otherwise the message would send the admin looking for a chapter we do not have.
+for (const subject of subjects) {
+  for (const [written, parts] of Object.entries(AMBIGUOUS_CHAPTERS[subject])) {
+    check(
+      `"${written}" names only real ${subject} chapters`,
+      parts.every((part) => SYLLABUS[subject].some((c) => c.name === part)),
+      parts,
+    );
+    check(`"${written}" covers at least two chapters`, parts.length >= 2, parts.length);
+  }
+}
+check(
+  "the refusal names the two chapters to split into",
+  chapterError("Physics", "Optics").includes("Ray Optics") && chapterError("Physics", "Optics").includes("Wave Optics"),
+  chapterError("Physics", "Optics"),
+);
+check(
+  "the refusal asks for one chapter per file",
+  /more than one/.test(chapterError("Physics", "Electrostatics")),
+  chapterError("Physics", "Electrostatics"),
+);
+check(
+  'an unknown name still gets a plain "did you mean"',
+  /Did you mean/.test(chapterError("Physics", "Kinematics of a particle")),
+  chapterError("Physics", "Kinematics of a particle"),
+);
+
+// docs/CHAPTERS.md is the page an admin reads while preparing a file, and it used
+// to call the pre-split unit names official. It is generated from lib/syllabus.ts
+// now, so drift fails here instead of misleading the next import.
+const chapterDoc = readFileSync(new URL("../docs/CHAPTERS.md", import.meta.url), "utf8");
+check(
+  "docs/CHAPTERS.md is in step with lib/syllabus.ts",
+  chapterDoc.trim() === renderChapterDoc().trim(),
+  "run `npm run docs:chapters`",
 );
 
 // --- explicit MCQ / integer mix (custom + JEE Main pattern) ---
