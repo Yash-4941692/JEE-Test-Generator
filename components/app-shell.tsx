@@ -26,6 +26,7 @@ const NAV: NavItem[] = [
   { href: "/generate", label: "Paper Generator", icon: "file", short: "Generate" },
   { href: "/mock", label: "Sunday Mock", icon: "timer", short: "Mock" },
   { href: "/performance", label: "Performance", icon: "chart", short: "Stats" },
+  { href: "/activity", label: "Activity", icon: "clipboard", short: "Activity" },
   { href: "/analytics", label: "Coverage & Frequency", icon: "database", short: "Coverage" },
   { href: "/admin", label: "Admin Panel", icon: "shield", short: "Admin", adminOnly: true },
 ];

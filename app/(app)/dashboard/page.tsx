@@ -13,7 +13,7 @@ import { SUBJECT_ORDER, TOTAL_UNITS } from "@/lib/syllabus";
 import { formatDuration, nextSunday, relativeTime, formatDate } from "@/lib/utils";
 import { firstName } from "@/lib/user-name";
 import { Icon } from "@/components/icons";
-import { EmptyState, Notice, Progress, Spinner, Stat, SubjectDot } from "@/components/ui";
+import { ConfirmModal, EmptyState, Notice, Progress, Spinner, Stat, SubjectDot } from "@/components/ui";
 import { LineChart } from "@/components/charts";
 
 export default function DashboardPage() {
@@ -23,6 +23,11 @@ export default function DashboardPage() {
   const [papers, setPapers] = useState<GeneratedPaper[]>([]);
   const [activeMock, setActiveMock] = useState<MockState | null>(null);
   const [loadingData, setLoadingData] = useState(true);
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: "paper" | "mock"; id: string; title: string } | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -44,6 +49,30 @@ export default function DashboardPage() {
       cancelled = true;
     };
   }, [store, authLoading, user?.id]);
+
+  /**
+   * Deleting from here is the same operation as on the Activity page, so the
+   * recent list is not a dead end that sends you hunting for the item first.
+   */
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (pendingDelete.kind === "paper") {
+        await store.deletePaper(pendingDelete.id);
+        setPapers((list) => list.filter((p) => p.id !== pendingDelete.id));
+      } else {
+        await store.deleteAttempt(pendingDelete.id);
+        setAttempts((list) => list.filter((a) => a.id !== pendingDelete.id));
+      }
+      setPendingDelete(null);
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "Could not delete this item.");
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   const readiness = useMemo(() => {
     const missing = chapters.availability
@@ -367,7 +396,9 @@ export default function DashboardPage() {
         <section className="card p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold">Recent activity</h2>
-            <Link href="/performance" className="btn btn-ghost btn-sm">All</Link>
+            <Link href="/activity" className="btn btn-ghost btn-sm">
+              See all <Icon name="arrowRight" size={13} />
+            </Link>
           </div>
           {loadingData ? (
             <div className="flex items-center gap-2 text-sm muted"><Spinner size={14} /> Loading…</div>
@@ -376,31 +407,83 @@ export default function DashboardPage() {
           ) : (
             <ul className="space-y-2.5">
               {attempts.slice(0, 3).map((a) => (
-                <li key={a.id}>
-                  <Link href={`/mock/report/${a.id}`} className="flex items-center justify-between gap-2 text-sm hover:underline">
+                <li key={a.id} className="flex items-center gap-1">
+                  <Link href={`/mock/report/${a.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-2 text-sm hover:underline">
                     <span className="flex min-w-0 items-center gap-2">
                       <Icon name="timer" size={14} className="shrink-0 opacity-60" />
                       <span className="truncate">{a.title}</span>
                     </span>
                     <span className="shrink-0 text-xs tabular muted">{a.total_marks}/{a.max_marks}</span>
                   </Link>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm shrink-0 px-1.5"
+                    title="Delete this attempt"
+                    aria-label={`Delete ${a.title}`}
+                    onClick={() => {
+                      setDeleteError(null);
+                      setPendingDelete({ kind: "mock", id: a.id, title: a.title });
+                    }}
+                  >
+                    <Icon name="trash" size={13} style={{ color: "var(--danger)" }} />
+                  </button>
                 </li>
               ))}
               {papers.slice(0, 3).map((p) => (
-                <li key={p.id}>
-                  <Link href={`/paper/${p.id}`} className="flex items-center justify-between gap-2 text-sm hover:underline">
+                <li key={p.id} className="flex items-center gap-1">
+                  <Link href={`/paper/${p.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-2 text-sm hover:underline">
                     <span className="flex min-w-0 items-center gap-2">
                       <Icon name="file" size={14} className="shrink-0 opacity-60" />
                       <span className="truncate">{p.title}</span>
                     </span>
                     <span className="shrink-0 text-xs muted">{relativeTime(p.created_at)}</span>
                   </Link>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm shrink-0 px-1.5"
+                    title="Delete this paper"
+                    aria-label={`Delete ${p.title}`}
+                    onClick={() => {
+                      setDeleteError(null);
+                      setPendingDelete({ kind: "paper", id: p.id, title: p.title });
+                    }}
+                  >
+                    <Icon name="trash" size={13} style={{ color: "var(--danger)" }} />
+                  </button>
                 </li>
               ))}
             </ul>
           )}
         </section>
       </div>
+
+      <ConfirmModal
+        open={pendingDelete !== null}
+        onClose={() => {
+          if (deleting) return;
+          setPendingDelete(null);
+          setDeleteError(null);
+        }}
+        title={pendingDelete?.kind === "mock" ? "Delete this attempt?" : "Delete this paper?"}
+        description={
+          pendingDelete?.kind === "mock"
+            ? `"${pendingDelete.title}" and its report will be removed from your history.`
+            : `"${pendingDelete?.title ?? ""}" will be removed from your history. The questions stay in the bank.`
+        }
+        confirmLabel={pendingDelete?.kind === "mock" ? "Delete attempt" : "Delete paper"}
+        tone="danger"
+        loading={deleting}
+        onConfirm={confirmDelete}
+      >
+        {deleteError ? (
+          <p
+            className="rounded-lg px-2.5 py-2 text-xs"
+            style={{ backgroundColor: "var(--danger-soft)", color: "var(--danger)" }}
+          >
+            {deleteError}
+          </p>
+        ) : null}
+      </ConfirmModal>
 
       {attempts.length === 0 && papers.length === 0 && chapters.effectiveSelected.length > 0 && (
         <EmptyState
