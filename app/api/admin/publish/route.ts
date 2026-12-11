@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { canonicalChapter, chapterError } from "@/lib/syllabus";
+import { assessStatement } from "@/lib/question-quality";
+import { issueSummary } from "@/lib/text-quality";
 import { SUBJECTS, type Difficulty, type QuestionType, type Session, type Subject } from "@/lib/types";
 import { makeQuestionId } from "@/lib/question-id";
 import { normalizeQuestionType, readQuestionDifficulty } from "@/lib/question-type";
@@ -79,6 +81,18 @@ export async function POST(request: Request) {
     const statement = String(q.statement_latex ?? "").trim();
     if (statement.length < 5) {
       errors.push({ index, id: q.id, message: "Statement is empty" });
+      return;
+    }
+    // A statement that still carries the exam banner, OCR dust or broken
+    // symbols cannot be repaired by the reader, so it is refused here rather
+    // than published and hidden later. The reason names what was found.
+    const textIssues = assessStatement(statement);
+    if (textIssues.length) {
+      errors.push({
+        index,
+        id: q.id,
+        message: `Statement looks corrupted (${issueSummary(textIssues)}). Fix the text and publish again.`,
+      });
       return;
     }
     const options = (q.options_json ?? {}) as Record<string, string>;

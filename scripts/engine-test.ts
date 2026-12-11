@@ -7,6 +7,7 @@ import {
   type PoolQuestion,
 } from "../lib/generator";
 import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections";
+import { isReadable, issueLabel, issueSummary, stripExamHeader, textIssues } from "../lib/text-quality";
 import { activityCounts, filterActivity, mergeActivity, paperEntry, attemptEntry } from "../lib/activity";
 import {
   FEEDBACK_KINDS,
@@ -673,6 +674,75 @@ check("sorting does not mutate the list it is given", (() => {
   sortFeedback(input);
   return input.map((e) => e.id).join(",") === inbox.map((e) => e.id).join(",");
 })());
+
+// --- text quality: the PDF's damage has to be visible, not swallowed ---
+const words = new Set(
+  readFileSync("lib/data/words.txt", "utf8")
+    .split("\n")
+    .map((word) => word.trim())
+    .filter(Boolean),
+);
+
+const cleanStatement =
+  "A block of mass 2 kg is placed on a rough horizontal surface. A horizontal force of 10 N is applied on the block. If the coefficient of friction between the block and the surface is 0.2, the acceleration of the block is : (Take g = 10 m/s²)";
+check("a clean statement passes", textIssues(cleanStatement, words).length === 0, issueSummary(textIssues(cleanStatement, words)));
+check(
+  "a numerical blank (___ cm) is not broken symbols",
+  textIssues(
+    "In a system, two particles of masses m1 = 3 kg and m2 = 2 kg are placed at a certain distance. The particle of mass m1 is moved towards the centre of mass through 2 cm. The particle of mass m2 should move by the distance ___ cm.",
+    words,
+  ).length === 0,
+  issueSummary(textIssues("The distance is ___ cm.", words)),
+);
+check(
+  "the exam banner is caught",
+  textIssues(
+    "JEEMain 2024 (Online) 4th April Evening Shift In a system two particles of masses m1 = 3kg and m2 = 2kg are placed at certain distance from each other.",
+    words,
+  ).some((i) => i.code === "exam_header"),
+);
+check(
+  "a missing space before the sentence is caught",
+  textIssues("wrap Two blocks of masses 2 kg and 1 kg respectively, are tied to the ends of a string.", words).some(
+    (i) => i.code === "junk_prefix",
+  ),
+);
+check(
+  "watermark dust inside a sentence is caught",
+  textIssues(
+    "Two blocks are tied to a string which passes over ae i a light frictionless pulley as shown in the figure below.",
+    words,
+  ).some((i) => i.code === "unknown_words"),
+);
+check(
+  "repeated letters are caught",
+  textIssues("The two pieces fly off with a speed of eee 18 m/s each and then collide.", words).some(
+    (i) => i.code === "noise_letters",
+  ),
+);
+check(
+  "underscores welded to a word are caught",
+  textIssues("The distance is distance__-s cm from the centre of mass of the system here.", words).some(
+    (i) => i.code === "broken_math",
+  ),
+);
+check("a name is not OCR dust", textIssues("According to Newton, a body of mass 2 kg stays at rest unless a force acts.", words).length === 0);
+check("isReadable mirrors the issues", isReadable(cleanStatement, words) === true && isReadable("eee 2 3", words) === false);
+check(
+  "an empty statement is refused",
+  textIssues("   ", words).length > 0 && textIssues("", words).length > 0,
+);
+check(
+  "stripping the banner leaves the sentence",
+  stripExamHeader("JEEMain 2024 (Online) 4th April Evening Shift A ball is dropped from a height of 20 m.").startsWith("A ball is dropped"),
+  stripExamHeader("JEEMain 2024 (Online) 4th April Evening Shift A ball is dropped from a height of 20 m."),
+);
+check(
+  "every issue code has a human label",
+  (["exam_header", "shift_header", "junk_prefix", "unknown_words", "noise_letters", "broken_math", "punctuation"] as const).every(
+    (code) => issueLabel(code).length > 5 && issueLabel(code) !== code,
+  ),
+);
 
 // --- display markup: backticks, *italics* and Unicode maths become real formulas ---
 const messy =

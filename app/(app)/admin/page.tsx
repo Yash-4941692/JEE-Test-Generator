@@ -9,6 +9,7 @@ import { ALL_CHAPTERS } from "@/lib/syllabus";
 import { Icon } from "@/components/icons";
 import { Notice, SectionHeader, Spinner, Stat } from "@/components/ui";
 import { FeedbackInbox } from "@/components/admin/feedback-inbox";
+import { TextQualityCard } from "@/components/admin/text-quality";
 import { ManageQuestions } from "@/components/admin/manage-questions";
 
 export default function AdminPage() {
@@ -150,6 +151,8 @@ export default function AdminPage() {
       </div>
 
       <SolutionStorageCard health={health} error={healthError} />
+
+      <TextQualityCard />
 
       <ManageQuestions onChanged={refreshStats} />
 
