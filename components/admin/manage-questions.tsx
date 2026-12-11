@@ -22,6 +22,7 @@ type ImportPreview =
       total: number;
       flattened: boolean;
       chapters: { name: string; count: number }[];
+      renamed: { from: string; to: string }[];
       unknownChapters: { name: string; subject: string; suggestions: string[] }[];
     };
 
@@ -112,6 +113,9 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
     const mix = { Easy: 0, Moderate: 0, Hard: 0 };
     const unrecognised = new Map<string, number>();
     const chapters = new Map<string, number>();
+    // A textbook title is accepted as the chapter it means; show that it was read
+    // as our name instead of leaving the admin to wonder what got stored.
+    const renamed = new Map<string, { from: string; to: string }>();
     const unknownChapters = new Map<string, { name: string; subject: string; suggestions: string[] }>();
     for (const item of list) {
       const record = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
@@ -130,6 +134,9 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
         const canonical = canonicalChapter(subject as Subject, rawChapter);
         if (canonical) {
           chapters.set(canonical, (chapters.get(canonical) ?? 0) + 1);
+          if (canonical.toLowerCase() !== rawChapter.toLowerCase()) {
+            renamed.set(`${canonical}::${rawChapter.toLowerCase()}`, { from: rawChapter, to: canonical });
+          }
           continue;
         }
         const key = `${subject}::${rawChapter.toLowerCase()}`;
@@ -148,6 +155,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
       unrecognised: [...unrecognised.entries()].slice(0, 4),
       total: unrecognised.size,
       flattened: list.length > 1 && mix.Easy === 0 && mix.Hard === 0,
+      renamed: [...renamed.values()].slice(0, 4),
       chapters: [...chapters.entries()]
         .sort((a, b) => b[1] - a[1])
         .slice(0, 6)
@@ -423,7 +431,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
             and the keys <code>difficulty, difficulty_level, level, complexity, hardness</code>;
             emphasis in <code>**bold**</code> is supported.
             Optional: <code>options_json</code> (A–D), <code>solution_latex, concept, concept_cluster, diagram_urls,
-            diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the chapter list (e.g. <code>Kinematics</code>, <code>Circular Motion</code>, <code>Semiconductors</code>); an unknown name is rejected with the closest matches.
+            diagram_status, source_ref, exam_date, shift, id</code>. Chapter names must match the chapter list (e.g. <code>Kinematics</code>, <code>Circular Motion</code>, <code>Semiconductors</code>); an unknown name is rejected with the closest matches. The NCERT title is read as the chapter it means (<code>Structure of Atom</code> → <code>Atomic Structure</code>); a name that covers two chapters is refused, so split that file.
           </p>
           {importPreview && "error" in importPreview && (
             <p className="text-xs muted">{importPreview.error}</p>
@@ -448,6 +456,13 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
                   Chapters:{" "}
                   {importPreview.chapters.map((c) => `${c.name} ×${c.count}`).join(" · ")}
                   {importPreview.chapters.length === 6 ? " …" : ""}
+                </p>
+              )}
+              {importPreview.renamed.length > 0 && (
+                <p className="text-xs muted">
+                  Read as:
+                  {importPreview.renamed.map((r) => ` “${r.from}” → ${r.to}`).join(" ·")}
+                  {importPreview.renamed.length === 4 ? " …" : ""}
                 </p>
               )}
               {importPreview.unknownChapters.map((c) => (

@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test:engine": "tsx scripts/engine-test.ts",
     "test:render": "tsx --tsconfig tsconfig.render.json scripts/render-test.tsx",
+    "docs:chapters": "tsx scripts/chapter-doc.ts",
     "test": "npm run typecheck && npm run test:engine && npm run test:render"
   },
   "dependencies": {

@@ -142,7 +142,12 @@ There is **no AI extraction in the app**. A question is published only from:
 2. **Manual entry** — one question at a time in the admin form, with the same validation.
 
 A row is rejected (HTTP 422 with `{index, id, message}`) unless it has a valid official chapter, a non-empty
-`statement_latex`, a printed answer and — for an MCQ — its options. `review_flags`-style guessing is gone:
+`statement_latex`, a printed answer and — for an MCQ — its options. The chapter check is on *meaning*, not
+spelling: the NCERT title is read as the chapter it means (`Structure of Atom` → **Atomic Structure**,
+`Haloalkanes and Haloarenes` → **Organic Compounds Containing Halogens**), while a name that covers two
+chapters (`Optics`, `Electrostatics`, `Sets, Relations and Functions`) is refused with both names suggested
+instead of guessing. `docs/CHAPTERS.md` is generated from `lib/syllabus.ts` (`npm run docs:chapters`) and
+`npm test` fails if the page and the importer ever disagree. `review_flags`-style guessing is gone:
 what is imported is exactly what was imported.
 
 Missing figures stay `missing_original` and are **never** replaced with AI-drawn illustrations; attach the
