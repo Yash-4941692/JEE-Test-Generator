@@ -1,0 +1,25 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+coverage/
+.env
+.env*.local
+*.tsbuildinfo
+next-env.d.ts
+public/pdf.worker.min.mjs
+.DS_Store
+npm-debug.log*
+.vercel
+
+# Local reference PDFs used for extraction debugging (never committed)
+.pdf-samples/
+
+# Scratch files from local debugging (never committed)
+*-tmp.ts
+*-tmp.tsx
+render-tmp.*
+.msg
+.gitmsg
+.prbody

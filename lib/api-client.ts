@@ -1,0 +1,270 @@
+"use client";
+
+import { supabaseBrowser } from "./supabase/client";
+import { canonicalChapter, chapterError } from "./syllabus";
+import { makeQuestionId } from "./question-id";
+import { SUBJECTS, type Session, type Subject } from "./types";
+import { normalizeQuestionType, readQuestionDifficulty } from "./question-type";
+import type { PublishError, PublishResult } from "./admin-types";
+import type { SolutionStatus } from "./types";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Retries once after a short pause when the server reports a transient failure
+ * (Gemini "high demand" 503 / gateway 502). The server already retries internally;
+ * this covers longer spikes without making the admin click again.
+ */
+async function fetchWithRetry(url: string, init: RequestInit, retries = 1): Promise<Response> {
+  let response = await fetch(url, init);
+  for (let attempt = 0; attempt < retries; attempt++) {
+    if (response.status !== 502 && response.status !== 503) return response;
+    await sleep(2500 * (attempt + 1));
+    response = await fetch(url, init);
+  }
+  return response;
+}
+
+async function authHeader(): Promise<Record<string, string>> {
+  const { data } = await supabaseBrowser().auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error("Your session expired. Please sign in again.");
+  return { Authorization: `Bearer ${token}` };
+}
+
+/**
+ * Publishes through the validated server route. If that route is unavailable
+ * (e.g. the server cannot reach Supabase), falls back to a direct browser
+ * upsert — still protected by RLS, which only allows admin writes.
+ */
+export async function publishQuestions(
+  questions: Array<Record<string, unknown>>,
+): Promise<{ result: PublishResult; errors: PublishError[]; viaFallback?: boolean }> {
+  const headers = await authHeader();
+
+  try {
+    const res = await fetch("/api/admin/publish", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ questions }),
+    });
+
+    if (res.status === 503) {
+      return { ...(await clientPublish(questions)), viaFallback: true };
+    }
+
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errors: PublishError[] = Array.isArray(json.errors) ? json.errors : [];
+      const error = new Error(typeof json.error === "string" ? json.error : `Publish failed (${res.status})`);
+      (error as Error & { errors?: PublishError[] }).errors = errors;
+      throw error;
+    }
+    return { result: json as PublishResult, errors: [] };
+  } catch (e) {
+    if (e instanceof TypeError) {
+      return { ...(await clientPublish(questions)), viaFallback: true };
+    }
+    throw e;
+  }
+}
+
+const SOLUTION_STATUS_SET: SolutionStatus[] = ["none", "official", "ai_verified", "ai_unverified", "ai_mismatch"];
+
+function normalizeSolutionStatus(value: unknown, solution: string): SolutionStatus {
+  return SOLUTION_STATUS_SET.includes(value as SolutionStatus)
+    ? (value as SolutionStatus)
+    : solution.trim()
+      ? "official"
+      : "none";
+}
+
+async function clientPublish(
+  questions: Array<Record<string, unknown>>,
+): Promise<{ result: PublishResult; errors: PublishError[] }> {
+  const difficultyMix = { Easy: 0, Moderate: 0, Hard: 0 };
+  const unrecognised = new Set<string>();
+
+  const rows = questions.map((q, index) => {
+    const subject = String(q.subject ?? "");
+    if (!SUBJECTS.includes(subject as Subject)) {
+      throw new Error(`#${index + 1}: invalid subject "${subject}"`);
+    }
+    const chapter = canonicalChapter(subject as Subject, String(q.chapter ?? ""));
+    if (!chapter) {
+      throw new Error(`#${index + 1}: ${chapterError(subject as Subject, String(q.chapter ?? ""))}`);
+    }
+    const statement = String(q.statement_latex ?? "").trim();
+    if (statement.length < 5) throw new Error(`#${index + 1}: statement is empty`);
+    const answer = String(q.correct_answer ?? "").trim();
+    if (!answer) throw new Error(`#${index + 1}: official answer is required`);
+    const year = Number(q.year);
+    if (!Number.isFinite(year)) throw new Error(`#${index + 1}: invalid year`);
+
+    const rawOptions = (q.options_json ?? {}) as Record<string, string>;
+    const type = normalizeQuestionType(q.type, rawOptions);
+    const options = type === "MCQ" ? rawOptions : {};
+    const session: Session = q.session === "Session 2" ? "Session 2" : "Session 1";
+    const reading = readQuestionDifficulty(q);
+    difficultyMix[reading.value] += 1;
+    if (!reading.recognised) unrecognised.add(reading.raw || "(missing)");
+    const diagramUrls = Array.isArray(q.diagram_urls) ? (q.diagram_urls as string[]) : [];
+    const diagramStatus =
+      diagramUrls.length > 0
+        ? "attached"
+        : q.diagram_status === "missing_original"
+          ? "missing_original"
+          : "none";
+
+    return {
+      id: String(q.id || "").trim() || makeQuestionId(subject as Subject, year, session, statement),
+      year,
+      session,
+      exam_date: String(q.exam_date ?? ""),
+      shift: String(q.shift ?? ""),
+      subject,
+      chapter,
+      concept: String(q.concept ?? ""),
+      concept_cluster: String(q.concept_cluster ?? ""),
+      type,
+      difficulty: reading.value,
+      statement_latex: statement,
+      options_json: options,
+      correct_answer: answer,
+      solution_latex: String(q.solution_latex ?? ""),
+      solution_status: normalizeSolutionStatus(q.solution_status, String(q.solution_latex ?? "")),
+      diagram_urls: diagramUrls,
+      diagram_status: diagramStatus,
+      source_ref: String(q.source_ref ?? ""),
+    };
+  });
+
+  const sb = supabaseBrowser();
+  const ids = rows.map((r) => r.id);
+  const { data: existing, error: existingError } = await sb.from("questions").select("id").in("id", ids);
+  if (existingError) throw new Error(existingError.message);
+  const existingIds = new Set((existing ?? []).map((r) => r.id as string));
+
+  const { error } = await sb.from("questions").upsert(rows, { onConflict: "id", ignoreDuplicates: false });
+  if (error) throw new Error(error.message);
+
+  return {
+    result: {
+      ok: true,
+      inserted: ids.filter((id) => !existingIds.has(id)).length,
+      updated: ids.filter((id) => existingIds.has(id)).length,
+      total: rows.length,
+      difficultyMix,
+      unrecognisedDifficulties: [...unrecognised].slice(0, 8),
+    },
+    errors: [],
+  };
+}
+
+export async function uploadDiagram(blob: Blob, path: string): Promise<string> {
+  const sb = supabaseBrowser();
+  const { error } = await sb.storage.from("question-diagrams").upload(path, blob, {
+    contentType: "image/webp",
+    upsert: true,
+    cacheControl: "31536000",
+  });
+  if (error) throw new Error(`Diagram upload failed: ${error.message}`);
+  const { data } = sb.storage.from("question-diagrams").getPublicUrl(path);
+  return data.publicUrl;
+}
+
+export type AiSolutionItem = {
+  id: string;
+  /** cached = already stored for this question (official, or confirmed by a student). */
+  status: "cached" | "ai_verified" | "unavailable";
+  solution_latex: string;
+  note?: string;
+  /** Stored text is the official solution — there is nothing to vote on. */
+  official?: boolean;
+  /** Proof that freshly written text came from our server, shown next to the vote buttons. */
+  signature?: string;
+  /** Stored and confirmed by a student (status ai_confirmed). */
+  confirmed?: boolean;
+  /** What this student said about the stored solution last time. */
+  your_verdict?: "correct" | "wrong";
+};
+
+export type SolutionVoteOutcome =
+  | "saved"
+  | "kept"
+  | "deleted"
+  | "not_saved"
+  | "unsaveable"
+  | "conflict"
+  | "no_solution"
+  | "already_voted"
+  | "missing";
+
+export type SolutionVoteResult = {
+  outcome: SolutionVoteOutcome;
+  correct: number;
+  wrong: number;
+};
+
+/**
+ * Record a student's verdict on a worked solution.
+ *
+ * A fresh solution is only stored when the student says it is correct; a stored
+ * one is kept until "not correct" votes outnumber "correct" ones.
+ */
+export async function voteSolution(input: {
+  id: string;
+  verdict: "correct" | "wrong";
+  solution?: string;
+  signature?: string;
+}): Promise<SolutionVoteResult> {
+  const headers = await authHeader();
+  const res = await fetch("/api/solutions/vote", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+
+  const json = (await res.json().catch(() => ({}))) as Partial<SolutionVoteResult> & { error?: string };
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : "Your vote could not be saved.");
+  }
+  return {
+    outcome: (json.outcome ?? "unsaveable") as SolutionVoteOutcome,
+    correct: Number(json.correct ?? 0),
+    wrong: Number(json.wrong ?? 0),
+  };
+}
+
+/**
+ * Ask the server for the worked solution of one question (see /api/solutions).
+ * The server writes it and proves it against the printed answer key. The text is
+ * not stored: it becomes the question's solution only after a student reads it
+ * and marks it correct (see voteSolution).
+ */
+export async function requestSolutions(
+  ids: string[],
+): Promise<{ items: AiSolutionItem[]; error?: string; retryable?: boolean }> {
+  const headers = await authHeader();
+  const res = await fetchWithRetry("/api/solutions", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+
+  const json = (await res.json().catch(() => ({}))) as {
+    items?: AiSolutionItem[];
+    error?: string;
+    retryable?: boolean;
+  };
+  const items = Array.isArray(json.items) ? json.items : [];
+
+  if (!res.ok) {
+    return {
+      items,
+      error: typeof json.error === "string" ? json.error : "The solution service could not be reached.",
+      retryable: json.retryable ?? (res.status === 502 || res.status === 503),
+    };
+  }
+  return { items };
+}

@@ -1,1 +1,364 @@
-# JEE-Test-Generator
+# JEE Main PYQ Paper Generator & Smart Mock Test Platform
+
+A production full-stack platform for **JEE Main Paper 1 (Physics · Chemistry · Mathematics)** built with Next.js App Router, TypeScript, Tailwind CSS, Supabase (Postgres + Auth + Storage) and Google Gemini for on-demand, answer-key-verified worked solutions.
+
+Students select chapters from the official 54-unit NTA syllabus, generate targeted papers from **authentic previous-year questions**, attempt a full NTA-pattern CBT every Sunday, and analyse chapter-wise performance and PYQ frequency. Questions enter the bank through a validated Bulk JSON import or manual entry — with no AI-fabricated questions ever; the AI is reserved for what students need, namely a worked solution under any question once answers are revealed.
+
+---
+
+## 1. Live status of this build
+
+| Piece | State |
+| --- | --- |
+| Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
+| Schema, RLS, views, storage bucket | **Applied** — see `supabase/migrations/0001_init.sql` |
+| Next.js app | Complete, `npm run build` passes |
+| AI worked solutions (student side) | Live — written once, proven against the printed answer key, then kept for every reader; a student votes once and the text is removed only when "not correct" outnumbers "correct" |
+| Google OAuth | Code complete — provider must be enabled in your Supabase project (see §4) |
+| Question bank | **Empty by design** (see §9 Authenticity policy) |
+| Live site | **https://jeepyq-omega.vercel.app** (Vercel project `jeepyq`, hobby plan) |
+
+> The app never seeds invented questions. Every PYQ in the bank must come from an official paper via the Admin Panel.
+
+---
+
+## 2. Tech stack
+
+- **Next.js 15 (App Router)** + **TypeScript** + **Tailwind CSS** (responsive, dark/light theme)
+- **KaTeX** for all mathematics, physics and chemistry typesetting (`components/math-text.tsx`)
+- **Chart.js / react-chartjs-2** for progression, accuracy and subject charts
+- **Native browser print** for the three A4 PDF exports — the print engine lays out KaTeX itself, so the file is vector text (sharp at any zoom, searchable) and mathematics can never be mis-rendered by a rasteriser
+- **Supabase**: PostgreSQL with Row-Level Security, Auth (Google + email magic link), Storage bucket `question-diagrams`
+- **Gemini API** (`@google/genai`, server-side only) for student-facing worked solutions, with a deterministic answer-key check in front of every result
+
+---
+
+## 3. Run locally
+
+```bash
+npm install
+cp .env.example .env.local   # or edit the existing .env.local
+npm run dev                  # http://localhost:3000
+```
+
+`.env.local`:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://vrjelxrbuvynpbcjwmcn.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon / publishable key>
+GEMINI_API_KEY=<your key>          # server only — never NEXT_PUBLIC_
+GEMINI_MODEL=gemini-3.5-flash      # optional; auto-falls back if your key cannot use it
+SOLUTION_TOKEN_SECRET=<random hex>  # must match public.app_config.solution_token
+```
+
+Production build:
+
+```bash
+npm run build && npm start
+```
+
+`GEMINI_API_KEY` and `SOLUTION_TOKEN_SECRET` are read **exclusively** inside the Node-runtime routes `/api/solutions`
+and `/api/solutions/vote`. Neither is ever bundled into client JS.
+
+---
+
+## 4. Authentication setup
+
+The app supports **Sign in with Google** and **email magic links** (both via Supabase Auth), plus a **guest mode** that needs no account.
+
+1. **Enable Google** (required for the Google button): create an OAuth 2.0 client in Google Cloud Console, then in Supabase → *Authentication → Providers → Google* paste the Client ID/Secret. Add this authorised redirect URI:
+   `https://vrjelxrbuvynpbcjwmcn.supabase.co/auth/v1/callback`
+2. **Redirect URLs** already configured for this project:
+   - `http://localhost:3000/**`
+   - `http://127.0.0.1:3000/**`
+   - `https://**.e2b.app/**` (preview sandboxes)
+   - `https://*.vercel.app/**`
+   - `https://jeepyq-omega.vercel.app/**` (production site, already added; site URL is set to it)
+   Add any new production domain when you deploy.
+3. Sign-in completes **in the browser** (`/auth/callback` exchanges the PKCE code client-side), so it works behind proxies and CDNs.
+
+### Guest mode vs. signed-in mode
+
+| Data | Guest | Signed in |
+| --- | --- | --- |
+| Questions (read-only) | Supabase | Supabase |
+| Selected chapters | `localStorage` | `user_profiles.selected_chapters` |
+| Marking pattern | `localStorage` | `user_profiles.marking_pattern` |
+| Active mock (autosaved) | `localStorage` | `active_mocks.mock_state` |
+| Generated papers | `localStorage` | `generated_papers` |
+| Mock history | `localStorage` | `mock_attempts` |
+
+On first sign-in the app detects local guest data and offers a one-click **“Merge into my account”** (chapters, papers, attempts, in-progress mock).
+
+---
+
+## 5. Admin access
+
+Adminship is driven by an **email allow list**, not by a manual RPC:
+
+| Piece | What it does |
+| --- | --- |
+| `public.admin_allowlist(email, note, created_at)` | Emails that are always administrators |
+| `bootstrap_admin` trigger | Sets `is_admin = true` on profile insert when the email is allow-listed |
+| `tg_guard_profile_admin` | Keeps `is_admin` read-only for ordinary users |
+
+The owner account `yash4941692@gmail.com` is seeded in `supabase/migrations/0002_admin_allowlist_and_display_name.sql`
+and is already admin.
+
+To add another admin (you must already be one), in the SQL editor:
+
+```sql
+insert into public.admin_allowlist (email, note) values ('friend@example.com', 'co-admin') on conflict (email) do nothing;
+update public.user_profiles set is_admin = true where lower(email) = 'friend@example.com';
+```
+
+Or promote an existing profile directly:
+
+```sql
+update public.user_profiles set is_admin = true where email = 'you@example.com';
+```
+
+Only `is_admin = true` users see the **Admin Panel** tab, and **RLS rejects** all
+question/storage writes from everyone else. The `/admin` page still offers a one-time
+**“Claim admin access”** fallback (`claim_admin()` RPC) for a brand-new project with zero admins.
+
+### Display name
+
+`user_profiles.display_name` is what the UI calls you. The app falls back to the Google
+`full_name`, then to a tidied email local part (`yash4941692@…` → `Yash`). Users can change it
+any time from the account menu (**Edit my name**).
+
+---
+
+## 6. Admin Panel → how questions get published
+
+### Two routes in, and only two
+
+There is **no AI extraction in the app**. A question is published only from:
+
+1. **Bulk JSON import** — paste or upload an array of question objects; the server validates every row
+   (official NTA chapter, printed answer, type, year) before it touches the database. Contract:
+   **[docs/BULK-JSON.md](docs/BULK-JSON.md)**, chapter list: **[docs/CHAPTERS.md](docs/CHAPTERS.md)**.
+2. **Manual entry** — one question at a time in the admin form, with the same validation.
+
+A row is rejected (HTTP 422 with `{index, id, message}`) unless it has a valid official chapter, a non-empty
+`statement_latex`, a printed answer and — for an MCQ — its options. `review_flags`-style guessing is gone:
+what is imported is exactly what was imported.
+
+Missing figures stay `missing_original` and are **never** replaced with AI-drawn illustrations; attach the
+original figure through the form (WebP in the `question-diagrams` bucket) when you have it.
+
+`source_ref` keeps `year · date · shift · page · file` for admin/analytics only — the question paper and the
+printed PDFs **never** show the year, session, date or shift.
+
+### 6.0b Bulk JSON import
+
+Produce questions anywhere — a script, a spreadsheet, another model — then paste them into
+**Manage Questions → Bulk JSON import**. The full contract — exact `type` values,
+required fields, chapter names and error messages — is in **[docs/BULK-JSON.md](docs/BULK-JSON.md)**,
+with the official chapter list in **[docs/CHAPTERS.md](docs/CHAPTERS.md)**.
+
+### 6.1 AI worked solutions (student side)
+
+Questions are never AI-written; **solutions may be**. A student sees the step-by-step solution only after
+answers are revealed (post-submission report), and only when they expand it — nothing is generated up front.
+
+Flow behind `POST /api/solutions` (bearer JWT, ≤ 3 ids per call):
+
+1. **Cached first.** If the question already carries a written AI solution, it is returned instantly and
+   no model is called. The second student pays nothing.
+2. **Write.** The model returns `{solution_latex, final_answer}`, with a strict prompt: KaTeX only
+   (`$…$` / `$$…$$`, `\frac`, `\sqrt`, `\begin{aligned}`), no Markdown, no `\ce`, no `\tag`.
+3. **Format gate.** A structural check rejects code fences, `align`, `\ce`, `\tag`, Markdown headings/bold
+   and unbalanced `$`. One repair pass is attempted; its output is accepted only if it renders *and* keeps
+   every digit. A solution that still would not render is withheld — a broken formula is never shown.
+4. **Prove it against the key.** `final_answer` must equal `questions.correct_answer`: exact/letter match,
+   `answerMatches`, then a 1 % numeric tolerance. Only if all that fails does a second model judge whether
+   the two written forms are equivalent (`0.5` vs `1/2`, `2√3` vs `3.464`).
+5. **One corrective retry.** If it still disagrees, the model is told exactly what the printed key says and
+   redoes the working. If it *still* disagrees, the solution is **withheld** (`unavailable`) and the student
+   sees the official answer with a calm note — never a wrong worked solution.
+6. **Store.** The verified text is written once through `store_solution_draft` (server secret, status
+   `ai_unverified`) and handed to the student; every later reader gets that same text back. If storage is
+   unavailable the text still travels with an HMAC signature so a "Correct" click can store it later.
+
+#### Saving and student confirmation
+
+A verified solution is **stored as soon as it is written** (`store_solution_draft`, status
+`ai_unverified`). Closing the panel and opening it again therefore shows exactly the same working — the
+model is never asked twice for the same question. Only "not correct" votes outnumbering "correct" votes
+takes a solution away, so a question nobody has judged stays saved.
+
+Under every solution the student gets **Correct** and **Not correct**, and both answers are thanked.
+
+| What the student does | What happens |
+| --- | --- |
+| **Correct** | One correct vote; a `ai_unverified` draft is promoted to `ai_confirmed` and the panel thanks the student. |
+| **Not correct** | One wrong vote. The solution is deleted — with every vote — only once *not correct* outnumbers *correct*, so a lone objection never erases the work; the next reader then gets a fresh generation. |
+| **Nothing** | The solution stays stored and unjudged (`ai_unverified`); the next reader is served it without another model call. |
+| **Anything, a second time** | Refused (`already_voted`). One student has one verdict per solution, so the buttons disappear after the first tap. |
+
+Every write still goes through a `SECURITY DEFINER` function; `store_solution_draft` needs the server
+secret (so a browser cannot plant a solution), and neither function can overwrite an official solution.
+
+On the client, a student never sees a provider error or "AI busy": retries happen silently behind a small
+queue (two requests at a time), and the worst case is a quiet "open this again in a moment". KaTeX is rendered
+with a hard fallback — an unrenderable formula shows its source text instead of a red parser message — and
+image syntax is stripped, so a solution can never show a broken picture.
+
+| `solution_status` | Meaning |
+| --- | --- |
+| `official` | printed in the source and transcribed verbatim |
+| `ai_confirmed` | AI-written, proven against the printed key, confirmed by a student — the only AI text the app stores |
+| `ai_verified` | AI-written, proven against the printed key (in-flight only; not stored) |
+| `ai_unverified` | AI-written, not proven (withheld from students) |
+| `ai_mismatch` | AI-written, final answer differs from the key (never shown) |
+| `none` | no solution stored yet — the student's click generates one |
+
+### Bulk import shape
+
+```json
+[
+  {
+    "year": 2023, "session": "Session 1", "exam_date": "25 Jan 2023", "shift": "Shift 1",
+    "subject": "Physics", "chapter": "Kinematics",
+    "type": "MCQ", "difficulty": "Moderate",
+    "statement_latex": "A ball is thrown ... $u = 20\\,\\mathrm{m/s}$",
+    "options_json": { "A": "$10$ m", "B": "$15$ m", "C": "$20$ m", "D": "$25$ m" },
+    "correct_answer": "C",
+    "solution_latex": "Using $R = \\frac{u^2 \\sin 2\\theta}{g}$ ...",
+    "concept": "Projectile range", "concept_cluster": "Projectile motion",
+    "diagram_urls": [], "diagram_status": "none",
+    "source_ref": "JEE Main 2023 Session 1 · Shift 1 · p.4"
+  }
+]
+```
+
+---
+
+## 7. Database
+
+Migrations (all applied to the project above):
+`0001_init.sql` (schema, RLS, views, storage), `0002_admin_allowlist_and_display_name.sql` (email-based admins, display names), `0003_profile_insert_hardening.sql`, `0004_solution_status.sql`, `0005_solution_votes.sql` (student votes on AI solutions, tally and automatic removal), `0006_solution_drafts.sql` (verified drafts stored on write, one vote per student).
+
+### Tables
+
+| Table | Purpose | RLS |
+| --- | --- | --- |
+| `user_profiles` | profile, `is_admin`, `selected_chapters`, `marking_pattern` | users read/update own row; `is_admin` is read-only for non-admins (trigger); auto-created on signup (trigger on `auth.users`); admins read/update all |
+| `questions` | the PYQ bank | **public SELECT** (anon + authenticated); INSERT/UPDATE/DELETE only when `public.is_admin()` |
+| `active_mocks` | in-progress CBT autosave | own row only |
+| `mock_attempts` | completed attempts | own rows only |
+| `generated_papers` | saved papers (question IDs) | own rows only |
+
+Views (security invoker): `chapter_question_counts`, `concept_cluster_counts`.
+
+`public.is_admin(uid)` is a `SECURITY DEFINER` helper so admin policies don't recurse; `tg_guard_profile_admin()` blocks privilege escalation; `claim_admin()` bootstraps the first administrator.
+
+### Storage
+
+Bucket `question-diagrams`: public read, 5 MB limit, `image/webp|png|jpeg`; insert/update/delete only for admins (`public.is_admin()`).
+
+---
+
+## 8. Product features
+
+### Student
+
+- **Dashboard** — selected vs. available chapters, subject completion bars, eligible PYQ count, Sunday mock readiness, weekly score progression, strongest/weakest chapters, recent papers and attempts, resume-in-progress banner.
+- **Syllabus & Chapters** — all **chapter-level splits of the NTA syllabus** (28 Physics, 21 Chemistry, 22 Mathematics) with live per-chapter counts. Chapters with **0 questions are marked “Not Uploaded Yet” and disabled**; they unlock automatically when the admin publishes. Per-chapter toggles, per-subject select all/none, global select/deselect-all-available, marking-scheme switch.
+- **Paper Generator** — 4 modes (Revision / Practice / Challenge / Weak Chapter), Combined PCM or single subject, 5–100 questions with eligible count shown live, year/session/shift badge on every question, and three exports:
+  1. Question Paper
+  2. Answer Key
+  3. Detailed Solutions
+  (A4 through the browser's **Save as PDF** destination — real text, KaTeX rendered by the browser itself, original diagrams, questions never split across pages, and a per-question rule plus metadata band that separate the questions visually.)
+- **Sunday Full-Length Mock** — 75 Q / 300 marks / 3 h (25 per subject: 20 MCQ + 5 Numerical), 5-colour NTA palette (Not Visited / Not Answered / Answered / Marked / Answered & Marked), subject tabs, 3-hour countdown with auto-submit, submit confirmation, autosave (and resume on any device when signed in), marking toggle: `2025–2026` (+4/−1 both) vs `Pre-2025` (+4/−1 MCQ, +4/0 Numerical).
+  - **Shortage policy**: if the selected chapters can't supply 20 MCQ + 5 Numerical per subject, the app shows the exact subject-wise shortage and refuses to substitute unselected chapters or generated questions. A partial CBT is available only through an explicit **“Launch Partial Syllabus CBT”** confirmation; marks are recalculated and the attempt is labelled *partial*.
+- **Performance** — post-mock report (total/subject scores, accuracy, correct/incorrect/unattempted, time), chapter accuracy table weakest-first, Chart.js progression & accuracy graphs, filterable question-by-question review with worked solutions.
+- **Coverage & Frequency** — 2002–2026 year × session matrix, per-chapter availability for every chapter, and evidence-backed recurring concept clusters (with the exact years they appeared).
+
+### Admin
+
+Bulk JSON import with per-row validation, manual add/edit/delete, dedupe-by-ID publishing, diagram upload to Supabase Storage, question-bank search/filter/pagination, and **inline difficulty retagging** (Easy / Moderate / Hard) per row.
+
+---
+
+## 9. Authenticity policy
+
+- The platform **never generates fake PYQs** and never publishes a question that is not in an official paper.
+- The platform **never redraws a missing diagram**. If the original figure can't be recovered, the question is flagged `missing_original` and the UI shows “Diagram missing”.
+- Answers are only taken from what the PDF prints. If the answer key is absent, publishing is blocked until the admin fills the official answer from the paper.
+- **Solutions may be AI-written, answers may not.** A student-facing AI solution is shown only after its final answer matches the printed key (deterministic check, then an equivalence judge). Anything that disagrees, or that would not render as clean KaTeX, is withheld — the student sees the official answer and a short note instead. Nothing is silently passed off as official.
+- The question bank starts empty on purpose — empty-state screens explain what to do next.
+
+---
+
+## 10. Project structure
+
+```
+app/
+  (app)/                     authenticated + guest workspace (sidebar shell)
+    dashboard/  chapters/  generate/  paper/[id]/
+    mock/  mock/run/  mock/report/[id]/  performance/  analytics/  admin/
+  api/admin/publish/         validated upsert, dedupe by ID (Bulk JSON + manual)
+  api/solutions/             on-demand AI solution, answer-key verified, then stored as a draft
+  api/solutions/vote/        student verdict: confirms a draft, or removes a rejected one (one vote per student)
+  auth/callback/             browser-side PKCE / OTP completion
+  login/  page.tsx (landing)  layout.tsx  globals.css
+components/
+  app-shell, charts, math-text, question-card, theme-provider, ui, icons
+  admin/ manage-questions, question-form
+  ai-solution (student-side "write it on demand" block)
+  pdf/ pdf-docs (A4 documents), ../lib/pdf/export.ts (pagination → PDF)
+lib/
+  types, syllabus (chapter-level), generator, scoring, mock, data, store,
+  use-chapters, auth-context, supabase/{client,server}, pdf/export, api-client
+supabase/migrations/0001_init.sql
+middleware.ts
+```
+
+---
+
+## 11. Deployment
+
+**Live:** https://jeepyq-omega.vercel.app — Vercel project `jeepyq` (team `yash4941692-9255's projects`), region `iad1`, production target.
+
+1. Push this repo, import it into Vercel (or any Node 20+ host).
+2. Set env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `SOLUTION_TOKEN_SECRET` (must equal `public.app_config.solution_token`), optional `GEMINI_MODEL`.
+3. Add your production URL to Supabase → Authentication → URL Configuration (site URL + redirect allow list).
+4. Enable the Google provider (§4) and grant admin (§5).
+
+### Releasing new code
+
+Automatic Git deployments are switched **off** on this project (pushes do not build). After pushing a change:
+
+- Vercel → project `jeepyq` → **Deployments** → latest deployment → `⋯` → **Redeploy**, or
+- build a new deployment from the `arena/ce05445b-jee-test-generator` branch with target `production`.
+
+Changing an environment variable also needs a redeploy before serverless functions see the new value.
+
+### Environment note
+
+The browser talks to Supabase directly (RLS-protected), so students/admins work behind any proxy. AI worked solutions additionally need the *server* to reach `*.supabase.co` and `generativelanguage.googleapis.com`; if outbound traffic is blocked the student just sees the official answer and a quiet retry note, and the rest of the app keeps working. Without `SOLUTION_TOKEN_SECRET` solutions still render but are not kept between visits and a "Correct" click cannot store them (the server cannot
+sign the text, so it refuses to save it and thanks the student anyway).
+
+---
+
+## 12. Scripts
+
+```bash
+npm run dev        # dev server on 0.0.0.0:3000
+npm run build      # production build (type-checked)
+npm start          # production server
+npm run typecheck  # tsc --noEmit
+npm test           # typecheck + engine tests + render tests
+```
+
+### Tests that guard what a student sees
+
+| Command | What it proves |
+| --- | --- |
+| `npm run test:engine` | The markup transforms and the engine helpers: chapter-name tolerance, unicode maths, superscripts, backticked LaTeX, undelimited `\begin{aligned}` blocks, difficulty handling. Pure string checks, no DOM. |
+| `npm run test:render` | The same text pushed through the real `MathText` component and inspected as HTML: no KaTeX parse error, no raw `\begin{`, no stray backtick / asterisk / `$`, no broken image, emphasis and italics kept. `tsconfig.render.json` exists only to give this script the `react-jsx` transform the app gets from Next. |
+
+Anything a regression here would show as literal LaTeX on screen is worth a case in these two files.

@@ -1,0 +1,541 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --bg: #f4f6fb;
+  --bg-grad: radial-gradient(1200px 600px at 10% -10%, #eef2ff 0%, transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, #ecfeff 0%, transparent 55%);
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --surface-3: #f1f5f9;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --fg: #0f172a;
+  --fg-soft: #334155;
+  --muted: #64748b;
+  --primary: #4f46e5;
+  --primary-fg: #ffffff;
+  --primary-soft: #eef2ff;
+  --success: #047857;
+  --success-soft: #ecfdf5;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --info: #0369a1;
+  --info-soft: #f0f9ff;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg: #070b18;
+  --bg-grad: radial-gradient(1200px 600px at 10% -10%, #1e1b4b55 0%, transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, #0e749055 0%, transparent 55%);
+  --surface: #0f1629;
+  --surface-2: #131c33;
+  --surface-3: #1a2440;
+  --border: #24304d;
+  --border-strong: #33405f;
+  --fg: #e8edf7;
+  --fg-soft: #c7d2e5;
+  --muted: #94a3b8;
+  --primary: #7c83ff;
+  --primary-fg: #0b1020;
+  --primary-soft: #1e2246;
+  --success: #34d399;
+  --success-soft: #06281f;
+  --warn: #fbbf24;
+  --warn-soft: #2a1f05;
+  --danger: #f87171;
+  --danger-soft: #2b0f12;
+  --info: #7dd3fc;
+  --info-soft: #06232f;
+}
+
+* {
+  border-color: var(--border);
+}
+
+html,
+body {
+  max-width: 100vw;
+}
+
+body {
+  background-color: var(--bg);
+  background-image: var(--bg-grad);
+  background-attachment: fixed;
+  color: var(--fg);
+  font-feature-settings: "cv02", "cv03", "cv04";
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--primary) 25%, transparent);
+}
+
+@layer components {
+  .surface {
+    background-color: var(--surface);
+  }
+
+  .card {
+    @apply rounded-2xl border shadow-card;
+    background-color: var(--surface);
+    border-color: var(--border);
+  }
+
+  .card-hover {
+    @apply card transition-all duration-150;
+  }
+  .card-hover:hover {
+    border-color: var(--border-strong);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 28px -12px rgba(15, 23, 42, 0.24);
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+  .soft {
+    color: var(--fg-soft);
+  }
+
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  .btn-primary {
+    background-color: var(--primary);
+    color: var(--primary-fg);
+    box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--primary) 70%, transparent);
+  }
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+  .btn-secondary {
+    background-color: var(--surface-2);
+    color: var(--fg);
+    border: 1px solid var(--border);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background-color: var(--surface-3);
+    border-color: var(--border-strong);
+  }
+  .btn-ghost {
+    color: var(--fg-soft);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background-color: var(--surface-3);
+    color: var(--fg);
+  }
+  .btn-danger {
+    background-color: var(--danger);
+    color: #fff;
+  }
+  .btn-sm {
+    @apply px-3 py-1.5 text-xs;
+  }
+  .btn-lg {
+    @apply px-5 py-3 text-base;
+  }
+
+  .input,
+  .select,
+  .textarea {
+    @apply w-full rounded-xl border px-3.5 py-2.5 text-sm transition-colors;
+    background-color: var(--surface-2);
+    border-color: var(--border);
+    color: var(--fg);
+  }
+  .input::placeholder,
+  .textarea::placeholder {
+    color: var(--muted);
+  }
+  .input:focus,
+  .select:focus,
+  .textarea:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wide;
+    color: var(--muted);
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold leading-5;
+    border-color: var(--border);
+    background-color: var(--surface-2);
+    color: var(--fg-soft);
+  }
+  .badge-primary {
+    background-color: var(--primary-soft);
+    color: var(--primary);
+    border-color: color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+  .badge-success {
+    background-color: var(--success-soft);
+    color: var(--success);
+    border-color: color-mix(in srgb, var(--success) 30%, transparent);
+  }
+  .badge-warn {
+    background-color: var(--warn-soft);
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  }
+  .badge-danger {
+    background-color: var(--danger-soft);
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  }
+  .badge-info {
+    background-color: var(--info-soft);
+    color: var(--info);
+    border-color: color-mix(in srgb, var(--info) 30%, transparent);
+  }
+
+  .table-wrap {
+    @apply w-full overflow-x-auto rounded-xl border;
+    border-color: var(--border);
+  }
+  .table {
+    @apply w-full border-collapse text-sm;
+  }
+  .table th {
+    @apply whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider;
+    background-color: var(--surface-2);
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+  }
+  .table td {
+    @apply px-3 py-2.5 align-middle;
+    border-bottom: 1px solid var(--border);
+  }
+  .table tr:last-child td {
+    border-bottom: none;
+  }
+
+  .nav-link {
+    @apply flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors;
+    color: var(--fg-soft);
+  }
+  .nav-link:hover {
+    background-color: var(--surface-3);
+    color: var(--fg);
+  }
+  .nav-link[data-active="true"] {
+    background-color: var(--primary-soft);
+    color: var(--primary);
+    font-weight: 600;
+  }
+
+  .section-title {
+    @apply text-sm font-bold uppercase tracking-wider;
+    color: var(--muted);
+  }
+  .divider {
+    height: 1px;
+    background-color: var(--border);
+  }
+  .link {
+    color: var(--primary);
+    @apply font-medium underline-offset-2 hover:underline;
+  }
+}
+
+/* ---------------------------------------------------------------- KaTeX */
+.katex {
+  font-size: 1.02em;
+  line-height: 1.55;
+}
+.katex-display {
+  margin: 0.35em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+.math-text .katex-display {
+  text-align: left;
+}
+
+/* ------------------------------------------------- printable documents */
+/* Off-screen hosts: the paper / key / solutions documents live here so the
+   print engine always has real, already-typeset DOM to snapshot. */
+.pdf-host {
+  position: fixed;
+  left: -12000px;
+  top: 0;
+  width: 794px;
+  pointer-events: none;
+  opacity: 0.01;
+  z-index: -1;
+}
+/* The print root only exists while a print dialog is open. */
+.print-root {
+  display: none;
+}
+.pdf-page {
+  width: 794px;
+  background: #ffffff;
+  color: #111827;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 11pt;
+  line-height: 1.55;
+}
+
+/* --- document header --- */
+.pdf-head {
+  border-bottom: 1.5pt solid #111827;
+  padding-bottom: 6pt;
+  margin-bottom: 12pt;
+}
+.pdf-head-kicker {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 7.5pt;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+.pdf-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16pt;
+  margin-top: 3pt;
+}
+.pdf-head-title {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 17pt;
+  font-weight: 700;
+  line-height: 1.2;
+  margin: 0;
+}
+.pdf-head-sub {
+  font-size: 10pt;
+  color: #475569;
+  margin-top: 1pt;
+}
+.pdf-head-meta {
+  font-size: 8.5pt;
+  color: #475569;
+  text-align: right;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.pdf-note {
+  margin-top: 8pt;
+  border: 0.75pt solid #cbd5e1;
+  border-radius: 3pt;
+  padding: 6pt 9pt;
+  font-size: 8.5pt;
+  color: #475569;
+  line-height: 1.5;
+}
+.pdf-note strong {
+  color: #111827;
+}
+.pdf-note ol {
+  margin: 3pt 0 0 13pt;
+  padding: 0;
+}
+
+/* --- one question --- */
+.pdf-q {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  padding-top: 9pt;
+  margin-top: 9pt;
+  border-top: 0.5pt solid #dbe2ea;
+}
+.pdf-q:first-child {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 0;
+}
+.pdf-q-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6pt;
+  margin-bottom: 4pt;
+}
+.pdf-q-num {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 11pt;
+  font-weight: 700;
+  min-width: 16pt;
+}
+.pdf-q-meta {
+  font-size: 8pt;
+  font-style: italic;
+  color: #64748b;
+}
+.pdf-q-type {
+  margin-left: auto;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 7.5pt;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+.pdf-q-text {
+  font-size: 10.5pt;
+  line-height: 1.6;
+}
+.pdf-diagrams {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8pt;
+  margin-top: 6pt;
+}
+.pdf-diagrams img {
+  max-height: 46mm;
+  max-width: 110mm;
+  object-fit: contain;
+}
+
+/* --- options --- */
+.pdf-options {
+  display: grid;
+  gap: 2.5pt 16pt;
+  margin-top: 6pt;
+  font-size: 10.5pt;
+}
+.pdf-options[data-cols="2"] {
+  grid-template-columns: 1fr 1fr;
+}
+.pdf-option {
+  display: flex;
+  gap: 5pt;
+  break-inside: avoid;
+}
+.pdf-option-key {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 9.5pt;
+  line-height: 1.7;
+  width: 16pt;
+  flex-shrink: 0;
+}
+.pdf-option-text {
+  min-width: 0;
+}
+.pdf-numerical {
+  margin-top: 6pt;
+  font-size: 10pt;
+  color: #475569;
+}
+
+/* --- answer + solution blocks (solutions document) --- */
+.pdf-answer {
+  margin-top: 6pt;
+  font-size: 10.5pt;
+}
+.pdf-badge {
+  margin-top: 5pt;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 7.5pt;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+.pdf-solution {
+  margin-top: 5pt;
+  border-left: 2pt solid #cbd5e1;
+  padding: 1pt 0 1pt 9pt;
+  font-size: 10pt;
+  line-height: 1.6;
+  color: #1e293b;
+}
+.pdf-muted {
+  color: #64748b;
+}
+
+/* --- answer key + footer --- */
+.pdf-key-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7pt 18pt;
+  font-size: 10pt;
+}
+.pdf-key-cell {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 0.5pt dotted #cbd5e1;
+  padding-bottom: 2pt;
+}
+.pdf-endnote {
+  margin-top: 14pt;
+  text-align: center;
+  font-size: 8.5pt;
+  color: #64748b;
+}
+
+/* ------------------------------------------------------------ printing */
+@media print {
+  @page {
+    size: A4;
+    margin: 15mm 14mm 16mm;
+  }
+  html,
+  body {
+    background: #fff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  body.printing-doc > *:not(.print-root) {
+    display: none !important;
+  }
+  body.printing-doc .print-root {
+    display: block !important;
+    background: #fff;
+    color: #111827;
+  }
+  body.printing-doc .print-root .pdf-page {
+    width: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+  }
+  [data-pdf-block] {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .pdf-q,
+  .pdf-option {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .print-break-avoid {
+    break-inside: avoid;
+  }
+}
+
+/* -------------------------------------------------------- misc utilities */
+.scrollbar-thin {
+  scrollbar-width: thin;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+input[type="checkbox"] {
+  accent-color: var(--primary);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
