@@ -375,6 +375,8 @@ npm test           # typecheck + engine tests + render tests
 | Command | What it proves |
 | --- | --- |
 | `npm run test:engine` | The markup transforms and the engine helpers: chapter-name tolerance, unicode maths, superscripts, backticked LaTeX, undelimited `\begin{aligned}` blocks, difficulty handling. Pure string checks, no DOM. |
-| `npm run test:render` | The same text pushed through the real `MathText` component and inspected as HTML: no KaTeX parse error, no raw `\begin{`, no stray backtick / asterisk / `$`, no broken image, emphasis and italics kept. `tsconfig.render.json` exists only to give this script the `react-jsx` transform the app gets from Next. |
+| `npm run test:render` | The same text pushed through the real `MathText` component and inspected as HTML: no KaTeX parse error, no raw `\begin{`, no stray backtick / asterisk / `$`, no broken image, emphasis and italics kept — **and maths actually typeset** (`class="katex"`, never the raw-TeX fallback). Also renders every one of the 56 LaTeX commands that appear in the question bank. `tsconfig.render.json` exists only to give this script the `react-jsx` transform the app gets from Next. |
+
+> **Macro rule:** `KATEX_MACROS` in `components/math-text.tsx` may only alias commands KaTeX does not already have, and never to themselves. `"\\vec": "\\vec"` costs nothing at build time and silently breaks every vector formula in the bank — KaTeX throws *"too many expansions"* and `MathText` falls back to showing the raw TeX.
 
 Anything a regression here would show as literal LaTeX on screen is worth a case in these two files.

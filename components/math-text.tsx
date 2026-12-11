@@ -24,6 +24,15 @@ export function sanitizeForDisplay(input: string): string {
   return (input ?? "").replace(HTML_IMAGE_RE, "").replace(MARKDOWN_IMAGE_RE, "").replace(INCLUDEGRAPHICS_RE, "");
 }
 
+/**
+ * Aliases KaTeX needs on top of its own command set. Keep this list minimal and
+ * never point a command at itself.
+ */
+const KATEX_MACROS: Record<string, string> = {
+  // siunitx-style unit groups in imported chemistry/physics text.
+  "\\pu": "\\mathrm",
+};
+
 function renderTex(tex: string, display: boolean): string {
   const key = `${display ? "D" : "I"}:${tex}`;
   const cached = cache.get(key);
@@ -36,17 +45,31 @@ function renderTex(tex: string, display: boolean): string {
       strict: false,
       trust: false,
       output: "html",
-      macros: {
-        "\\vec": "\\vec",
-        "\\pu": "\\mathrm",
-      },
+      // Only aliases that KaTeX does not already have. A macro whose body is its
+      // own name (as `\vec` once was here) expands forever: KaTeX throws "Too
+      // many expansions", every formula containing it fell back to raw TeX, and
+      // students saw `\vec{A}` in monospace instead of a vector.
+      macros: KATEX_MACROS,
     });
     // With throwOnError off, KaTeX prints its own parser message in red where the
     // formula should be. Reading "KaTeX parse error" inside a worked solution looks
     // like the site is broken, so fall back to the source text instead.
     if (html.includes("katex-error")) html = `<code>${escapeHtml(tex)}</code>`;
   } catch {
-    html = `<code>${escapeHtml(tex)}</code>`;
+    // A macro list is the usual suspect when a formula that KaTeX supports still
+    // fails, so try once more with the plain command set before giving up.
+    try {
+      html = katex.renderToString(tex, {
+        displayMode: display,
+        throwOnError: false,
+        strict: false,
+        trust: false,
+        output: "html",
+      });
+      if (html.includes("katex-error")) html = `<code>${escapeHtml(tex)}</code>`;
+    } catch {
+      html = `<code>${escapeHtml(tex)}</code>`;
+    }
   }
   cache.set(key, html);
   return html;
