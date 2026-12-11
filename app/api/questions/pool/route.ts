@@ -22,7 +22,7 @@ export const maxDuration = 30;
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const keys = (url.searchParams.get("keys") ?? "")
-    .split("\n")
+    .split(/[\n,]/)
     .map((key) => key.trim())
     .filter(Boolean);
   return respond(keys);
@@ -85,9 +85,12 @@ async function respond(rawKeys: string[]): Promise<NextResponse> {
       concept_cluster: String(row.concept_cluster ?? ""),
     }));
 
-  return NextResponse.json({
-    pool,
-    total: rows.length,
-    excluded: rows.length - pool.length,
-  });
+  return NextResponse.json(
+    {
+      pool,
+      total: rows.length,
+      excluded: rows.length - pool.length,
+    },
+    { headers: { "Cache-Control": "no-store, max-age=0, must-revalidate" } },
+  );
 }

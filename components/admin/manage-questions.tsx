@@ -43,6 +43,12 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
   const [deleteTarget, setDeleteTarget] = useState<Question | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  /** Every write to the bank invalidates the Text quality audit next to this panel. */
+  function notifyBankChanged() {
+    onChanged();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("questions:changed"));
+  }
   const [savingDifficulty, setSavingDifficulty] = useState<string | null>(null);
 
   const [importOpen, setImportOpen] = useState(false);
@@ -90,7 +96,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
       setToast(`Deleted ${deleteTarget.id}`);
       setDeleteTarget(null);
       await load();
-      onChanged();
+      notifyBankChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Delete failed.");
     } finally {
@@ -231,7 +237,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
       setImportFile(null);
       setShowImportText(false);
       await load();
-      onChanged();
+      notifyBankChanged();
     } catch (e) {
       const err = e as Error & { errors?: { index: number; message: string }[] };
       setImportMessage(
@@ -424,7 +430,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
         onSaved={async (message) => {
           setToast(message);
           await load();
-          onChanged();
+          notifyBankChanged();
         }}
       />
 
