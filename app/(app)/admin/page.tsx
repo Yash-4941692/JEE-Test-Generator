@@ -4,19 +4,13 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { fetchChapterCounts } from "@/lib/data";
-import { supabaseBrowser } from "@/lib/supabase/client";
 import { ALL_CHAPTERS } from "@/lib/syllabus";
 import { Icon } from "@/components/icons";
-import { Notice, SectionHeader, Spinner, Stat, Tabs } from "@/components/ui";
-import { ExtractWorkspace } from "@/components/admin/extract-workspace";
+import { Notice, SectionHeader, Spinner, Stat } from "@/components/ui";
 import { ManageQuestions } from "@/components/admin/manage-questions";
-
-type Tab = "extract" | "manage";
 
 export default function AdminPage() {
   const { user, profile, isAdmin, loading, claimAdmin, refreshProfile } = useAuth();
-  const [tab, setTab] = useState<Tab>("extract");
-  const [health, setHealth] = useState<{ geminiConfigured: boolean; model: string; unreachable?: boolean } | null>(null);
   const [stats, setStats] = useState<{ total: number; chapters: number } | null>(null);
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
@@ -36,22 +30,6 @@ export default function AdminPage() {
   useEffect(() => {
     if (!isAdmin) return;
     void refreshStats();
-    (async () => {
-      try {
-        const sb = supabaseBrowser();
-        const { data } = await sb.auth.getSession();
-        const token = data.session?.access_token;
-        if (!token) return;
-        const res = await fetch("/api/admin/health", { headers: { Authorization: `Bearer ${token}` } });
-        if (res.ok) {
-          setHealth(await res.json());
-        } else {
-          setHealth({ geminiConfigured: false, model: "unreachable", unreachable: true });
-        }
-      } catch {
-        setHealth({ geminiConfigured: false, model: "unreachable", unreachable: true });
-      }
-    })();
   }, [isAdmin, refreshStats]);
 
   async function handleClaim() {
@@ -98,8 +76,8 @@ export default function AdminPage() {
           </span>
           <h1 className="mt-3 text-xl font-bold">You are not an administrator</h1>
           <p className="mt-1.5 text-sm muted">
-            Signed in as <strong>{profile?.email ?? user.email}</strong>. Admin tools (PDF extraction,
-            publishing, uploads) are restricted by Row-Level Security.
+            Signed in as <strong>{profile?.email ?? user.email}</strong>. Admin tools (publishing and
+            uploads) are restricted by Row-Level Security.
           </p>
 
           <div className="mt-4 rounded-xl border px-4 py-3 text-left text-xs" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}>
@@ -139,59 +117,30 @@ export default function AdminPage() {
             <span className="badge badge-primary">administrator</span>
           </h1>
           <p className="mt-1 text-sm muted">
-            Extract authentic PYQs from chapter PDFs, attach original diagrams and publish to the shared
-            question bank.
+            Questions enter the shared bank two ways only: a validated Bulk JSON file, or manual entry. Both
+            paths require an official NTA chapter and the printed answer key.
           </p>
         </div>
-        <Tabs<Tab>
-          tabs={[
-            { id: "extract", label: "Upload & Extract", icon: "upload" },
-            { id: "manage", label: "Manage Questions", icon: "database" },
-          ]}
-          value={tab}
-          onChange={setTab}
-        />
+        <span className="badge badge-primary">
+          <Icon name="shield" size={11} /> Bulk JSON · Manual entry
+        </span>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
         <Stat label="Published PYQs" value={stats ? stats.total.toLocaleString("en-IN") : "—"} hint="Visible to all students" icon="database" tone="brand" />
         <Stat label="Chapters unlocked" value={stats ? `${stats.chapters} / ${ALL_CHAPTERS.length}` : "—"} hint="Chapters with at least one PYQ" icon="book" />
-        <Stat
-          label="Gemini extraction"
-          value={health ? (health.geminiConfigured ? "Ready" : health.unreachable ? "Server offline" : "Key missing") : "…"}
-          hint={health ? (health.unreachable ? "Server cannot reach Supabase/Gemini" : `Model ${health.model}`) : "Checking server configuration"}
-          icon="sparkles"
-          tone={health?.geminiConfigured ? "success" : "warn"}
-        />
+        <Stat label="Import routes" value="2" hint="Bulk JSON · manual entry" icon="upload" tone="success" />
       </div>
 
-      {health && health.unreachable && (
-        <Notice tone="warn" icon="alert" title="Server-side extraction is unavailable in this environment">
-          The app server cannot reach Supabase/Gemini from here. Deploy to a host with outbound network
-          access (Vercel, Railway, your laptop) to use PDF extraction. Manual add, editing and bulk JSON
-          import still work — they run through your browser session.
-        </Notice>
-      )}
-      {health && !health.unreachable && !health.geminiConfigured && (
-        <Notice tone="warn" icon="alert" title="GEMINI_API_KEY is not configured">
-          Add <code>GEMINI_API_KEY=…</code> to <code>.env.local</code> (server-side only) and restart the
-          server. Until then, PDF extraction will return a configuration error — manual entry and bulk JSON
-          import still work.
-        </Notice>
-      )}
-
-      {tab === "extract" ? (
-        <ExtractWorkspace onPublished={refreshStats} />
-      ) : (
-        <ManageQuestions onChanged={refreshStats} />
-      )}
+      <ManageQuestions onChanged={refreshStats} />
 
       <div className="card p-4 text-[11px] leading-relaxed muted">
         <p className="font-semibold" style={{ color: "var(--fg)" }}>Authenticity policy</p>
         <p className="mt-1">
           Never publish a question that is not printed in an official paper. Missing figures are flagged as
-          <code> missing_original</code> and are never replaced with AI-drawn illustrations. Extraction is
-          performed server-side; <code>GEMINI_API_KEY</code> is never exposed to the browser.
+          <code> missing_original</code> and are never replaced with AI-drawn illustrations. AI is used only on
+          the student side, to write worked solutions on request — each one is verified against the printed
+          answer key before a student can read it.
         </p>
       </div>
     </div>

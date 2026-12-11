@@ -181,8 +181,8 @@ export default function DashboardPage() {
             {[
               {
                 n: 1,
-                title: "Admin uploads a chapter PDF",
-                body: "Gemini extracts every question verbatim; diagrams are cropped from the original PDF.",
+                title: "Questions enter the bank",
+                body: "Each one is imported verbatim with its official answer key and tagged to an NTA chapter.",
               },
               {
                 n: 2,

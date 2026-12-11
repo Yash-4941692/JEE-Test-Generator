@@ -231,7 +231,7 @@ export default function AnalyticsPage() {
             />
             {filteredClusters.length === 0 ? (
               <p className="text-sm muted">
-                No concept clusters have been tagged yet. Clusters are assigned during PDF extraction.
+                No concept clusters have been tagged yet. Clusters are assigned while a question is being imported.
               </p>
             ) : (
               <div className="space-y-2">

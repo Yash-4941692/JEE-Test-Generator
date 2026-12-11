@@ -5,7 +5,7 @@ import { canonicalChapter } from "./syllabus";
 import { makeQuestionId } from "./question-id";
 import { SUBJECTS, type Session, type Subject } from "./types";
 import { normalizeQuestionType } from "./question-type";
-import type { ExtractedQuestion, ExtractionDiagnostics, PublishError, PublishResult, SolutionResult } from "./admin-types";
+import type { PublishError, PublishResult } from "./admin-types";
 import type { SolutionStatus } from "./types";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -30,79 +30,6 @@ async function authHeader(): Promise<Record<string, string>> {
   const token = data.session?.access_token;
   if (!token) throw new Error("Your session expired. Please sign in again.");
   return { Authorization: `Bearer ${token}` };
-}
-
-export async function extractPdf(form: FormData): Promise<{
-  questions: ExtractedQuestion[];
-  warnings: string[];
-  model: string;
-  count: number;
-  diagnostics?: ExtractionDiagnostics;
-}> {
-  const headers = await authHeader();
-  let res: Response;
-  try {
-    res = await fetchWithRetry("/api/admin/extract-pdf", { method: "POST", headers, body: form });
-  } catch {
-    throw new Error(
-      "The extraction API is unreachable from this environment. Server-side extraction needs outbound access to Supabase and Gemini — deploy the app or run it with network access. Manual entry and bulk JSON import still work.",
-    );
-  }
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof json.error === "string" ? json.error : `Extraction failed (${res.status})`);
-  return json;
-}
-
-/**
- * Formatting agent: repairs LaTeX, spacing and OCR artefacts without changing any content.
- * The server refuses any rewrite whose digits differ from the original.
- */
-export async function polishQuestions(
-  questions: Array<{
-    id: string;
-    type: "MCQ" | "NUMERICAL";
-    statement_latex: string;
-    options_json?: Record<string, string>;
-    correct_answer?: string;
-  }>,
-): Promise<{
-  items: Array<{ id: string; changed: boolean; statement_latex: string; options_json: Record<string, string>; notes: string }>;
-  count: number;
-  model: string;
-  warnings: string[];
-}> {
-  const headers = await authHeader();
-  const res = await fetchWithRetry("/api/admin/polish", {
-    method: "POST",
-    headers: { ...headers, "content-type": "application/json" },
-    body: JSON.stringify({ questions }),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof json.error === "string" ? json.error : `Formatting failed (${res.status})`);
-  return json;
-}
-
-/**
- * Writes one AI solution per question and cross-checks its final answer with the
- * printed answer key. The server never publishes: it returns a verdict per question.
- */
-export async function generateSolutions(
-  questions: Array<Record<string, unknown>>,
-): Promise<{ results: SolutionResult[]; counts: { verified: number; mismatches: number; unverified: number; total: number } }> {
-  const headers = await authHeader();
-  let res: Response;
-  try {
-    res = await fetchWithRetry("/api/admin/solutions", {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ questions }),
-    });
-  } catch {
-    throw new Error("The solution service is unreachable from this environment. Deploy the app or retry.");
-  }
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof json.error === "string" ? json.error : `Solution generation failed (${res.status})`);
-  return json;
 }
 
 /**
@@ -236,4 +163,43 @@ export async function uploadDiagram(blob: Blob, path: string): Promise<string> {
   if (error) throw new Error(`Diagram upload failed: ${error.message}`);
   const { data } = sb.storage.from("question-diagrams").getPublicUrl(path);
   return data.publicUrl;
+}
+
+export type AiSolutionItem = {
+  id: string;
+  status: "cached" | "ai_verified" | "ai_unverified" | "unavailable";
+  solution_latex: string;
+  note?: string;
+};
+
+/**
+ * Ask the server for the worked solution of one question (see /api/solutions).
+ * The server writes it, proves it against the printed answer key and caches it,
+ * so the second student gets the same text instantly.
+ */
+export async function requestSolutions(
+  ids: string[],
+): Promise<{ items: AiSolutionItem[]; error?: string; retryable?: boolean }> {
+  const headers = await authHeader();
+  const res = await fetchWithRetry("/api/solutions", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+
+  const json = (await res.json().catch(() => ({}))) as {
+    items?: AiSolutionItem[];
+    error?: string;
+    retryable?: boolean;
+  };
+  const items = Array.isArray(json.items) ? json.items : [];
+
+  if (!res.ok) {
+    return {
+      items,
+      error: typeof json.error === "string" ? json.error : "The solution service could not be reached.",
+      retryable: json.retryable ?? (res.status === 502 || res.status === 503),
+    };
+  }
+  return { items };
 }

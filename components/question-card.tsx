@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { MathText } from "./math-text";
+import { AiSolution } from "./ai-solution";
 import { Icon } from "./icons";
 import { cn } from "@/lib/utils";
 import type { Question, QuestionResult } from "@/lib/types";
@@ -181,7 +182,9 @@ export function QuestionCard({
               {question.solution_latex ? (
                 <MathText text={question.solution_latex} as="div" />
               ) : (
-                <p className="text-xs muted">The original source did not include a worked solution for this question.</p>
+                // No printed solution in the source: write one on demand, verified
+                // against the official answer key before it is shown.
+                <AiSolution questionId={question.id} officialAnswer={question.correct_answer} />
               )}
             </div>
           )}

@@ -336,8 +336,8 @@ export default function GeneratePage() {
               <Icon name="shield" size={13} /> Authenticity guarantee
             </p>
             <p className="mt-1 text-[11px] leading-relaxed muted">
-              Questions are extracted verbatim from official chapter PDFs. If an original diagram could
-              not be recovered, the question is flagged instead of being illustrated.
+              Questions are transcribed verbatim from official papers. If an original diagram could not
+              be recovered, the question is flagged instead of being illustrated.
             </p>
           </div>
         </aside>

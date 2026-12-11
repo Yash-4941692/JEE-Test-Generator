@@ -20,7 +20,7 @@ const FEATURES: { icon: IconName; title: string; body: string }[] = [
   {
     icon: "database",
     title: "Only authentic PYQs",
-    body: "Questions come from chapter PDFs uploaded by the admin and extracted verbatim. No AI-generated questions, ever. Missing diagrams are flagged, not invented.",
+    body: "Every question is transcribed verbatim from an official paper and imported through a validated pipeline. No AI-generated questions, ever. Missing diagrams are flagged, not invented.",
   },
   {
     icon: "chart",

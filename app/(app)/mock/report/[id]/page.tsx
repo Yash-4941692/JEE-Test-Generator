@@ -280,7 +280,6 @@ export default function MockReportPage() {
                 showAnswer
                 result={result}
                 selectedAnswer={result.selected_answer}
-                defaultSolutionOpen={result.status === "incorrect"}
               />
             );
           })}
