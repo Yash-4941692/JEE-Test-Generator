@@ -37,6 +37,7 @@ export function QuestionCard({
   selectedAnswer,
   defaultSolutionOpen = false,
   compact = false,
+  accent,
 }: {
   question: Question;
   index: number;
@@ -45,13 +46,19 @@ export function QuestionCard({
   selectedAnswer?: string | null;
   defaultSolutionOpen?: boolean;
   compact?: boolean;
+  /** Left rule in the section's colour, so a card still shows which section it belongs to. */
+  accent?: string;
 }) {
   const [solutionOpen, setSolutionOpen] = useState(defaultSolutionOpen);
   const chosen = result?.selected_answer ?? selectedAnswer ?? null;
   const isMcq = question.type === "MCQ";
 
   return (
-    <article className={cn("card p-4 sm:p-5", compact && "p-3.5")} id={`q-${question.id}`}>
+    <article
+      className={cn("card p-4 sm:p-5", compact && "p-3.5")}
+      id={`q-${question.id}`}
+      style={accent ? { borderLeftWidth: 3, borderLeftColor: accent } : undefined}
+    >
       <div className="flex flex-wrap items-center gap-1.5">
         <span
           className="grid h-6 min-w-6 place-items-center rounded-md px-1.5 text-xs font-bold tabular"

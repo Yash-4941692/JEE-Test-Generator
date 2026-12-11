@@ -22,6 +22,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import katex from "katex";
 import { MathText } from "../components/math-text";
 import { YearFilter } from "../components/year-filter";
+import { PaperSectionHeader, SectionNav } from "../components/paper-section";
+import { paperSections } from "../lib/sections";
 
 type Case = {
   name: string;
@@ -266,6 +268,33 @@ const pickerEmpty = renderToStaticMarkup(
   React.createElement(YearFilter, { options: [], selected: null, onChange: () => {} }),
 );
 check("an empty bank says so instead of showing nothing", pickerEmpty.includes("no year to choose from"), pickerEmpty);
+
+// ---------------------------------------------------------------------------
+// Paper sections: the point of the feature is that the three sections do not
+// look alike, so the colour that distinguishes them is part of what is tested.
+// ---------------------------------------------------------------------------
+const sectioned = paperSections([
+  { subject: "Physics" as const },
+  { subject: "Physics" as const },
+  { subject: "Chemistry" as const },
+  { subject: "Mathematics" as const },
+]);
+const physicsHead = renderToStaticMarkup(React.createElement(PaperSectionHeader, { section: sectioned[0] }));
+const chemistryHead = renderToStaticMarkup(React.createElement(PaperSectionHeader, { section: sectioned[1] }));
+check("the section band names its letter", physicsHead.includes("Section A"), physicsHead.slice(0, 200));
+check("the section band names its subject", physicsHead.includes("Physics"), physicsHead.slice(0, 200));
+check("the section band counts its questions and marks", physicsHead.includes("2 questions") && physicsHead.includes("8 marks"), physicsHead.slice(0, 300));
+check("the section band states its range", physicsHead.includes("Q1–Q2"), physicsHead.slice(0, 300));
+check(
+  "Physics and Chemistry sections are not the same colour",
+  physicsHead.includes("#4f46e5") && chemistryHead.includes("#0d9488"),
+  `${physicsHead.includes("#4f46e5")} / ${chemistryHead.includes("#0d9488")}`,
+);
+check("the anchor target exists for jumping", physicsHead.includes('id="section-A"'), physicsHead.slice(0, 200));
+
+const nav = renderToStaticMarkup(React.createElement(SectionNav, { sections: sectioned }));
+check("the jump bar links every section", ["#section-A", "#section-B", "#section-C"].every((href) => nav.includes(href)), nav);
+check("a one-section paper has no jump bar", renderToStaticMarkup(React.createElement(SectionNav, { sections: sectioned.slice(0, 1) })) === "");
 
 if (failures) {
   console.log(`\n${failures} RENDER TEST(S) FAILED`);

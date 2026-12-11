@@ -11,6 +11,8 @@ import { formatDate, formatDateTime } from "@/lib/utils";
 import { Icon } from "@/components/icons";
 import { EmptyState, Notice, Spinner, ConfirmModal } from "@/components/ui";
 import { QuestionCard } from "@/components/question-card";
+import { PaperSectionHeader, SectionNav } from "@/components/paper-section";
+import { paperSections, SUBJECT_ACCENT } from "@/lib/sections";
 import { PaperPdfDocs } from "@/components/pdf/pdf-docs";
 
 type ExportKind = "questions" | "key" | "solutions";
@@ -88,6 +90,7 @@ export default function PaperPage() {
   };
 
   const marks = questions.length * 4;
+  const sections = paperSections(questions);
   async function handleExport(kind: ExportKind) {
     setExportError(null);
     setExporting(kind);
@@ -187,15 +190,33 @@ export default function PaperPage() {
         <p className="font-semibold" style={{ color: "var(--fg)" }}>Exam instructions</p>
         <ul className="mt-1.5 list-inside list-disc space-y-0.5">
           <li>{questions.length} questions · {marks} marks · each question carries 4 marks.</li>
+          <li>
+            The paper is split into {sections.length} section{sections.length === 1 ? "" : "s"} —{" "}
+            {sections.map((section) => `Section ${section.letter} ${section.subject} (${section.items.length})`).join(", ")}.
+            Numbering runs straight through the paper.
+          </li>
           <li>Marking scheme: {MARKING[marking].description}</li>
           <li>All questions are verbatim previous-year questions from the chapters you selected. Source year, date and shift are kept hidden so you can attempt the paper blind.</li>
           <li>Use the PDF exports for a printable exam layout (no question is split across pages).</li>
         </ul>
       </div>
 
-      <div className="space-y-3">
-        {questions.map((q, i) => (
-          <QuestionCard key={q.id} question={q} index={i + 1} showAnswer={false} />
+      <SectionNav sections={sections} />
+
+      <div className="space-y-7">
+        {sections.map((section) => (
+          <section key={section.letter} className="space-y-3">
+            <PaperSectionHeader section={section} />
+            {section.items.map((q, i) => (
+              <QuestionCard
+                key={q.id}
+                question={q}
+                index={section.firstNumber + i}
+                showAnswer={false}
+                accent={SUBJECT_ACCENT[section.subject]?.color}
+              />
+            ))}
+          </section>
         ))}
       </div>
 
