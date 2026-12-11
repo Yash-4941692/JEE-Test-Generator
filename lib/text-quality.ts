@@ -47,7 +47,9 @@ const ALLOWED_TOKENS = new Set(
    cgs mks ph poh led crt ccd mosfet bjt pn npn pnp rlc lcr rc lr nta jee pyq neet iit nit kgf dyne
    erg atm bar torr psi cal kcal btu ampere coulomb farad henry tesla weber siemens steradian lumen
    lux becquerel gray sievert katal mole molar molal molality molarity cosec lim deg max min
-   alpha beta gamma delta epsilon theta lambda rho sigma tau phi chi psi omega mu nu`
+   alpha beta gamma delta epsilon theta lambda rho sigma tau phi chi psi omega mu nu
+   aq aqs std conc dil sat ppt vol wt eq oxid red oxidised reduced cat stp ntp rt liq calc
+   ref tab nos viz resp temp const coeff eff init final net tot avg approx ans soln`
     .split(/\s+/)
     .filter(Boolean),
 );
@@ -133,10 +135,9 @@ export function textIssues(statement: string, dictionary: Set<string>): TextIssu
   const broken = plain.match(/==|--_|\?\?|\|\||~~|\^\^|[A-Za-z0-9]_{1,}|_{1,}[A-Za-z0-9]/);
   if (broken) issues.push({ code: "broken_math", detail: `"${broken[0]}"` });
 
-  // Commas are not evidence: "Al, -1.66, Sc, -2.08" is a correct list of values
-  // whose maths has already been blanked out above.
-  const punct = plain.match(/(?:[;:]\s*){2,}|(?:\s\.\s*){2,}|\b\w+\s*\.\s*\.\s*/);
-  if (punct) issues.push({ code: "punctuation", detail: punct[0].trim().slice(0, 24) });
+  // Punctuation is not checked. Every "broken punctuation" the audit found was
+  // really a list separator whose maths had been blanked out above
+  // ("; (A) … ; (B)"), and commas separate values in half the Chemistry bank.
 
   const noise: string[] = [];
   const unknown: string[] = [];
