@@ -86,40 +86,41 @@ export function countMap(counts: ChapterCount[]): Map<string, ChapterCount> {
   return map;
 }
 
+/**
+ * Questions a paper may be drawn from.
+ *
+ * The readability check needs the statement text, which is why this is one
+ * request to the server rather than a table read: the dictionary that decides
+ * whether a statement is English lives there. Rows that fail are counted in
+ * `excluded` and never reach the generator, so a question whose text was
+ * destroyed by a PDF scan cannot end up in front of a student.
+ */
 export async function fetchQuestionPool(selectedKeys: string[]): Promise<PoolQuestion[]> {
   if (!selectedKeys.length) return [];
-  const bySubject = new Map<Subject, Set<string>>();
-  for (const key of selectedKeys) {
-    const [subject, ...rest] = key.split("::");
-    const chapter = rest.join("::");
-    if (!subject || !chapter) continue;
-    if (!bySubject.has(subject as Subject)) bySubject.set(subject as Subject, new Set());
-    bySubject.get(subject as Subject)!.add(chapter);
+  const response = await fetch("/api/questions/pool", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ keys: selectedKeys }),
+  });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(payload?.error ?? "Could not load the question pool.");
   }
-  if (!bySubject.size) return [];
+  const payload = (await response.json()) as { pool?: PoolQuestion[] };
+  return payload.pool ?? [];
+}
 
-  const chapterNames = [...new Set([...bySubject.values()].flatMap((set) => [...set]))];
-  const rows = await pageAll<Record<string, unknown>>((from, to) =>
-    client()
-      .from("questions")
-      .select("id,subject,chapter,type,difficulty,year,session,concept_cluster")
-      .in("subject", [...bySubject.keys()])
-      .in("chapter", chapterNames)
-      .range(from, to),
-  );
-
-  return rows
-    .filter((r) => bySubject.get(r.subject as Subject)?.has(String(r.chapter)))
-    .map((r) => ({
-      id: String(r.id),
-      subject: r.subject as Subject,
-      chapter: String(r.chapter),
-      type: r.type as PoolQuestion["type"],
-      difficulty: r.difficulty as PoolQuestion["difficulty"],
-      year: Number(r.year),
-      session: r.session as PoolQuestion["session"],
-      concept_cluster: String(r.concept_cluster ?? ""),
-    }));
+/** How many questions in this scope are unreadable and therefore excluded. */
+export async function fetchExcludedCount(selectedKeys: string[]): Promise<number> {
+  if (!selectedKeys.length) return 0;
+  const response = await fetch("/api/questions/pool", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ keys: selectedKeys }),
+  });
+  if (!response.ok) return 0;
+  const payload = (await response.json()) as { excluded?: number };
+  return payload.excluded ?? 0;
 }
 
 /**

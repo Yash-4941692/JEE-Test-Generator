@@ -163,6 +163,37 @@ before anything is sent, so a chapter-sized file never has to be copied through 
 required fields, chapter names and error messages — is in **[docs/BULK-JSON.md](docs/BULK-JSON.md)**,
 with the official chapter list in **[docs/CHAPTERS.md](docs/CHAPTERS.md)**.
 
+### 6.0c Text quality — what the PDFs did to the text
+
+Some source PDFs are two-column scans with a watermark printed over the questions. Their text layer
+comes out with the exam banner baked in (`JEEMain 2024 (Online) 4th April Evening Shift`), with
+watermark fragments dropped between words (`passes over ae i a light pulley`, `the paeiae horizontal
+level`) and with punctuation wrecked (`distance__-s cm`). A reader cannot repair that by looking
+harder: the words were never in the extraction.
+
+So the text is checked, twice, and the same rules are used both times (`lib/text-quality.ts`, with the
+dictionary in `lib/data/words.txt`):
+
+- **At publish** — the bulk importer refuses a row and names what it found
+  (`Statement looks corrupted (words that are not English (paeiae) · OCR noise (eee))`). Nothing that
+  fails this can enter the bank.
+- **At draw** — the pool a paper or mock is built from is assembled server-side (`/api/questions/pool`)
+  and excludes every statement that fails, so an already-imported damaged question cannot reach a
+  student either. The mock setup shows the reduced availability honestly instead of promising questions
+  it cannot deliver.
+
+The checks are exact where they can be — an exam banner is a banner, `==` is not physics, `eee` is not
+a word, `___` is a legitimate answer blank — and conservative where they cannot: only lower-case
+non-words count, because a capitalised token is a name or unit (`Joule`, `Bohr`) far more often than
+dust. Wrongly hiding a good question would be worse than showing a doubtful one, so a single dodgy word
+is enough to block, and the Admin Panel lists every blocked question with the exact reason so it can be
+fixed rather than guessed at.
+
+**Admin Panel → Text quality** shows the bank as the generator sees it: readable, blocked, which
+chapters the damage is concentrated in, and the offending statements with the banner stripped (the
+usual repair) next to the original. Editing a statement in the bank removes it from the list as soon as
+it passes.
+
 ### 6.1 AI worked solutions (student side)
 
 Questions are never AI-written; **solutions may be**. A student sees the step-by-step solution only after
@@ -302,7 +333,7 @@ Bucket `question-diagrams`: public read, 5 MB limit, `image/webp|png|jpeg`; inse
 
 **Feedback inbox** at the top of the panel: every report anyone sent, newest first, with the report kind, message, page, sender (or *Guest*), and five triage states — *New*, *On it*, *Done*, *Unresolved*, *Not required* — changed with one tap. **Open** is the default filter, so the first thing the owner sees is what still needs them; each state has its own count.
 
-Bulk JSON import with per-row validation, manual add/edit/delete, dedupe-by-ID publishing, diagram upload to Supabase Storage, question-bank search/filter/pagination, and **inline difficulty retagging** (Easy / Moderate / Hard) per row.
+**Text quality audit** of the whole bank (readable vs blocked, per chapter, with the reason for every blocked statement and the banner-stripped version alongside it), bulk JSON import with per-row validation — including a **refusal to publish text the PDF damaged** — manual add/edit/delete, dedupe-by-ID publishing, diagram upload to Supabase Storage, question-bank search/filter/pagination, and **inline difficulty retagging** (Easy / Moderate / Hard) per row.
 
 ---
 
