@@ -158,8 +158,9 @@ printed PDFs **never** show the year, session, date or shift.
 
 ### 6.0b Bulk JSON import
 
-Produce questions anywhere — a script, a spreadsheet, another model — then paste them into
-**Manage Questions → Bulk JSON import**. The full contract — exact `type` values,
+Produce questions anywhere — a script, a spreadsheet, another model — then drop the `.json` file (or
+paste it) into **Manage Questions → Bulk JSON import**. The file is read in the browser and previewed
+before anything is sent, so a chapter-sized file never has to be copied through the clipboard. The full contract — exact `type` values,
 required fields, chapter names and error messages — is in **[docs/BULK-JSON.md](docs/BULK-JSON.md)**,
 with the official chapter list in **[docs/CHAPTERS.md](docs/CHAPTERS.md)**.
 
