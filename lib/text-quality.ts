@@ -14,11 +14,12 @@
  * needs a dictionary: the fragments (`paeiae`, `cenenat`, `icra`, `nz`) are not
  * English words, while the real wording of a question almost always is, even
  * when it is technical ("frictionless", "calorimetry", "isothermal"). So the
- * rule is deliberately conservative — lower-case non-words only, because a
- * capitalised token is a name or a unit far more often than it is dust, and
- * wrongly hiding a good question is worse than showing a doubtful one. A
- * question that trips it can be read by the admin in the Text quality list and
- * kept by fixing the sentence.
+ * rule is deliberately conservative — lower-case non-words of five letters or
+ * fewer, because a capitalised token is a name or a unit far more often than it
+ * is dust, and technical vocabulary ("diborane") is legitimately missing from a
+ * general dictionary. Wrongly hiding a good question is worse than showing a
+ * doubtful one, so this is tuned to what OCR dust actually looks like; a
+ * question that trips it is visible in the Text quality list and can be fixed.
  *
  * This module is pure. The dictionary is passed in so the rules can be tested
  * against a known word set instead of a one-megabyte file.
@@ -56,6 +57,15 @@ const ALLOWED_TOKENS = new Set(
  * the dictionary contains dozens of obscure two-letter strings ("ae", "ge"), and
  * those are exactly what a watermark leaves behind between two real words.
  */
+/** Roman numerals and abbreviations are list markers, not words — they open
+ * half the "Match List I with List II" questions in Chemistry. */
+const LIST_MARKERS = new Set(
+  `i ii iii iv v vi vii viii ix x xi xii a b c d e f g h j k l m n o p q r s t u w
+   vs etc approx ans sol fig no nos eg ie resp`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
 const KNOWN_TWO_LETTER = new Set(
   `of in to is it at on by or as an be we he if no so up do go my us am me ox ax
    kg cm mm nm km ms ns hz pa ma dc ac si ph ev mv kv gw mw kw nw n n m m m s s`
@@ -123,7 +133,9 @@ export function textIssues(statement: string, dictionary: Set<string>): TextIssu
   const broken = plain.match(/==|--_|\?\?|\|\||~~|\^\^|[A-Za-z0-9]_{1,}|_{1,}[A-Za-z0-9]/);
   if (broken) issues.push({ code: "broken_math", detail: `"${broken[0]}"` });
 
-  const punct = plain.match(/(?:[;,:]\s*){2,}|(?:\s\.\s*){2,}|\b\w+\s*\.\s*\.\s*/);
+  // Commas are not evidence: "Al, -1.66, Sc, -2.08" is a correct list of values
+  // whose maths has already been blanked out above.
+  const punct = plain.match(/(?:[;:]\s*){2,}|(?:\s\.\s*){2,}|\b\w+\s*\.\s*\.\s*/);
   if (punct) issues.push({ code: "punctuation", detail: punct[0].trim().slice(0, 24) });
 
   const noise: string[] = [];
@@ -131,15 +143,20 @@ export function textIssues(statement: string, dictionary: Set<string>): TextIssu
   for (const token of words(plain)) {
     const lower = token.toLowerCase();
     if (lower.length < 2 || lower.length > 8) continue;
-    // Units and symbols are not English words and are not noise either.
-    if (ALLOWED_TOKENS.has(lower)) continue;
+    // Units, symbols and list markers are not English words and not noise either.
+    if (ALLOWED_TOKENS.has(lower) || LIST_MARKERS.has(lower)) continue;
+    // A capitalised token is a name, a unit or a sentence opening far more often
+    // than it is dust: "Joule", "Bohr", "III" and "Skg"-shaped fragments are not
+    // evidence, and "Caen" is rare enough to let pass.
+    if (token[0] !== token[0].toLowerCase()) continue;
     if (/^(.)\1{2,}$/.test(lower) || (lower.length <= 3 && !/[aeiouy]/.test(lower))) {
       noise.push(token);
       continue;
     }
-    // Capitalised words are names, units or a sentence opening far more often
-    // than they are dust; "Joule" and "Bohr" must not count against a question.
-    if (token[0] !== token[0].toLowerCase()) continue;
+    // Only short tokens are judged against the dictionary. Technical vocabulary
+    // ("diborane", "conductometric") is legitimately absent from it, and long
+    // words are where that vocabulary lives; OCR dust is short.
+    if (lower.length > 5) continue;
     if (lower.length === 2 ? KNOWN_TWO_LETTER.has(lower) : dictionary.has(lower)) continue;
     unknown.push(token);
   }
