@@ -19,6 +19,15 @@ export const maxDuration = 30;
  *
  * Nothing secret is exposed: `questions` is already public SELECT.
  */
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const keys = (url.searchParams.get("keys") ?? "")
+    .split("\n")
+    .map((key) => key.trim())
+    .filter(Boolean);
+  return respond(keys);
+}
+
 export async function POST(request: Request) {
   let keys: string[] = [];
   try {
@@ -28,6 +37,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
+  return respond(keys);
+}
+
+async function respond(rawKeys: string[]): Promise<NextResponse> {
+  const keys = rawKeys;
   const bySubject = new Map<string, Set<string>>();
   for (const key of keys) {
     const [subject, ...rest] = key.split("::");
