@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getServerUserSafe } from "@/lib/supabase/server";
 import { Icon } from "@/components/icons";
+import { BrandLockup } from "@/components/brand";
 import { LoginForm } from "./login-form";
 import { ThemeToggle } from "@/components/theme-provider";
 
@@ -19,11 +20,8 @@ export default async function LoginPage() {
           className="pointer-events-none absolute -left-20 top-24 h-96 w-96 rounded-full blur-3xl"
           style={{ background: "radial-gradient(circle, color-mix(in srgb, var(--primary) 30%, transparent), transparent 65%)" }}
         />
-        <Link href="/" className="flex items-center gap-2.5">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-brand-600 text-white">
-            <Icon name="layers" size={18} />
-          </span>
-          <span className="text-sm font-bold">JEE Main PYQ Platform</span>
+        <Link href="/">
+          <BrandLockup size={36} />
         </Link>
 
         <div className="relative max-w-md">
@@ -50,7 +48,7 @@ export default async function LoginPage() {
           </ul>
         </div>
 
-        <p className="text-xs muted">JEE Main Paper 1 · Physics, Chemistry, Mathematics</p>
+        <p className="text-xs muted">JEE Main · Physics, Chemistry, Mathematics</p>
       </div>
 
       <div className="flex flex-col p-6 sm:p-10">

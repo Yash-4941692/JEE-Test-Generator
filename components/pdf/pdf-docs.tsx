@@ -26,7 +26,7 @@ function DocHeader({
 }) {
   return (
     <header className="pdf-head">
-      <div className="pdf-head-kicker">JEE Main Paper 1 · Previous Year Questions</div>
+      <div className="pdf-head-kicker">FuxWithJEE · JEE Main Paper 1 · Previous Year Questions</div>
       <div className="pdf-head-row">
         <div>
           <h1 className="pdf-head-title">{title}</h1>

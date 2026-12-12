@@ -9,6 +9,7 @@ import { mergeGuestDataIntoCloud } from "@/lib/store";
 import { displayName, initials } from "@/lib/user-name";
 import { cn } from "@/lib/utils";
 import { Icon, type IconName } from "./icons";
+import { BrandLockup } from "./brand";
 import { ThemeToggle } from "./theme-provider";
 import { Modal, Notice, Spinner } from "./ui";
 
@@ -137,14 +138,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const sidebar = (
     <div className="flex h-full flex-col gap-4 p-4">
-      <Link href="/dashboard" className="flex items-center gap-2.5 px-1.5 py-1">
-        <span className="grid h-9 w-9 place-items-center rounded-xl bg-brand-600 text-white shadow-sm">
-          <Icon name="layers" size={18} />
-        </span>
-        <span className="leading-tight">
-          <span className="block text-sm font-bold">JEE Main PYQ</span>
-          <span className="block text-[11px] muted">Paper 1 · PCM</span>
-        </span>
+      <Link href="/dashboard" className="px-1.5 py-1">
+        <BrandLockup size={36} subtitle="JEE Main · PCM" />
       </Link>
 
       <nav className="flex flex-1 flex-col gap-1">

@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/icons";
+import { BrandLockup } from "@/components/brand";
 
 export const metadata: Metadata = {
   title: "Credits",
   description:
-    "Who built the JEE Main PYQ platform, what it is built on, and the terms under which third-party material is used.",
+    "Who built FuxWithJEE, what it is built on, and the terms under which third-party material is used.",
 };
 
 function Person({
@@ -102,14 +103,8 @@ export default function CreditsPage() {
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 py-8 sm:px-6 sm:py-12">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <Link href="/" className="flex items-center gap-2.5">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-brand-600 text-white shadow-sm">
-            <Icon name="layers" size={18} />
-          </span>
-          <span className="leading-tight">
-            <span className="block text-sm font-bold">JEE Main PYQ</span>
-            <span className="block text-[11px] muted">Paper 1 · PCM</span>
-          </span>
+        <Link href="/">
+          <BrandLockup size={36} subtitle="JEE Main · Physics · Chemistry · Mathematics" />
         </Link>
         <nav className="flex items-center gap-2">
           <Link href="/" className="btn btn-ghost btn-sm">
@@ -242,7 +237,7 @@ export default function CreditsPage() {
       </main>
 
       <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t pt-5 text-xs muted" style={{ borderColor: "var(--border)" }}>
-        <p>JEE Main Paper 1 · Physics, Chemistry, Mathematics</p>
+        <p>FuxWithJEE · JEE Main · Physics, Chemistry, Mathematics</p>
         <nav className="flex items-center gap-4">
           <Link href="/" className="link">Home</Link>
           <Link href="/feedback" className="link">Feedback</Link>
