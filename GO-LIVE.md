@@ -10,9 +10,10 @@
 | Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
 | GitHub repo | `Yash-4941692/JEE-Test-Generator` |
 
-> The production domain is **`fuxjee.vercel.app`**. The old `jeepyqs.vercel.app` is still attached and
-> answers with a permanent 301 to the new domain, so bookmarks and any link already shared keep working —
-> path included. Share `fuxjee.vercel.app` from now on.
+> The production domain is **`fuxjee.vercel.app`**, and it is the only one. The old `jeepyqs.vercel.app`
+> has been removed from the project and no longer resolves — nothing links to it any more, and Supabase's
+> site URL and redirect allow list were moved with it, so there is no half-retired domain left to confuse
+> a sign-in.
 
 Already done for you: project created, env vars (`NEXT_PUBLIC_SUPABASE_URL`,
 `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_MODEL`, empty `GEMINI_API_KEY` slot), production deploy,
