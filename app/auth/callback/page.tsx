@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
+import { describeAuthFailure, readAuthError, type AuthFailure } from "@/lib/auth-errors";
 import { Icon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
 
@@ -33,22 +34,10 @@ function FallbackShell() {
   );
 }
 
-function describe(e: unknown): string {
-  const message = e instanceof Error ? e.message : String(e ?? "");
-  const low = message.toLowerCase();
-  if (low.includes("code verifier") || low.includes("code challenge") || low.includes("flow state")) {
-    return "This sign-in link has already been used or was opened in a different browser. Please sign in again.";
-  }
-  if (low.includes("expired")) {
-    return "This sign-in link has expired. Please request a new one.";
-  }
-  return message || "Sign-in could not be completed.";
-}
-
 function CallbackInner() {
   const params = useSearchParams();
   const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<AuthFailure | null>(null);
   const handled = useRef(false);
 
   useEffect(() => {
@@ -69,10 +58,12 @@ function CallbackInner() {
       const type = params.get("type");
       const nextParam = params.get("next") ?? "/dashboard";
       const next = nextParam.startsWith("/") ? nextParam : "/dashboard";
-      const description = params.get("error_description") ?? params.get("error");
 
-      if (description) {
-        setError(decodeURIComponent(description.replace(/\+/g, " ")));
+      // Supabase reports OAuth failures in the query string on some flows and in
+      // the fragment on others; missing the fragment left the page spinning.
+      const reported = readAuthError(new URL(window.location.href));
+      if (reported) {
+        setFailure(describeAuthFailure(reported));
         return;
       }
 
@@ -98,14 +89,22 @@ function CallbackInner() {
         } else {
           const { data } = await sb.auth.getSession();
           if (!data.session) {
-            setError("No sign-in token was found in the link. Please request a new one.");
+            setFailure({
+              title: "Nothing to complete",
+              message:
+                "This page was opened without a sign-in token. Start again from the sign-in page — or, if a tab already finished the sign-in, go straight to the dashboard.",
+            });
             return;
           }
         }
 
         finish(next);
       } catch (e) {
-        if (!cancelled) setError(describe(e));
+        if (!cancelled) {
+          setFailure(
+            describeAuthFailure({ message: e instanceof Error ? e.message : String(e ?? "") }),
+          );
+        }
       }
     })();
 
@@ -114,14 +113,22 @@ function CallbackInner() {
     };
   }, [params, router]);
 
-  if (error) {
+  if (failure) {
     return (
       <Shell>
         <span className="grid h-10 w-10 place-items-center rounded-xl" style={{ backgroundColor: "var(--danger-soft)", color: "var(--danger)" }}>
           <Icon name="alert" size={20} />
         </span>
-        <h1 className="text-lg font-bold">Sign-in failed</h1>
-        <p className="max-w-sm text-center text-sm muted">{error}</p>
+        <h1 className="text-lg font-bold">{failure.title}</h1>
+        <p className="max-w-sm text-center text-sm muted">{failure.message}</p>
+        {failure.detail ? (
+          <p
+            className="max-w-sm break-words rounded-lg px-2.5 py-1.5 text-left text-[11px] leading-snug"
+            style={{ backgroundColor: "var(--surface-2)", color: "var(--muted)" }}
+          >
+            <code>{failure.detail}</code>
+          </p>
+        ) : null}
         <Link href="/login" className="btn btn-primary btn-sm">Try again</Link>
       </Shell>
     );

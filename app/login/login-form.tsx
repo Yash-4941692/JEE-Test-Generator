@@ -7,6 +7,7 @@ import { supabaseBrowser } from "@/lib/supabase/client";
 import { useAuth } from "@/lib/auth-context";
 import { Icon } from "@/components/icons";
 import { Notice, Spinner } from "@/components/ui";
+import { describeAuthFailure, readAuthError, type AuthFailure } from "@/lib/auth-errors";
 
 export function LoginForm() {
   const params = useSearchParams();
@@ -17,7 +18,15 @@ export function LoginForm() {
   const [loadingGoogle, setLoadingGoogle] = useState(false);
   const [loadingEmail, setLoadingEmail] = useState(false);
   const [emailSent, setEmailSent] = useState(false);
-  const [error, setError] = useState<string | null>(params.get("error") ? "Sign-in could not be completed. Please try again." : null);
+  const [error, setError] = useState<AuthFailure | null>(null);
+
+  // A failure can arrive either in the query string or in the fragment, and the
+  // reason matters: "you cancelled at Google" and "this address is not allowed"
+  // need different actions from the person reading it.
+  useEffect(() => {
+    const reported = readAuthError(new URL(window.location.href));
+    if (reported) setError(describeAuthFailure(reported));
+  }, []);
 
   // If a session appears (e.g. another tab signed in), move on automatically.
   useEffect(() => {
@@ -41,11 +50,12 @@ export function LoginForm() {
       if (oauthError) throw oauthError;
       // Browser redirects to Google.
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? `${e.message} — the Google provider must be enabled in your Supabase dashboard.`
-          : "Google sign-in failed.",
-      );
+      setError({
+        title: "Google sign-in did not start",
+        message:
+          "The browser could not hand you to Google. If this mentions the provider, it must be enabled in Supabase → Authentication → Providers → Google.",
+        detail: e instanceof Error ? e.message : String(e ?? ""),
+      });
       setLoadingGoogle(false);
     }
   }
@@ -54,7 +64,7 @@ export function LoginForm() {
     e.preventDefault();
     setError(null);
     if (!/^\S+@\S+\.\S+$/.test(email)) {
-      setError("Enter a valid email address.");
+      setError({ title: "Check that email", message: "That does not look like an email address." });
       return;
     }
     setLoadingEmail(true);
@@ -67,7 +77,11 @@ export function LoginForm() {
       if (otpError) throw otpError;
       setEmailSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send the sign-in link.");
+      setError(
+        describeAuthFailure({
+          message: err instanceof Error ? err.message : "Could not send the sign-in link.",
+        }),
+      );
     } finally {
       setLoadingEmail(false);
     }
@@ -128,8 +142,13 @@ export function LoginForm() {
       )}
 
       {error && (
-        <div className="mt-4">
-          <Notice tone="danger" icon="alert">{error}</Notice>
+        <div className="mt-4 space-y-1.5">
+          <Notice tone="danger" icon="alert">{error.message}</Notice>
+          {error.detail ? (
+            <p className="break-words px-1 text-[11px] leading-snug muted">
+              <code>{error.detail}</code>
+            </p>
+          ) : null}
         </div>
       )}
 
