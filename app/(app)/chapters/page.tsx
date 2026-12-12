@@ -45,7 +45,7 @@ export default function ChaptersPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Syllabus & Chapters</h1>
           <p className="mt-1 text-sm muted">
-            JEE Main Paper 1 chapters — {TOTAL_UNITS} in all, one JSON import each. Only chapters with
+            JEE Main chapters — {TOTAL_UNITS} in all, one JSON import each. Only chapters with
             published PYQs can be selected.
           </p>
         </div>

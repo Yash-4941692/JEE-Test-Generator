@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getServerUserSafe } from "@/lib/supabase/server";
 import { Icon, type IconName } from "@/components/icons";
+import { BrandLockup } from "@/components/brand";
 import { TOTAL_UNITS } from "@/lib/syllabus";
 import { ThemeToggle } from "@/components/theme-provider";
 import { RedirectIfSignedIn } from "@/components/redirect-if-signed-in";
@@ -47,15 +48,7 @@ export default async function LandingPage() {
     <div className="min-h-dvh">
       <RedirectIfSignedIn />
       <header className="mx-auto flex max-w-6xl items-center justify-between px-5 py-5">
-        <div className="flex items-center gap-2.5">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-brand-600 text-white shadow-sm">
-            <Icon name="layers" size={18} />
-          </span>
-          <div className="leading-tight">
-            <p className="text-sm font-bold">JEE Main PYQ Platform</p>
-            <p className="text-[11px] muted">Paper 1 · Physics · Chemistry · Mathematics</p>
-          </div>
-        </div>
+        <BrandLockup size={36} subtitle="JEE Main · Physics · Chemistry · Mathematics" />
         <div className="flex items-center gap-1">
           <Link href="/analytics" className="btn btn-ghost btn-sm hidden sm:inline-flex">
             Coverage
@@ -142,7 +135,7 @@ export default async function LandingPage() {
         </section>
 
         <footer className="mt-12 flex flex-wrap items-center justify-between gap-3 border-t pt-6 text-xs muted">
-          <p>JEE Main Paper 1 · Physics, Chemistry, Mathematics</p>
+          <p>JEE Main · Physics, Chemistry, Mathematics</p>
           <p className="flex flex-wrap items-center gap-4">
             <span>Questions are sourced from official papers. No fabricated content.</span>
             <Link href="/credits" className="link font-semibold">

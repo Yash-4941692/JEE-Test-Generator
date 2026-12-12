@@ -1,8 +1,8 @@
 {
-  "name": "jee-main-pyq-platform",
+  "name": "fuxwithjee",
   "version": "1.0.0",
   "private": true,
-  "description": "JEE Main PYQ Paper Generator & Smart Mock Test Platform",
+  "description": "FuxWithJEE \u2014 JEE Main previous-year-question paper generator and NTA-pattern mock platform",
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3000",
     "build": "next build",

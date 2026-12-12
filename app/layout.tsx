@@ -6,12 +6,12 @@ import { ThemeProvider, themeBootstrapScript } from "@/components/theme-provider
 
 export const metadata: Metadata = {
   title: {
-    default: "JEE Main PYQ Paper Generator & Smart Mock Platform",
-    template: "%s · JEE Main PYQ Platform",
+    default: "FuxWithJEE — JEE Main PYQ papers & full-length mocks",
+    template: "%s · FuxWithJEE",
   },
   description:
     "Generate authentic JEE Main previous-year-question papers, attempt NTA-pattern full-length mock tests, and analyse chapter-wise performance.",
-  applicationName: "JEE Main PYQ Platform",
+  applicationName: "FuxWithJEE",
 };
 
 export const viewport: Viewport = {
