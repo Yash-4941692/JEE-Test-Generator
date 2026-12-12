@@ -260,6 +260,14 @@ body {
   overflow-x: auto;
   overflow-y: hidden;
   padding: 2px 0;
+  /* A formula wider than the column still scrolls, but it must not draw a
+     scrollbar across the page: on Windows that bar is a thick grey rule under
+     the maths and reads as part of the equation. */
+  scrollbar-width: none;
+}
+.katex-display::-webkit-scrollbar {
+  height: 0;
+  width: 0;
 }
 .math-text .katex-display {
   text-align: left;

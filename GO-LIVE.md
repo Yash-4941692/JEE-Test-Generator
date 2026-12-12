@@ -1,39 +1,40 @@
-# 🚀 Go-live sheet — JEE PYQ Platform (`jeepyqs`)
+# 🚀 Go-live sheet — FuxWithJEE (`fuxjee`)
 
-**Live site: https://jeepyqs.vercel.app**
+**Live site: https://fuxjee.vercel.app**
 
 | Thing | Value |
 | --- | --- |
-| Vercel project | `jeepyq` (served at `jeepyqs.vercel.app`, team *yash4941692-9255's projects*, hobby, region `iad1`) |
+| Vercel project | `fuxjee` (served at `fuxjee.vercel.app`, team *yash4941692-9255's projects*, hobby, region `iad1`) |
 | Project ID | `prj_wtO9wdKlO2fZdIFD1y5KwgQiz49t` |
-| Production deployment | The newest `main` deployment — Vercel → `jeepyq` → **Deployments**, the entry marked **Current** (auto-promoted on every merge into `main`). |
+| Production deployment | The newest `main` deployment — Vercel → `fuxjee` → **Deployments**, the entry marked **Current** (auto-promoted on every merge into `main`). |
 | Supabase project | `vrjelxrbuvynpbcjwmcn` (`JEE-Main-Paper-Generator`, ap-south-1) |
 | GitHub repo | `Yash-4941692/JEE-Test-Generator` |
 
-> The production domain is **`jeepyqs.vercel.app`** (the plainer `jeepyq.vercel.app` is taken by
-> another Vercel account). The earlier `jeepyq-omega.vercel.app` domain has been removed — links that
-> still point at it will 404, so share the new one.
+> The production domain is **`fuxjee.vercel.app`**. The old `jeepyqs.vercel.app` is still attached and
+> answers with a permanent 301 to the new domain, so bookmarks and any link already shared keep working —
+> path included. Share `fuxjee.vercel.app` from now on.
 
 Already done for you: project created, env vars (`NEXT_PUBLIC_SUPABASE_URL`,
 `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_MODEL`, empty `GEMINI_API_KEY` slot), production deploy,
-Supabase site URL is `https://jeepyqs.vercel.app` and the redirect allow list contains
-`https://jeepyqs.vercel.app/**` (kept in sync with every domain change).
+Supabase site URL should be `https://fuxjee.vercel.app` and the redirect allow list should contain
+`https://fuxjee.vercel.app/**` (kept in sync with every domain change; the old domain is kept in the
+list too so an in-flight login is never stranded).
 
 ---
 
 ## Your steps (in order)
 
 ### 1. Open the site
-https://jeepyqs.vercel.app — try **Continue as guest** first; everything except cloud sync works
+https://fuxjee.vercel.app — try **Continue as guest** first; everything except cloud sync works
 with no account.
 
 If a Vercel login wall appears instead of the app:
-Vercel → project `jeepyq` → **Settings → Deployment Protection → Vercel Authentication → Disabled → Save**.
+Vercel → project `fuxjee` → **Settings → Deployment Protection → Vercel Authentication → Disabled → Save**.
 (Do this anyway if you want to share the link with friends.)
 
 ### 2. Paste your Gemini key (needed for PDF → question extraction)
 1. Get a free key: https://aistudio.google.com/apikey → *Create API key*.
-2. Vercel → `jeepyq` → **Settings → Environment Variables** → `GEMINI_API_KEY` → **Edit** → paste → **Save**.
+2. Vercel → `fuxjee` → **Settings → Environment Variables** → `GEMINI_API_KEY` → **Edit** → paste → **Save**.
 3. Vercel → **Deployments** → newest deployment → `⋯` → **Redeploy** (env changes only apply to a new deployment).
 
 ### 3. Turn on "Sign in with Google"
@@ -82,7 +83,7 @@ Nothing is ever AI-invented, so papers stay empty until real PYQs are loaded.
 Once a chapter has ≥1 question it unlocks on `/chapters`; the other 53 units show "Not Uploaded Yet".
 
 ### 6. Optional – nicer domain
-Vercel → `jeepyq` → **Settings → Domains → Add** → e.g. `jeepyq.in` → point the DNS records Vercel
+Vercel → `fuxjee` → **Settings → Domains → Add** → e.g. `fuxjee.in` → point the DNS records Vercel
 shows. Then add `https://your-domain/**` to Supabase → Authentication → **URL Configuration →
 Redirect URLs** and set **Site URL** to it (or ask me and I'll do it).
 
@@ -103,7 +104,7 @@ To ship a branch build without merging, ask me and I will promote that READY dep
 | --- | --- |
 | Google button → `redirect_uri_mismatch` | Google console redirect must be exactly `https://vrjelxrbuvynpbcjwmcn.supabase.co/auth/v1/callback` |
 | Google button → `provider is not enabled` | Step 3.4 not saved |
-| Sign-in returns to a blank/404 page | Supabase → Auth → URL Configuration must list `https://jeepyqs.vercel.app/**` |
+| Sign-in returns to a blank/404 page | Supabase → Auth → URL Configuration must list `https://fuxjee.vercel.app/**` |
 | `PKCE code verifier not found in storage` | Fixed in `a026240` (the code is now exchanged exactly once). If you still see it, hard-refresh once and sign in again |
 | Admin extract says `GEMINI_API_KEY not configured` | Step 2, then redeploy |
 | `404 … no longer available to new users` | Google retired that model id. The app now falls back automatically; to pin it, set `GEMINI_MODEL` (current default `gemini-3.5-flash`, fallback `gemini-3.5-flash-lite`) and redeploy |
