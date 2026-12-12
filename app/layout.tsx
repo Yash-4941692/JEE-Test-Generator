@@ -5,6 +5,7 @@ import { AuthProvider } from "@/lib/auth-context";
 import { ThemeProvider, themeBootstrapScript } from "@/components/theme-provider";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://fuxjee.vercel.app"),
   title: {
     default: "FuxWithJEE — JEE Main PYQ papers & full-length mocks",
     template: "%s · FuxWithJEE",
