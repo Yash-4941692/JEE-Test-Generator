@@ -143,7 +143,12 @@ export default async function LandingPage() {
 
         <footer className="mt-12 flex flex-wrap items-center justify-between gap-3 border-t pt-6 text-xs muted">
           <p>JEE Main Paper 1 · Physics, Chemistry, Mathematics</p>
-          <p>Questions are sourced from official papers. No fabricated content.</p>
+          <p className="flex flex-wrap items-center gap-4">
+            <span>Questions are sourced from official papers. No fabricated content.</span>
+            <Link href="/credits" className="link font-semibold">
+              Credits
+            </Link>
+          </p>
         </footer>
       </main>
     </div>
