@@ -273,6 +273,20 @@ body {
   text-align: left;
 }
 
+/* KaTeX floors every rule — fraction bars, overlines, radicals — at 1 CSS pixel
+   (`min-height: 1px`). At print size 1px is about 0.75pt, roughly twice the
+   stroke weight of 10.5pt serif text, so the bar dominates the small
+   script-size digits above and below it and a division reads as a heavy dash
+   lying on the page. Drop the floor and let the rule scale with the type the
+   way every other stroke on the page does. */
+.katex .frac-line,
+.katex .overline-line,
+.katex .underline-line,
+.katex .sqrt-line {
+  min-height: 0 !important;
+  border-bottom-width: 0.05em !important;
+}
+
 /* ------------------------------------------------- printable documents */
 /* Off-screen hosts: the paper / key / solutions documents live here so the
    print engine always has real, already-typeset DOM to snapshot. */
