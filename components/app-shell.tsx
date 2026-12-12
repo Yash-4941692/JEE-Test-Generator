@@ -191,6 +191,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </div>
+
+      <Link href="/credits" className="flex items-center gap-1.5 px-1.5 text-[11px] muted hover:underline">
+        <Icon name="info" size={12} /> Credits
+      </Link>
     </div>
   );
 
