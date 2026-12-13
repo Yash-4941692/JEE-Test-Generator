@@ -36,6 +36,9 @@ const PROVIDER_LABEL: Record<string, string> = {
   together: "Together AI",
   deepseek: "DeepSeek (China)",
   github: "GitHub Models",
+  nvidia: "NVIDIA NIM",
+  cloudflare: "Cloudflare Workers AI",
+  manual: "Edited by hand",
 };
 
 function when(value: string | null): string {
