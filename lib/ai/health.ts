@@ -1,0 +1,115 @@
+import { createAdminClient } from "@/lib/supabase/admin";
+
+/**
+ * Provider health that survives the instance.
+ *
+ * The router's own map lives in memory, and Vercel hands out a fresh instance
+ * whenever it likes — so a provider that refused the account five seconds ago
+ * was being tried first again, and the owner saw the same error the previous run
+ * had already reported. This reads and writes `ai_provider_health` so ordering
+ * reflects what the four vendors are actually doing right now.
+ *
+ * Rules, in the order they matter:
+ *
+ *  1. Never throw. Health is a hint; a database that is down must not stop a
+ *     solution being written.
+ *  2. Never block the answer. Writes are fire-and-forget; reads are cached for a
+ *     few seconds so a batch of twelve questions costs one query, not twelve.
+ *  3. Never invent state. A row is written only when something actually
+ *     happened — a success, or a failure with a cool-down.
+ */
+
+export interface SharedHealth {
+  coolingUntil: number;
+  lastOkAt: number;
+  lastError: string | null;
+}
+
+const TTL_MS = 10_000;
+
+let cache: { at: number; rows: Map<string, SharedHealth> } | null = null;
+
+const toMs = (value: unknown): number => {
+  if (!value) return 0;
+  const parsed = Date.parse(String(value));
+  return Number.isNaN(parsed) ? 0 : parsed;
+};
+
+function client() {
+  try {
+    return createAdminClient();
+  } catch {
+    return null;
+  }
+}
+
+/** What the other instances know, at most a few seconds out of date. */
+export async function loadSharedHealth(): Promise<Map<string, SharedHealth>> {
+  if (cache && Date.now() - cache.at < TTL_MS) return cache.rows;
+
+  const rows = new Map<string, SharedHealth>();
+  const supabase = client();
+  if (supabase) {
+    try {
+      const { data } = await supabase
+        .from("ai_provider_health")
+        .select("provider,cooling_until,last_ok_at,last_error");
+      for (const row of data ?? []) {
+        rows.set(String(row.provider), {
+          coolingUntil: toMs(row.cooling_until),
+          lastOkAt: toMs(row.last_ok_at),
+          lastError: row.last_error ? String(row.last_error).slice(0, 300) : null,
+        });
+      }
+    } catch {
+      /* a hint that cannot be read is simply no hint */
+    }
+  }
+
+  cache = { at: Date.now(), rows };
+  return rows;
+}
+
+/**
+ * Record what just happened to one provider.
+ *
+ * Deliberately not awaited by the caller: an upsert that lands a moment after
+ * the answer does is still right, and one that never lands only costs the next
+ * instance a wasted attempt.
+ */
+export function rememberHealth(
+  provider: string,
+  patch: { coolingUntil?: number; lastOkAt?: number; lastError?: string | null },
+): void {
+  const next: SharedHealth = {
+    coolingUntil: patch.coolingUntil ?? cache?.rows.get(provider)?.coolingUntil ?? 0,
+    lastOkAt: patch.lastOkAt ?? cache?.rows.get(provider)?.lastOkAt ?? 0,
+    lastError: patch.lastError !== undefined ? patch.lastError : (cache?.rows.get(provider)?.lastError ?? null),
+  };
+  cache?.rows.set(provider, next);
+
+  const supabase = client();
+  if (!supabase) return;
+
+  void supabase
+    .from("ai_provider_health")
+    .upsert(
+      {
+        provider,
+        cooling_until: next.coolingUntil > Date.now() ? new Date(next.coolingUntil).toISOString() : null,
+        last_ok_at: next.lastOkAt ? new Date(next.lastOkAt).toISOString() : null,
+        last_error: next.lastError ? next.lastError.slice(0, 300) : null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "provider" },
+    )
+    .then(
+      () => undefined,
+      () => undefined,
+    );
+}
+
+/** Test hook. Nothing in the app calls this. */
+export function __resetSharedHealth(): void {
+  cache = null;
+}

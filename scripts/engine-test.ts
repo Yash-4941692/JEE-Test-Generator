@@ -613,6 +613,15 @@ check(
   const order = orderProviders(list, now, (id) => cooling.get(id) ?? 0).map((p) => p.id);
   check("a healthy provider is tried before a resting one", order.join(",") === "c,b,a", order.join(","));
 
+  // "Use the one that works": once a provider has answered, it leads — otherwise
+  // every question of a batch pays for a provider that is out of quota.
+  const afterSuccess = orderProviders(list, now, () => 0, (id) => (id === "b" ? now - 1_000 : 0)).map((p) => p.id);
+  check("the provider that answered last is tried first", afterSuccess[0] === "b", afterSuccess.join(","));
+  const noneYet = orderProviders(list, now, () => 0, () => 0).map((p) => p.id);
+  check("with no history the configured order is kept", noneYet.join(",") === "a,b,c", noneYet.join(","));
+  const staleBeatsNever = orderProviders(list, now, () => 0, (id) => (id === "a" ? 5 : id === "c" ? 9 : 0)).map((p) => p.id);
+  check("the most recent success wins, not the first in the list", staleBeatsNever.join(",") === "c,a,b", staleBeatsNever.join(","));
+
   // Configuration: only providers with a key exist, order comes from env.
   const env = { GEMINI_API_KEY: "g", GROQ_API_KEY: "q", AI_PROVIDER_ORDER: "groq,gemini" } as unknown as NodeJS.ProcessEnv;
   const configured = providerConfigs(env);
@@ -626,6 +635,25 @@ check(
     pinned.length > 2 && pinned.slice(2).every((model) => model.startsWith("openai/gpt-oss-")),
     pinned.join("|"),
   );
+  // The chain's shape is a decision, so it is asserted: Groq leads because it has
+  // the largest free daily allowance of the four, and OpenRouter's defaults are
+  // pinned free ids that are not Chinese — the random `openrouter/free` router
+  // can land on a Chinese host and is deliberately not what we ask for.
+  const natural = providerConfigs({ GEMINI_API_KEY: "g", GROQ_API_KEY: "q", OPENROUTER_API_KEY: "o" } as unknown as NodeJS.ProcessEnv);
+  check("the default order starts with Groq", natural[0].id === "groq", natural.map((p) => p.id).join(","));
+  check("Groq's default models are the ones it still serves", natural[0].models[0] === "openai/gpt-oss-120b", natural[0].models.join("|"));
+  const openrouter = natural.find((provider) => provider.id === "openrouter");
+  check(
+    "OpenRouter defaults are pinned free ids, not the random router",
+    openrouter?.models.every((model) => model.endsWith(":free")) === true,
+    openrouter?.models.join("|"),
+  );
+  check(
+    "no Chinese vendor is in the OpenRouter defaults",
+    openrouter?.models.every((model) => !/deepseek|qwen|glm|minimax|kimi|moonshot/i.test(model)) === true,
+    openrouter?.models.join("|"),
+  );
+
   const pinnedKnown = providerConfigs({ ...env, GEMINI_MODEL: "gemini-2.5-flash" } as unknown as NodeJS.ProcessEnv)[1].models;
   check(
     "a pinned model already in the list is not repeated",
