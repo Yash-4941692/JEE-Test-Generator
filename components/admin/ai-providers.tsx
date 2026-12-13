@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { fetchAiStatus, type AiStatus } from "@/lib/api-client";
+import { fetchAiStatus, type AiStatus, type AiProbe } from "@/lib/api-client";
 import { Icon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
 
@@ -16,6 +16,8 @@ import { Spinner } from "@/components/ui";
 export function AiProvidersCard() {
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
+  const [probes, setProbes] = useState<AiProbe[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -23,6 +25,23 @@ export function AiProvidersCard() {
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not read AI status.");
+    }
+  }, []);
+
+  // "ready" only means a key exists. This asks each vendor a one-line question
+  // and shows what it actually said — retired model id, privacy opt-out, no API
+  // access on the plan, or the plain truth that it answered.
+  const probe = useCallback(async () => {
+    setProbing(true);
+    try {
+      const next = await fetchAiStatus(true);
+      setStatus(next);
+      setProbes(next.probes ?? []);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not test the providers.");
+    } finally {
+      setProbing(false);
     }
   }, []);
 
@@ -64,9 +83,15 @@ export function AiProvidersCard() {
           <Icon name="sparkles" size={14} /> AI providers
           <span className="badge">{status.configured} configured</span>
         </p>
-        <button className="btn btn-sm" onClick={() => void load()}>
-          <Icon name="refresh" size={13} /> Refresh
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button className="btn btn-sm" onClick={() => void probe()} disabled={probing}>
+            {probing ? <Spinner size={13} /> : <Icon name="sparkles" size={13} />}
+            {probing ? "Testing…" : "Test providers"}
+          </button>
+          <button className="btn btn-sm" onClick={() => void load()} disabled={probing}>
+            <Icon name="refresh" size={13} /> Refresh
+          </button>
+        </div>
       </div>
 
       <ul className="mt-2 space-y-1.5">
@@ -93,6 +118,20 @@ export function AiProvidersCard() {
           );
         })}
       </ul>
+
+      {probes ? (
+        <ul className="mt-2 space-y-1 border-t pt-2" style={{ borderColor: "var(--border)" }}>
+          {probes.map((item) => (
+            <li key={item.id} className="text-[11px] leading-relaxed">
+              <span style={{ color: item.ok ? "var(--success)" : "var(--danger)" }}>
+                {item.ok ? "answered" : "failed"}
+              </span>{" "}
+              <strong>{item.label}</strong> <span className="muted">{item.model}</span>
+              {item.error ? <span className="muted"> — {item.error}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       <p className="mt-2 text-[11px] leading-relaxed muted">
         Tried in this order; a provider that rate-limits is rested and skipped. Add another free key

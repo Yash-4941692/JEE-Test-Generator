@@ -340,17 +340,33 @@ export interface AiProviderStatus {
   lastError: string | null;
 }
 
+/** The vendor's own answer to a one-line test call. */
+export interface AiProbe {
+  id: string;
+  label: string;
+  model: string;
+  ok: boolean;
+  error?: string;
+}
+
 export interface AiStatus {
   providers: AiProviderStatus[];
   order: string[];
   available: Array<{ id: string; configured: boolean }>;
   configured: number;
+  probes?: AiProbe[];
 }
 
-/** Which models are wired up and which one is currently resting. */
-export async function fetchAiStatus(): Promise<AiStatus> {
+/**
+ * Which models are wired up and which one is currently resting.
+ *
+ * `probe` asks each provider a one-line question and returns what it said, so a
+ * key that merely *exists* can be told apart from one that works. It costs one
+ * small request per provider, so it only runs when the admin asks for it.
+ */
+export async function fetchAiStatus(probe = false): Promise<AiStatus> {
   const headers = await authHeader();
-  const res = await fetch("/api/admin/ai-status", { headers, cache: "no-store" });
+  const res = await fetch(`/api/admin/ai-status${probe ? "?probe=1" : ""}`, { headers, cache: "no-store" });
   const json = (await res.json().catch(() => ({}))) as Partial<AiStatus> & { error?: string };
   if (!res.ok) throw new Error(json.error ?? `Could not read AI status (${res.status})`);
   return {
@@ -358,6 +374,7 @@ export async function fetchAiStatus(): Promise<AiStatus> {
     order: json.order ?? [],
     available: json.available ?? [],
     configured: json.configured ?? 0,
+    ...(json.probes ? { probes: json.probes } : {}),
   };
 }
 
