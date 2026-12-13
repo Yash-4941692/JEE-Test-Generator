@@ -153,6 +153,12 @@ export async function selectPaperQuestions(input: {
   mcq: number;
   numerical: number;
   chapterAccuracy?: Record<string, { accuracy: number; attempts: number }>;
+  /**
+   * Question ids the reader has already seen, for guests — whose papers live in
+   * their browser, so the server cannot look them up. Signed-in readers are
+   * read from the database instead and do not need to send this.
+   */
+  seen?: string[];
 }): Promise<PaperSelection> {
   const payload = await postSelect({ ...input, target: "paper" });
   return {
