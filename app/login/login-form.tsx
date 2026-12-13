@@ -38,26 +38,13 @@ export function LoginForm() {
     return `${origin}/auth/callback?next=${encodeURIComponent(nextPath)}`;
   };
 
-  async function signInWithGoogle() {
+  function signInWithGoogle() {
     setError(null);
     setLoadingGoogle(true);
-    try {
-      const sb = supabaseBrowser();
-      const { error: oauthError } = await sb.auth.signInWithOAuth({
-        provider: "google",
-        options: { redirectTo: redirectTo(), queryParams: { prompt: "select_account" } },
-      });
-      if (oauthError) throw oauthError;
-      // Browser redirects to Google.
-    } catch (e) {
-      setError({
-        title: "Google sign-in did not start",
-        message:
-          "The browser could not hand you to Google. If this mentions the provider, it must be enabled in Supabase → Authentication → Providers → Google.",
-        detail: e instanceof Error ? e.message : String(e ?? ""),
-      });
-      setLoadingGoogle(false);
-    }
+    // Started on the server (/auth/signin/google): the PKCE verifier becomes a
+    // real Set-Cookie on this navigation instead of something a script has to
+    // write at the right moment, which is what made the hand-back fragile.
+    window.location.assign(`/auth/signin/google?next=${encodeURIComponent(nextPath)}`);
   }
 
   async function signInWithEmail(e: React.FormEvent) {
