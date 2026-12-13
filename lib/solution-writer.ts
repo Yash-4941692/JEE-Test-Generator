@@ -195,7 +195,11 @@ async function writeDraft(
     schema: SOLUTION_SCHEMA,
     temperature: 0.15,
     topP: 0.95,
-    maxOutputTokens: 4096,
+    // 4096 is a tight ceiling now that two of the four providers answer with a
+    // reasoning model (Groq's GPT-OSS, Gemini's Flash): thinking counts toward
+    // the same budget, and a truncated answer is a JSON error rather than a
+    // short solution. The ceiling costs nothing unless it is used.
+    maxOutputTokens: 8192,
   });
 
   let latex = cleanSolutionText(first.data?.solution_latex ?? "");
@@ -212,7 +216,7 @@ async function writeDraft(
         schema: SOLUTION_SCHEMA,
         temperature: 0,
         topP: 0.8,
-        maxOutputTokens: 4096,
+        maxOutputTokens: 8192,
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
       // Only accept the repair when it renders and preserves every digit: a
