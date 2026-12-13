@@ -338,6 +338,10 @@ export interface AiProviderStatus {
   model: string | null;
   lastOkAt: number | null;
   lastError: string | null;
+  /** Consecutive provider-level failures. */
+  strikes: number;
+  /** True once it has failed ten in a row and been moved behind the others. */
+  demoted: boolean;
 }
 
 /** The vendor's own answer to a one-line test call. */
@@ -437,6 +441,8 @@ export interface WrittenSolution {
   year: number;
   type: string;
   question: string;
+  /** A–D for an MCQ, empty for a numerical. */
+  options: Record<string, string>;
   correct_answer: string;
   solution: string;
   status: string;

@@ -107,7 +107,11 @@ export function AiProvidersCard() {
                   aria-hidden="true"
                   style={{ width: 6, height: 6, borderRadius: 999, background: tone, display: "inline-block" }}
                 />
-                {provider.cooling ? `resting ${provider.cooldownSeconds}s` : "ready"}
+                {provider.cooling
+                  ? `resting ${provider.cooldownSeconds}s`
+                  : provider.demoted
+                    ? `last in line · ${provider.strikes} errors in a row`
+                    : "ready"}
               </span>
               {provider.lastError ? (
                 <span className="muted truncate" style={{ maxWidth: 320 }} title={provider.lastError}>
@@ -134,7 +138,8 @@ export function AiProvidersCard() {
       ) : null}
 
       <p className="mt-2 text-[11px] leading-relaxed muted">
-        Tried in this order; a provider that rate-limits is rested and skipped. Add another free key
+        Tried in this order. A provider that rate-limits is rested and skipped; one that fails ten
+        times in a row goes behind the others until it answers once. Add another free key
         ({missing.slice(0, 3).map((id) => `${id.toUpperCase()}_API_KEY`).join(", ")}
         {missing.length > 3 ? "…" : ""}) in Vercel to widen the list — no code change needed.
       </p>

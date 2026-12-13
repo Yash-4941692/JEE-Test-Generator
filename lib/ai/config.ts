@@ -33,11 +33,19 @@ interface ProviderSpec {
   id: string;
   label: string;
   kind: ProviderKind;
+  /** `{ENV_VAR}` is substituted from the environment (Cloudflare needs its account id). */
   baseUrl: string;
   models: string[];
   /** Alternative env names accepted for the key, so existing setups keep working. */
   keyVars?: string[];
   headers?: Record<string, string>;
+  /**
+   * Kept out of the chain even when a key is present, because its free tier is
+   * gone or gone-quietly: Cerebras is a one-off trial with a card, Mistral wants a
+   * subscription before it answers at all. `${ID}_ENABLED=1` (or naming it in
+   * AI_PROVIDER_ORDER) puts it back.
+   */
+  sidelined?: string;
 }
 
 const SPECS: ProviderSpec[] = [
@@ -88,6 +96,29 @@ const SPECS: ProviderSpec[] = [
     kind: "openai",
     baseUrl: "https://api.cerebras.ai/v1",
     models: ["llama-3.3-70b", "llama3.1-8b"],
+    sidelined:
+      "Cerebras has no permanent free tier since 2026: it is a one-off trial credit that needs a card. CEREBRAS_ENABLED=1 to use it.",
+  },
+  {
+    id: "nvidia",
+    label: "NVIDIA NIM",
+    kind: "openai",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    // Free for members of NVIDIA's developer program with no card, for
+    // prototyping; NVIDIA publishes no rate table, so treat it as a bonus.
+    models: ["meta/llama-3.3-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v5"],
+    keyVars: ["NVIDIA_NIM_API_KEY"],
+  },
+  {
+    id: "cloudflare",
+    label: "Cloudflare Workers AI",
+    kind: "openai",
+    baseUrl: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+    // 10,000 Neurons a day on the free plan, resetting at 00:00 UTC, no card.
+    // The account id is part of the URL, so both variables are needed.
+    models: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"],
+    keyVars: ["CLOUDFLARE_API_TOKEN"],
+    headers: {},
   },
   {
     id: "together",
@@ -106,6 +137,8 @@ const SPECS: ProviderSpec[] = [
     // — so it is only reachable after every free provider has been tried, and
     // the shared health map then skips it for an hour at a time.
     models: ["mistral-medium-latest", "mistral-small-latest", "ministral-8b-latest"],
+    sidelined:
+      "Mistral's free mode answers 402 billing_no_api_budget for every call; the API needs a subscription. MISTRAL_ENABLED=1 to use it.",
   },
   {
     id: "deepseek",
@@ -116,19 +149,17 @@ const SPECS: ProviderSpec[] = [
     baseUrl: "https://api.deepseek.com",
     models: ["deepseek-chat"],
   },
-  {
-    id: "github",
-    label: "GitHub Models",
-    kind: "openai",
-    baseUrl: "https://models.github.ai/inference",
-    models: ["openai/gpt-4o-mini", "meta/Llama-3.3-70B-Instruct"],
-    keyVars: ["GITHUB_MODELS_TOKEN"],
-    headers: { Accept: "application/json" },
-  },
 ];
 
 /** Provider ids in the order they should be tried. */
 export const DEFAULT_ORDER = SPECS.map((spec) => spec.id);
+
+/** Why a provider is sitting out, for the admin card. */
+export function sidelinedReasons(): Record<string, string> {
+  const reasons: Record<string, string> = {};
+  for (const spec of SPECS) if (spec.sidelined) reasons[spec.id] = spec.sidelined;
+  return reasons;
+}
 
 function readKey(id: string, keyVars: string[] | undefined, env: NodeJS.ProcessEnv): string {
   const names = [`${id.toUpperCase()}_API_KEY`, ...(keyVars ?? [])];
@@ -163,10 +194,32 @@ function readModels(id: string, fallback: string[], env: NodeJS.ProcessEnv): str
 export function providerConfigs(env: NodeJS.ProcessEnv = process.env): ProviderConfig[] {
   const configured: ProviderConfig[] = [];
 
+  const rawOrder = (env.AI_PROVIDER_ORDER ?? "")
+    .split(",")
+    .map((id) => id.trim().toLowerCase())
+    .filter(Boolean);
+
   for (const spec of SPECS) {
     const apiKey = readKey(spec.id, spec.keyVars, env);
     if (!apiKey) continue;
-    const baseUrl = (env[`${spec.id.toUpperCase()}_BASE_URL`] ?? "").trim() || spec.baseUrl;
+
+    // A provider whose free tier has gone is not "one more fallback", it is a
+    // wasted call on every request: kept out of the chain unless the owner says
+    // so explicitly, either with `<ID>_ENABLED=1` or by naming it in the order.
+    if (spec.sidelined) {
+      const enabled = /^(1|true|yes|on)$/i.test((env[`${spec.id.toUpperCase()}_ENABLED`] ?? "").trim());
+      if (!enabled && !rawOrder.includes(spec.id)) continue;
+    }
+
+    const template = (env[`${spec.id.toUpperCase()}_BASE_URL`] ?? "").trim() || spec.baseUrl;
+    // `{CLOUDFLARE_ACCOUNT_ID}` and friends: a base URL that is partly account id
+    // is substituted here, and a missing variable means the provider is skipped
+    // rather than called at a URL with a placeholder in it.
+    const missing = (template.match(/\{([A-Z0-9_]+)\}/g) ?? []).filter(
+      (token) => !(env[token.slice(1, -1)] ?? "").trim(),
+    );
+    if (missing.length) continue;
+    const baseUrl = template.replace(/\{([A-Z0-9_]+)\}/g, (_, name: string) => (env[name] ?? "").trim());
     configured.push({
       id: spec.id,
       label: spec.label,
@@ -177,11 +230,6 @@ export function providerConfigs(env: NodeJS.ProcessEnv = process.env): ProviderC
       ...(spec.headers ? { headers: spec.headers } : {}),
     });
   }
-
-  const rawOrder = (env.AI_PROVIDER_ORDER ?? "")
-    .split(",")
-    .map((id) => id.trim().toLowerCase())
-    .filter(Boolean);
 
   if (!rawOrder.length) return configured;
 

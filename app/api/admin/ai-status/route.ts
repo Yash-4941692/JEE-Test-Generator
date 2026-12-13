@@ -45,6 +45,8 @@ export async function GET(request: Request) {
       cooldownSeconds: cooling ? Math.ceil((coolingUntil - now) / 1000) : 0,
       lastError: provider.lastError ?? known.lastError,
       lastOkAt: provider.lastOkAt ?? (known.lastOkAt || null),
+      strikes: Math.max(provider.strikes, known.strikes),
+      demoted: Math.max(provider.strikes, known.strikes) >= 10,
     };
   });
 

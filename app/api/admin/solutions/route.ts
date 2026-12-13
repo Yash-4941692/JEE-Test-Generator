@@ -24,7 +24,10 @@ export type WrittenSolution = {
   chapter: string;
   year: number;
   type: string;
+  /** The statement, as stored (`statement_latex` in the table). */
   question: string;
+  /** A–D for an MCQ, empty for a numerical. */
+  options: Record<string, string>;
   correct_answer: string;
   solution: string;
   status: string;
@@ -56,7 +59,7 @@ export async function GET(request: Request) {
   let query = client
     .from("questions")
     .select(
-      "id,subject,chapter,year,type,question,correct_answer,solution_latex,solution_status,solution_provider,solution_model,solution_written_at",
+      "id,subject,chapter,year,type,statement_latex,options_json,correct_answer,solution_latex,solution_status,solution_provider,solution_model,solution_written_at",
       { count: "exact" },
     )
     .order("solution_written_at", { ascending: false, nullsFirst: false })
@@ -81,7 +84,8 @@ export async function GET(request: Request) {
     chapter: String(row.chapter ?? ""),
     year: Number(row.year ?? 0),
     type: String(row.type ?? ""),
-    question: String(row.question ?? ""),
+    question: String(row.statement_latex ?? ""),
+    options: (row.options_json ?? {}) as Record<string, string>,
     correct_answer: String(row.correct_answer ?? ""),
     solution: String(row.solution_latex ?? ""),
     status: String(row.solution_status ?? "none"),
