@@ -49,7 +49,38 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon / publishable key>
 GEMINI_API_KEY=<your key>          # server only — never NEXT_PUBLIC_
 GEMINI_MODEL=gemini-3.5-flash      # optional; auto-falls back if your key cannot use it
 SOLUTION_TOKEN_SECRET=<random hex>  # must match public.app_config.solution_token
+
+# Optional: more models to fall back to. Any one of these is enough to survive
+# Gemini being rate-limited; each needs only its key.
+GROQ_API_KEY=                       # console.groq.com        (free)
+CEREBRAS_API_KEY=                   # cloud.cerebras.ai       (free)
+OPENROUTER_API_KEY=                 # openrouter.ai           (free models, :free suffix)
+MISTRAL_API_KEY=                    # console.mistral.ai      (free tier)
+TOGETHER_API_KEY=                   # api.together.ai         (free models)
+DEEPSEEK_API_KEY=                   # platform.deepseek.com
+GITHUB_MODELS_TOKEN=                # github.com/marketplace/models (PAT with models:read)
+
+AI_PROVIDER_ORDER=gemini,groq,cerebras   # optional; default is gemini first
 ```
+
+### AI providers
+
+The app never talks to one vendor directly. `lib/ai` keeps an ordered list of
+providers, asks them in turn, and only gives up when all of them are busy:
+
+- **One contract.** `lib/ai/schema.ts` turns the caller's JSON schema into both a
+  real `responseSchema` (Gemini) and a written contract (everyone else), then
+  validates the answer against it. A provider that returns the wrong shape is
+  treated as a failed attempt, not as a bad solution.
+- **One prompt.** The solution prompt, the repair prompt and the answer-judge
+  prompt live in `lib/solution-writer.ts` and are provider-independent.
+- **Load and error management.** `429`/quota rests a provider for 60 s, `5xx` and
+  timeouts for 15 s, a bad key for 10 min, a retired model never again — and the
+  next provider is tried immediately. Health is per server instance and only a
+  hint; it never blocks a request.
+- **Adding a fifth model** is two environment variables and a redeploy; the admin
+  panel's **AI providers** card shows what is configured, what answered last and
+  who is resting.
 
 Production build:
 
@@ -57,8 +88,9 @@ Production build:
 npm run build && npm start
 ```
 
-`GEMINI_API_KEY` and `SOLUTION_TOKEN_SECRET` are read **exclusively** inside the Node-runtime routes `/api/solutions`
-and `/api/solutions/vote`. Neither is ever bundled into client JS.
+`GEMINI_API_KEY` (and any other provider key) and `SOLUTION_TOKEN_SECRET` are read **exclusively** on the server —
+inside `/api/solutions`, `/api/solutions/worker`, `/api/admin/ai-status` and `lib/ai/*`. None is ever bundled into
+client JS.
 
 ---
 

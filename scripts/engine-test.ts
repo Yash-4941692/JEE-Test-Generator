@@ -10,6 +10,9 @@ import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections
 import { questionIdsSignatureValid, signQuestionIds } from "../lib/question-signature";
 import { allowRequest, limitKey } from "../lib/rate-limit";
 import { drawPreferringFresh } from "../lib/pool-select";
+import { describeSchema, validateAgainstSchema } from "../lib/ai/schema";
+import { providerConfigs } from "../lib/ai/config";
+import { classifyFailure, orderProviders } from "../lib/ai/index";
 import { MAX_BATCH_BYTES, MAX_BATCH_ROWS, planBatches } from "../lib/publish-batches";
 import { isReadable, issueLabel, issueSummary, stripExamHeader, textIssues } from "../lib/text-quality";
 import { activityCounts, filterActivity, mergeActivity, paperEntry, attemptEntry } from "../lib/activity";
@@ -555,6 +558,54 @@ check(
   // One absurd row still has to travel, alone, rather than split.
   const huge = planBatches([{ id: "a" }, { id: "b", blob: "y".repeat(MAX_BATCH_BYTES * 2) }, { id: "c" }]);
   check("an oversized row gets a batch to itself", huge.length === 3 && huge[1].rows.length === 1, huge.length);
+}
+
+// One AI contract for every provider, and a list that survives one of them dying.
+{
+  const schema = {
+    type: "OBJECT",
+    properties: { solution_latex: { type: "STRING" }, final_answer: { type: "STRING" } },
+    required: ["solution_latex", "final_answer"],
+  };
+
+  const words = describeSchema(schema);
+  check("the contract names both keys", words.includes('"solution_latex"') && words.includes('"final_answer"'));
+  check("and says it is JSON only", /JSON object/i.test(words));
+
+  check(
+    "a good answer passes the contract",
+    validateAgainstSchema({ solution_latex: "x", final_answer: "B" }, schema) === null,
+  );
+  check("a missing key is caught", validateAgainstSchema({ solution_latex: "x" }, schema) === "missing \"final_answer\"");
+  check("an empty key is caught", validateAgainstSchema({ solution_latex: "x", final_answer: "  " }, schema) !== null);
+  check(
+    "a wrong type is caught",
+    validateAgainstSchema({ solution_latex: 5, final_answer: "B" }, schema)?.includes("should be string") === true,
+  );
+
+  check("a 429 is a quota failure", classifyFailure({ status: 429, message: "nope" }) === "quota");
+  check("a retired model is a model failure", classifyFailure({ status: 404 }) === "model");
+  check("a bad key is an auth failure", classifyFailure({ status: 401 }) === "auth");
+  check("a 503 is transient", classifyFailure({ status: 503 }) === "transient");
+  check("a timeout is transient", classifyFailure(new Error("ETIMEDOUT")) === "transient");
+
+  const make = (id: string) => ({ id, label: id, kind: "openai" as const, apiKey: "k", baseUrl: "u", models: ["m"] });
+  const list = [make("a"), make("b"), make("c")];
+  const now = 1_000_000;
+  const cooling = new Map([["a", now + 30_000], ["b", now + 5_000]]);
+  const order = orderProviders(list, now, (id) => cooling.get(id) ?? 0).map((p) => p.id);
+  check("a healthy provider is tried before a resting one", order.join(",") === "c,b,a", order.join(","));
+
+  // Configuration: only providers with a key exist, order comes from env.
+  const env = { GEMINI_API_KEY: "g", GROQ_API_KEY: "q", AI_PROVIDER_ORDER: "groq,gemini" } as unknown as NodeJS.ProcessEnv;
+  const configured = providerConfigs(env);
+  check("only keyed providers are configured", configured.map((p) => p.id).join(",") === "groq,gemini", configured.map((p) => p.id).join(","));
+  check("gemini keeps its key from GEMINI_API_KEY", configured[1].apiKey === "g");
+  check("a provider can be pointed elsewhere", providerConfigs({ ...env, GROQ_BASE_URL: "https://x.test/v1/" } as unknown as NodeJS.ProcessEnv)[0].baseUrl === "https://x.test/v1");
+  check(
+    "models can be overridden per provider",
+    providerConfigs({ ...env, GROQ_MODEL: "a, b" } as unknown as NodeJS.ProcessEnv)[0].models.join("|") === "a|b",
+  );
 }
 
 const fatPool = makePool(4000);

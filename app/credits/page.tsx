@@ -173,10 +173,12 @@ export default function CreditsPage() {
               <p>
                 Gemini writes the worked solution a student reads when they ask &ldquo;how&rdquo; on a question. It
                 receives the statement, the options and the printed answer, and returns a step-by-step solution in
-                LaTeX. The AI department is entirely Gemini&rsquo;s: the project has no other model in it.
+                LaTeX. It is the first model asked, not the only one: when Google rate-limits or overloads it, the
+                same prompt goes to a second provider (Groq, Cerebras, OpenRouter… whichever keys the owner added),
+                under the same output contract.
               </p>
               <p className="mt-2">
-                What Gemini writes is never trusted blindly — a solution is shown only after it is verified against
+                What any model writes is never trusted blindly — a solution is shown only after it is verified against
                 the printed answer key. The writing is the model&rsquo;s; the standard it has to clear is the paper&rsquo;s.
               </p>
             </Thanks>

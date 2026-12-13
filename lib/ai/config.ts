@@ -1,0 +1,173 @@
+/**
+ * Which AI providers this deployment has, in the order they should be tried.
+ *
+ * One provider is a single point of failure: when Gemini answers 429 for ten
+ * minutes, every student's "how" button dies with it. So the app is built
+ * around a list, not a vendor. Any entry can be switched on by adding two
+ * environment variables — `${ID}_API_KEY` and, optionally, `${ID}_MODEL` and
+ * `${ID}_BASE_URL` — and the order is set by `AI_PROVIDER_ORDER`.
+ *
+ * Everything except Gemini speaks the OpenAI chat-completions shape, which is
+ * what every free tier worth having exposes (Groq, Cerebras, OpenRouter,
+ * Mistral, Together, DeepSeek, GitHub Models). That is why one adapter covers
+ * six of them.
+ *
+ * Nothing here throws or reads a key value beyond checking it exists.
+ */
+
+export type ProviderKind = "gemini" | "openai";
+
+export interface ProviderConfig {
+  id: string;
+  label: string;
+  kind: ProviderKind;
+  apiKey: string;
+  baseUrl: string;
+  /** Ordered model candidates; the first that works is remembered. */
+  models: string[];
+  /** Extra gateway headers (OpenRouter asks for a referer and a title). */
+  headers?: Record<string, string>;
+}
+
+interface ProviderSpec {
+  id: string;
+  label: string;
+  kind: ProviderKind;
+  baseUrl: string;
+  models: string[];
+  /** Alternative env names accepted for the key, so existing setups keep working. */
+  keyVars?: string[];
+  headers?: Record<string, string>;
+}
+
+const SPECS: ProviderSpec[] = [
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    kind: "gemini",
+    baseUrl: "https://generativelanguage.googleapis.com",
+    models: ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"],
+    keyVars: ["GEMINI_API_KEY"],
+  },
+  {
+    id: "groq",
+    label: "Groq",
+    kind: "openai",
+    baseUrl: "https://api.groq.com/openai/v1",
+    models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+  },
+  {
+    id: "cerebras",
+    label: "Cerebras",
+    kind: "openai",
+    baseUrl: "https://api.cerebras.ai/v1",
+    models: ["llama-3.3-70b", "llama3.1-8b"],
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    kind: "openai",
+    baseUrl: "https://openrouter.ai/api/v1",
+    models: [
+      "meta-llama/llama-3.3-70b-instruct:free",
+      "deepseek/deepseek-chat-v3-0324:free",
+      "qwen/qwen3-235b-a22b:free",
+    ],
+    headers: { "HTTP-Referer": "https://fuxjee.vercel.app", "X-Title": "Fux your JEE" },
+  },
+  {
+    id: "mistral",
+    label: "Mistral",
+    kind: "openai",
+    baseUrl: "https://api.mistral.ai/v1",
+    models: ["mistral-medium-latest", "open-mistral-nemo"],
+  },
+  {
+    id: "together",
+    label: "Together AI",
+    kind: "openai",
+    baseUrl: "https://api.together.xyz/v1",
+    models: ["meta-llama/Llama-3.3-70B-Instruct-Turbo-Free", "meta-llama/Llama-Vision-Free"],
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    kind: "openai",
+    baseUrl: "https://api.deepseek.com",
+    models: ["deepseek-chat"],
+  },
+  {
+    id: "github",
+    label: "GitHub Models",
+    kind: "openai",
+    baseUrl: "https://models.github.ai/inference",
+    models: ["openai/gpt-4o-mini", "meta/Llama-3.3-70B-Instruct"],
+    keyVars: ["GITHUB_MODELS_TOKEN"],
+    headers: { Accept: "application/json" },
+  },
+];
+
+/** Provider ids in the order they should be tried. */
+export const DEFAULT_ORDER = SPECS.map((spec) => spec.id);
+
+function readKey(id: string, keyVars: string[] | undefined, env: NodeJS.ProcessEnv): string {
+  const names = [`${id.toUpperCase()}_API_KEY`, ...(keyVars ?? [])];
+  for (const name of names) {
+    const value = (env[name] ?? "").trim();
+    if (value) return value;
+  }
+  return "";
+}
+
+function readModels(id: string, fallback: string[], env: NodeJS.ProcessEnv): string[] {
+  const raw = (env[`${id.toUpperCase()}_MODEL`] ?? "").trim();
+  if (!raw) return fallback;
+  const list = raw
+    .split(",")
+    .map((model) => model.trim())
+    .filter(Boolean);
+  return list.length ? list : fallback;
+}
+
+/**
+ * Every provider that has a key, in configured order.
+ *
+ * `AI_PROVIDER_ORDER=groq,gemini` puts Groq first without deleting the Gemini
+ * key; ids not mentioned keep their natural place after the named ones.
+ */
+export function providerConfigs(env: NodeJS.ProcessEnv = process.env): ProviderConfig[] {
+  const configured: ProviderConfig[] = [];
+
+  for (const spec of SPECS) {
+    const apiKey = readKey(spec.id, spec.keyVars, env);
+    if (!apiKey) continue;
+    const baseUrl = (env[`${spec.id.toUpperCase()}_BASE_URL`] ?? "").trim() || spec.baseUrl;
+    configured.push({
+      id: spec.id,
+      label: spec.label,
+      kind: spec.kind,
+      apiKey,
+      baseUrl: baseUrl.replace(/\/$/, ""),
+      models: readModels(spec.id, spec.models, env),
+      ...(spec.headers ? { headers: spec.headers } : {}),
+    });
+  }
+
+  const rawOrder = (env.AI_PROVIDER_ORDER ?? "")
+    .split(",")
+    .map((id) => id.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (!rawOrder.length) return configured;
+
+  const rank = (id: string): number => {
+    const index = rawOrder.indexOf(id);
+    return index === -1 ? rawOrder.length + DEFAULT_ORDER.indexOf(id) : index;
+  };
+  return [...configured].sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+/** Every id the app knows how to talk to, configured or not — used by the status card. */
+export function knownProviderIds(): string[] {
+  return DEFAULT_ORDER;
+}

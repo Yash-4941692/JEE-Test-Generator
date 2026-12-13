@@ -1,0 +1,160 @@
+import { GoogleGenAI } from "@google/genai";
+import type { JsonSchema } from "./schema";
+import { describeSchema } from "./schema";
+import type { ProviderConfig } from "./config";
+
+/**
+ * Two ways of asking a model for JSON, and nothing else.
+ *
+ * Gemini gets a real `responseSchema`; everyone else gets the same contract in
+ * words plus `response_format: json_object`. Callers see one shape either way —
+ * raw text that `index.ts` parses and validates against the contract.
+ */
+
+export interface CallArgs {
+  prompt: string;
+  schema: JsonSchema;
+  temperature: number;
+  topP: number;
+  maxOutputTokens: number;
+}
+
+export class ProviderError extends Error {
+  status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "ProviderError";
+    this.status = status;
+  }
+}
+
+function timeoutMs(): number {
+  const raw = Number(process.env.AI_TIMEOUT_MS ?? "");
+  return Number.isFinite(raw) && raw >= 5_000 ? raw : 75_000;
+}
+
+async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs());
+  try {
+    return await work(controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new ProviderError(`No answer within ${Math.round(timeoutMs() / 1000)}s`, 504);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Gemini
+// ---------------------------------------------------------------------------
+
+export async function callGemini(
+  config: ProviderConfig,
+  model: string,
+  args: CallArgs,
+): Promise<string> {
+  const ai = new GoogleGenAI({ apiKey: config.apiKey });
+  return withTimeout(async () => {
+    const response = await ai.models.generateContent({
+      model,
+      contents: [{ role: "user", parts: [{ text: args.prompt }] }],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: args.schema as never,
+        temperature: args.temperature,
+        topP: args.topP,
+        maxOutputTokens: args.maxOutputTokens,
+      },
+    });
+    return response.text ?? "";
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Anything OpenAI-shaped
+// ---------------------------------------------------------------------------
+
+interface ChatResponse {
+  choices?: Array<{ message?: { content?: string | null }; finish_reason?: string }>;
+  error?: { message?: string; type?: string; code?: string | number };
+}
+
+function errorMessage(json: unknown, fallback: string): string {
+  const body = json as ChatResponse | null;
+  const message = body?.error?.message;
+  return typeof message === "string" && message.trim() ? message : fallback;
+}
+
+export async function callOpenAiCompatible(
+  config: ProviderConfig,
+  model: string,
+  args: CallArgs,
+): Promise<string> {
+  const url = `${config.baseUrl}/chat/completions`;
+  const body = {
+    model,
+    messages: [
+      {
+        role: "system",
+        content:
+          "You answer questions from a JEE Main study app. You reply with a single JSON object and nothing else: no preamble, no explanation, no Markdown fences.",
+      },
+      { role: "user", content: `${args.prompt}\n\n${describeSchema(args.schema)}` },
+    ],
+    temperature: args.temperature,
+    top_p: args.topP,
+    max_tokens: args.maxOutputTokens,
+    response_format: { type: "json_object" },
+  };
+
+  return withTimeout(async (signal) => {
+    const post = (payload: unknown) =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${config.apiKey}`,
+          ...(config.headers ?? {}),
+        },
+        body: JSON.stringify(payload),
+        signal,
+      });
+
+    let response = await post(body);
+
+    // Some gateways reject `response_format` outright. Ask again plainly; the
+    // contract is also written into the prompt, so nothing is lost.
+    if (response.status === 400) {
+      const text = await response.clone().text().catch(() => "");
+      if (/response_format|json_object|json mode/i.test(text)) {
+        const { response_format: _ignored, ...plain } = body;
+        response = await post(plain);
+      }
+    }
+
+    const raw = await response.text().catch(() => "");
+    let json: unknown = null;
+    try {
+      json = raw ? JSON.parse(raw) : null;
+    } catch {
+      json = null;
+    }
+
+    if (!response.ok) {
+      throw new ProviderError(
+        `${config.label} ${model}: ${response.status} ${errorMessage(json, raw.slice(0, 200))}`.trim(),
+        response.status,
+      );
+    }
+
+    const content = (json as ChatResponse | null)?.choices?.[0]?.message?.content;
+    if (typeof content !== "string") {
+      throw new ProviderError(`${config.label} ${model}: empty response`, 502);
+    }
+    return content;
+  });
+}
