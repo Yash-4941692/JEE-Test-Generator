@@ -429,6 +429,51 @@ export type SolutionStorageHealth = {
  * stored solution through `store_solution_draft`, which only answers `exists`
  * when the token it was given matches the one in the database.
  */
+/** One written solution as the admin bank viewer shows it. */
+export interface WrittenSolution {
+  id: string;
+  subject: string;
+  chapter: string;
+  year: number;
+  type: string;
+  question: string;
+  correct_answer: string;
+  solution: string;
+  status: string;
+  provider: string | null;
+  model: string | null;
+  written_at: string | null;
+}
+
+export interface WrittenSolutionsPage {
+  rows: WrittenSolution[];
+  total: number;
+  byModel: Array<{ model: string; provider: string | null; count: number }>;
+}
+
+/**
+ * The written solutions themselves, newest first, with the model that wrote
+ * each one. Students read one solution at a time behind an answered question;
+ * this is the owner reading the bank to see how the providers actually write.
+ */
+export async function fetchWrittenSolutions(args: {
+  q?: string;
+  model?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<WrittenSolutionsPage> {
+  const params = new URLSearchParams();
+  if (args.q?.trim()) params.set("q", args.q.trim());
+  if (args.model) params.set("model", args.model);
+  params.set("limit", String(args.limit ?? 20));
+  params.set("offset", String(args.offset ?? 0));
+  const headers = await authHeader();
+  const res = await fetch(`/api/admin/solutions?${params.toString()}`, { headers, cache: "no-store" });
+  const json = (await res.json().catch(() => ({}))) as Partial<WrittenSolutionsPage> & { error?: string };
+  if (!res.ok) throw new Error(json.error ?? `Could not read the written solutions (${res.status})`);
+  return { rows: json.rows ?? [], total: json.total ?? 0, byModel: json.byModel ?? [] };
+}
+
 export async function fetchSolutionHealth(): Promise<SolutionStorageHealth> {
   const headers = await authHeader();
   const res = await fetchWithRetry("/api/admin/solution-health", { headers });
