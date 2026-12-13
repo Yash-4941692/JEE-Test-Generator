@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
+import { displayName } from "@/lib/user-name";
 import { fetchQuestionsByIds } from "@/lib/data";
 import { printDocAsPdf } from "@/lib/pdf/export";
 import { MARKING, type GeneratedPaper, type MarkingPattern, type Question } from "@/lib/types";
@@ -416,6 +417,7 @@ export default function PaperPage() {
           generatedAt={formatDate(paper.created_at)}
           markingLabel={MARKING[marking].description}
           solutions={solutions}
+          viewerLabel={profile ? displayName(user, profile) : null}
         />
       </div>
     </div>

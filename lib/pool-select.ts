@@ -1,0 +1,233 @@
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { assessStatement } from "./question-quality";
+import {
+  buildMockSelection,
+  filterPoolByYears,
+  generatePaper,
+  mockAvailabilityFromCounts,
+  type GeneratedSelection,
+  type MockSelection,
+  type PoolQuestion,
+} from "./generator";
+import { SUBJECTS, type PaperMode, type Subject } from "./types";
+
+/**
+ * Choosing the questions for a paper — on the server, and only the ones chosen.
+ *
+ * The browser used to download every question in the selected chapters (with its
+ * full text) and pick 25 of them locally. That is both slow and, at scale, an
+ * open door: the whole bank arrived in one response and the answer to "can
+ * someone take our questions?" was "yes, open the network tab".
+ *
+ * Now the server does what the user asked for in words: index the bank by
+ * subject · chapter · year, keep only the numbers (ids) that match the request,
+ * pick the required count at random *within the right ranges*, and send back
+ * exactly those questions — 25, 75, 80 or 100, never the pool.
+ *
+ * A hard ceiling applies to every request: nobody can ask this endpoint for more
+ * than MAX_QUESTIONS, whether they use the site or craft the request by hand.
+ */
+
+export const MAX_QUESTIONS = 150;
+
+export interface SelectRequest {
+  /** `Subject::Chapter` keys the user selected. */
+  keys: string[];
+  years?: number[] | null;
+  target: "paper" | "mock";
+  /** paper */
+  mode?: PaperMode;
+  count?: number;
+  mcq?: number;
+  numerical?: number;
+  chapterAccuracy?: Record<string, { accuracy: number; attempts: number }>;
+  /** mock */
+  allowPartial?: boolean;
+  /** Deterministic runs for tests; omitted in production. */
+  seed?: number;
+}
+
+export interface PaperSelectResult {
+  target: "paper";
+  ids: string[];
+  requested: number;
+  delivered: number;
+  perSubject: Record<string, number>;
+  shortfall: number;
+  /** Questions in scope dropped because their text did not survive the PDF. */
+  excluded: number;
+  cappedAt: number;
+}
+
+export interface MockSelectResult {
+  target: "mock";
+  ids: string[];
+  isPartial: boolean;
+  canLaunchFull: boolean;
+  availability: MockSelection["availability"];
+  excluded: number;
+  cappedAt: number;
+}
+
+interface Row {
+  id: string;
+  subject: Subject;
+  chapter: string;
+  type: "MCQ" | "NUMERICAL";
+  difficulty: "Easy" | "Moderate" | "Hard";
+  year: number;
+  session: "Session 1" | "Session 2";
+  concept_cluster: string | null;
+  statement_latex: string | null;
+}
+
+const PAGE = 1000;
+
+/**
+ * Whether a statement is readable never changes for a given id, and the check is
+ * the expensive part of a large request. Remember it per warm instance.
+ */
+const readableCache = new Map<string, boolean>();
+
+function readable(row: Row): boolean {
+  const cached = readableCache.get(row.id);
+  if (cached !== undefined) return cached;
+  const ok = assessStatement(row.statement_latex).length === 0;
+  if (readableCache.size > 60_000) readableCache.clear();
+  readableCache.set(row.id, ok);
+  return ok;
+}
+
+export function scopeFromKeys(keys: string[]): { subjects: string[]; chapters: string[]; set: Set<string> } {
+  const set = new Set<string>();
+  const subjects = new Set<string>();
+  const chapters = new Set<string>();
+  for (const key of keys) {
+    const [subject, ...rest] = key.split("::");
+    const chapter = rest.join("::").trim();
+    if (!subject || !chapter) continue;
+    set.add(`${subject}::${chapter}`);
+    subjects.add(subject);
+    chapters.add(chapter);
+  }
+  return { subjects: [...subjects], chapters: [...chapters], set };
+}
+
+async function loadScope(
+  client: SupabaseClient,
+  keys: string[],
+): Promise<{ rows: PoolQuestion[]; excluded: number }> {
+  const { subjects, chapters, set } = scopeFromKeys(keys);
+  if (!set.size) return { rows: [], excluded: 0 };
+
+  const rows: Row[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await client
+      .from("questions")
+      .select(
+        "id,subject,chapter,type,difficulty,year,session,concept_cluster,statement_latex",
+      )
+      .in("subject", subjects)
+      .in("chapter", chapters)
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    rows.push(...((data ?? []) as Row[]));
+    if (!data || data.length < PAGE) break;
+  }
+
+  const inScope = rows.filter((row) => set.has(`${row.subject}::${row.chapter}`));
+  const usable = inScope.filter((row) => readable(row));
+
+  return {
+    rows: usable.map((row) => ({
+      id: row.id,
+      subject: row.subject,
+      chapter: row.chapter,
+      type: row.type,
+      difficulty: row.difficulty,
+      year: row.year,
+      session: row.session,
+      concept_cluster: row.concept_cluster ?? "",
+    })),
+    excluded: inScope.length - usable.length,
+  };
+}
+
+function client(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+/**
+ * The number of questions a request is allowed to ask for. Anything above the
+ * ceiling is refused before a single row is read.
+ */
+export function requestedCount(request: Pick<SelectRequest, "count" | "mcq" | "numerical">): number {
+  const typed = request.mcq !== undefined || request.numerical !== undefined;
+  return typed ? Math.max(0, (request.mcq ?? 0) + (request.numerical ?? 0)) : Math.max(0, request.count ?? 0);
+}
+
+export async function selectForPaper(request: SelectRequest): Promise<PaperSelectResult> {
+  const requested = requestedCount(request);
+  if (requested > MAX_QUESTIONS) {
+    throw new RangeError(`A paper can hold at most ${MAX_QUESTIONS} questions.`);
+  }
+
+  const { rows, excluded } = await loadScope(client(), request.keys);
+  const scopeYears = filterPoolByYears(rows, request.years);
+  const subjects =
+    (request.keys.length
+      ? SUBJECTS.filter((subject) => rows.some((row) => row.subject === subject))
+      : []) as Subject[];
+
+  const selection: GeneratedSelection = generatePaper({
+    pool: scopeYears,
+    subjects: subjects.length ? subjects : [...SUBJECTS],
+    count: requested,
+    mcq: request.mcq,
+    numerical: request.numerical,
+    mode: request.mode ?? "practice",
+    chapterAccuracy: request.chapterAccuracy,
+    years: request.years ?? undefined,
+    seed: request.seed,
+  });
+
+  return {
+    target: "paper",
+    ids: selection.questions.map((q) => q.id),
+    requested,
+    delivered: selection.delivered,
+    perSubject: selection.perSubject,
+    shortfall: selection.shortfall,
+    excluded,
+    cappedAt: MAX_QUESTIONS,
+  };
+}
+
+export async function selectForMock(request: SelectRequest): Promise<MockSelectResult> {
+  const { rows, excluded } = await loadScope(client(), request.keys);
+  const selection = buildMockSelection(rows, [...SUBJECTS], {
+    allowPartial: Boolean(request.allowPartial),
+    years: request.years ?? undefined,
+    seed: request.seed,
+  });
+
+  return {
+    target: "mock",
+    ids: selection.questions.map((q) => q.id),
+    isPartial: selection.isPartial,
+    canLaunchFull: selection.canLaunchFull,
+    availability: selection.availability,
+    excluded,
+    cappedAt: MAX_QUESTIONS,
+  };
+}
+
+/**
+ * The setup screen's counts — per subject availability and the years present in
+ * the chosen chapters — derived from the pre-aggregated `chapter_year_counts`
+ * table, never from the questions themselves.
+ */
+export { mockAvailabilityFromCounts };

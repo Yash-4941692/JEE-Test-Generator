@@ -22,6 +22,12 @@ export interface PoolQuestion {
   concept_cluster: string;
 }
 
+/**
+ * Nobody gets more than this many questions in one paper, whatever the request
+ * says. Thieves work at scale; a student of JEE Main works in 75s and 90s.
+ */
+export const MAX_PAPER_QUESTIONS = 150;
+
 export interface GenerateRequest {
   pool: PoolQuestion[];
   subjects: Subject[];
@@ -237,11 +243,18 @@ export function generatePaper(req: GenerateRequest): GeneratedSelection {
   const rand = mulberry32(req.seed ?? Math.floor(Math.random() * 1_000_000));
   const pool = filterPoolByYears(req.pool, req.years);
   const typed = req.mcq !== undefined || req.numerical !== undefined;
-  const requested = typed ? Math.max(0, (req.mcq ?? 0) + (req.numerical ?? 0)) : req.count;
+  const wanted = typed ? Math.max(0, (req.mcq ?? 0) + (req.numerical ?? 0)) : req.count;
+  const requested = Math.min(wanted, MAX_PAPER_QUESTIONS);
 
-  const perSubjectCounts = typed ? {} : distributeCount(req.count, req.subjects);
-  const mcqPerSubject = typed ? distributeCount(req.mcq ?? 0, req.subjects) : {};
-  const numericalPerSubject = typed ? distributeCount(req.numerical ?? 0, req.subjects) : {};
+  // A hand-crafted request may ask for 400, but the ceiling holds and the split
+  // between sections is scaled down rather than truncated.
+  const scale = wanted > MAX_PAPER_QUESTIONS ? MAX_PAPER_QUESTIONS / wanted : 1;
+  const mcqWanted = Math.min(req.mcq ?? 0, Math.round((req.mcq ?? 0) * scale));
+  const numericalWanted = Math.min(req.numerical ?? 0, Math.max(0, requested - mcqWanted));
+
+  const perSubjectCounts = typed ? {} : distributeCount(requested, req.subjects);
+  const mcqPerSubject = typed ? distributeCount(mcqWanted, req.subjects) : {};
+  const numericalPerSubject = typed ? distributeCount(numericalWanted, req.subjects) : {};
 
   const out: PoolQuestion[] = [];
 
@@ -370,4 +383,56 @@ export function buildMockSelection(
 
   const isPartial = questions.length < MOCK_STRUCTURE.questionsTotal;
   return { questions, availability, isPartial, canLaunchFull };
+}
+
+/**
+ * Availability for the mock setup screen, computed from the pre-aggregated
+ * `chapter_year_counts` table instead of the questions themselves.
+ *
+ * The setup page only needs to know "are there enough MCQs and integer questions
+ * in these chapters for this year window" — downloading the pool to answer that
+ * was the reason the whole bank ended up in the browser.
+ */
+export function mockAvailabilityFromCounts(
+  counts: Array<{ subject: string; chapter: string; year: number; mcq: number; numerical: number }>,
+  selectedKeys: string[],
+  subjects: Subject[],
+  years?: number[] | null,
+): MockSetupSubjectAvailability[] {
+  const keys = new Set(selectedKeys);
+  const keepYear = years && years.length ? new Set(years) : null;
+
+  return subjects.map((subject) => {
+    let mcqAvailable = 0;
+    let numericalAvailable = 0;
+    const chapters = new Set<string>();
+
+    for (const row of counts) {
+      if (row.subject !== subject) continue;
+      if (!keys.has(`${row.subject}::${row.chapter}`)) continue;
+      if (keepYear && !keepYear.has(row.year)) continue;
+      mcqAvailable += row.mcq;
+      numericalAvailable += row.numerical;
+      if (row.mcq + row.numerical > 0) chapters.add(row.chapter);
+    }
+
+    return {
+      subject,
+      chapterCount: chapters.size,
+      mcqAvailable,
+      mcqRequired: MOCK_STRUCTURE.mcqPerSubject,
+      numericalAvailable,
+      numericalRequired: MOCK_STRUCTURE.numericalPerSubject,
+      enough:
+        mcqAvailable >= MOCK_STRUCTURE.mcqPerSubject && numericalAvailable >= MOCK_STRUCTURE.numericalPerSubject,
+    };
+  });
+}
+
+/** How many questions a partial mock would actually contain. */
+export function mockPartialSize(availability: MockSetupSubjectAvailability[]): number {
+  return availability.reduce(
+    (total, a) => total + Math.min(a.mcqAvailable, a.mcqRequired) + Math.min(a.numericalAvailable, a.numericalRequired),
+    0,
+  );
 }

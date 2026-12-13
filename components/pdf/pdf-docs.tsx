@@ -4,6 +4,7 @@ import type { PaperSolution } from "@/lib/paper-solutions";
 import type { Question } from "@/lib/types";
 import { MathText } from "../math-text";
 import { paperSections, sectionRangeLabel, SUBJECT_ACCENT, type PaperSection } from "@/lib/sections";
+import { PrintWatermark } from "@/components/watermark";
 
 /**
  * The three printable documents. They are mounted off-screen so the print
@@ -179,6 +180,7 @@ export function PaperPdfDocs({
   generatedAt,
   markingLabel,
   solutions,
+  viewerLabel,
 }: {
   paperTitle: string;
   modeLabel: string;
@@ -188,6 +190,8 @@ export function PaperPdfDocs({
   markingLabel: string;
   /** Solutions written on the paper page, keyed by question id. */
   solutions?: Record<string, PaperSolution>;
+  /** Whose copy this is, stamped into the printed watermark. */
+  viewerLabel?: string | null;
 }) {
   const solutionFor = (question: Question) => solutions?.[question.id];
   const solutionText = (question: Question) =>
@@ -213,6 +217,7 @@ export function PaperPdfDocs({
     <>
       <div id="pdf-doc-questions" className="pdf-doc" aria-hidden="true">
         <div className="pdf-page">
+          <PrintWatermark label={viewerLabel} />
           <DocHeader
             title={paperTitle}
             subtitle={`${modeLabel} · Question Paper`}
@@ -241,6 +246,7 @@ export function PaperPdfDocs({
 
       <div id="pdf-doc-key" className="pdf-doc" aria-hidden="true">
         <div className="pdf-page">
+          <PrintWatermark label={viewerLabel} />
           <DocHeader
             title={paperTitle}
             subtitle="Official Answer Key"
@@ -273,6 +279,7 @@ export function PaperPdfDocs({
 
       <div id="pdf-doc-solutions" className="pdf-doc" aria-hidden="true">
         <div className="pdf-page">
+          <PrintWatermark label={viewerLabel} />
           <DocHeader
             title={paperTitle}
             subtitle="Detailed Solutions"

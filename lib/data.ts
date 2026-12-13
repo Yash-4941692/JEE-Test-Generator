@@ -2,9 +2,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseBrowser } from "./supabase/client";
-import type { ChapterCount, ConceptCluster, Question, Subject } from "./types";
+import type { ChapterCount, ConceptCluster, MockSetupSubjectAvailability, PaperMode, Question, Subject } from "./types";
 import { chapterKey } from "./types";
-import type { PoolQuestion } from "./generator";
 import type { YearCount } from "./years";
 
 const QUESTION_COLUMNS =
@@ -87,40 +86,75 @@ export function countMap(counts: ChapterCount[]): Map<string, ChapterCount> {
 }
 
 /**
- * Questions a paper may be drawn from.
+ * Ask the server for a paper's questions.
  *
- * The readability check needs the statement text, which is why this is one
- * request to the server rather than a table read: the dictionary that decides
- * whether a statement is English lives there. Rows that fail are counted in
- * `excluded` and never reach the generator, so a question whose text was
- * destroyed by a PDF scan cannot end up in front of a student.
+ * The browser no longer downloads the pool and picks from it: it describes the
+ * scope and gets back the ids of the questions that were chosen — 25, 75, 80,
+ * 100, never the bank. The server does the filtering by subject, chapter and
+ * year, and the random pick inside those ranges.
  */
-export async function fetchQuestionPool(selectedKeys: string[]): Promise<PoolQuestion[]> {
-  if (!selectedKeys.length) return [];
-  const response = await fetch("/api/questions/pool", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ keys: selectedKeys }),
-  });
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(payload?.error ?? "Could not load the question pool.");
-  }
-  const payload = (await response.json()) as { pool?: PoolQuestion[] };
-  return payload.pool ?? [];
+export interface PaperSelection {
+  ids: string[];
+  requested: number;
+  delivered: number;
+  shortfall: number;
+  perSubject: Record<string, number>;
+  excluded: number;
+  cappedAt: number;
 }
 
-/** How many questions in this scope are unreadable and therefore excluded. */
-export async function fetchExcludedCount(selectedKeys: string[]): Promise<number> {
-  if (!selectedKeys.length) return 0;
-  const response = await fetch("/api/questions/pool", {
+export interface MockSelectionResult {
+  ids: string[];
+  isPartial: boolean;
+  canLaunchFull: boolean;
+  availability: MockSetupSubjectAvailability[];
+  excluded: number;
+}
+
+async function postSelect(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const response = await fetch("/api/questions/select", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ keys: selectedKeys }),
+    body: JSON.stringify(body),
   });
-  if (!response.ok) return 0;
-  const payload = (await response.json()) as { excluded?: number };
-  return payload.excluded ?? 0;
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
+  if (!response.ok) throw new Error(payload.error ?? "Could not choose questions.");
+  return payload;
+}
+
+export async function selectPaperQuestions(input: {
+  keys: string[];
+  years?: number[] | null;
+  mode: PaperMode;
+  mcq: number;
+  numerical: number;
+  chapterAccuracy?: Record<string, { accuracy: number; attempts: number }>;
+}): Promise<PaperSelection> {
+  const payload = await postSelect({ ...input, target: "paper" });
+  return {
+    ids: (payload.ids as string[]) ?? [],
+    requested: Number(payload.requested ?? 0),
+    delivered: Number(payload.delivered ?? 0),
+    shortfall: Number(payload.shortfall ?? 0),
+    perSubject: (payload.perSubject as Record<string, number>) ?? {},
+    excluded: Number(payload.excluded ?? 0),
+    cappedAt: Number(payload.cappedAt ?? 150),
+  };
+}
+
+export async function selectMockQuestions(input: {
+  keys: string[];
+  years?: number[] | null;
+  allowPartial: boolean;
+}): Promise<MockSelectionResult> {
+  const payload = await postSelect({ ...input, target: "mock" });
+  return {
+    ids: (payload.ids as string[]) ?? [],
+    isPartial: Boolean(payload.isPartial),
+    canLaunchFull: Boolean(payload.canLaunchFull),
+    availability: (payload.availability as MockSetupSubjectAvailability[]) ?? [],
+    excluded: Number(payload.excluded ?? 0),
+  };
 }
 
 /**

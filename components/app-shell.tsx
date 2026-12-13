@@ -13,6 +13,7 @@ import { BrandLockup } from "./brand";
 import { ThemeToggle } from "./theme-provider";
 import { Modal, Notice, Spinner } from "./ui";
 import { SolutionPipelineDriver } from "./solution-pipeline-driver";
+import { SiteWatermark } from "./watermark";
 
 interface NavItem {
   href: string;
@@ -340,6 +341,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Invisible: drains the solution backlog while the admin uses the site. */}
         <SolutionPipelineDriver />
+
+        {/* Names the site over every question, option and solution shown here. */}
+        <SiteWatermark />
 
         {/* Mobile bottom nav */}
         <nav
