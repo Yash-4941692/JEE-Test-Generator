@@ -7,17 +7,15 @@ import { fetchChapterCounts } from "@/lib/data";
 import { fetchSolutionHealth, type SolutionStorageHealth } from "@/lib/api-client";
 import { ALL_CHAPTERS } from "@/lib/syllabus";
 import { Icon } from "@/components/icons";
-import { Notice, SectionHeader, Spinner, Stat } from "@/components/ui";
+import { Notice, Spinner, Stat } from "@/components/ui";
 import { FeedbackInbox } from "@/components/admin/feedback-inbox";
 import { TextQualityCard } from "@/components/admin/text-quality";
 import { ManageQuestions } from "@/components/admin/manage-questions";
 import { SolutionPipeline } from "@/components/admin/solution-pipeline";
 
 export default function AdminPage() {
-  const { user, profile, isAdmin, loading, claimAdmin, refreshProfile } = useAuth();
+  const { user, profile, isAdmin, loading, signOut } = useAuth();
   const [stats, setStats] = useState<{ total: number; chapters: number } | null>(null);
-  const [claiming, setClaiming] = useState(false);
-  const [claimError, setClaimError] = useState<string | null>(null);
   const [health, setHealth] = useState<SolutionStorageHealth | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
 
@@ -49,19 +47,6 @@ export default function AdminPage() {
     };
   }, [isAdmin, refreshStats]);
 
-  async function handleClaim() {
-    setClaimError(null);
-    setClaiming(true);
-    try {
-      await claimAdmin();
-      await refreshProfile();
-    } catch (e) {
-      setClaimError(e instanceof Error ? e.message : "Could not claim admin access.");
-    } finally {
-      setClaiming(false);
-    }
-  }
-
   if (loading) {
     return <div className="flex items-center gap-2 py-20 text-sm muted"><Spinner size={16} /> Checking admin access…</div>;
   }
@@ -72,11 +57,8 @@ export default function AdminPage() {
         <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl" style={{ backgroundColor: "var(--primary-soft)", color: "var(--primary)" }}>
           <Icon name="lock" size={22} />
         </span>
-        <h1 className="mt-3 text-xl font-bold">Admin sign-in required</h1>
-        <p className="mt-1.5 text-sm muted">
-          The admin panel manages the authentic question bank. Sign in with the account that holds admin
-          privileges.
-        </p>
+        <h1 className="mt-3 text-xl font-bold">Sign in to continue</h1>
+        <p className="mt-1.5 text-sm muted">This area is restricted to the site administrator.</p>
         <Link href="/login?next=/admin" className="btn btn-primary mt-4">
           <Icon name="user" size={15} /> Sign in
         </Link>
@@ -85,41 +67,30 @@ export default function AdminPage() {
   }
 
   if (!isAdmin) {
+    // Deliberately unhelpful. A signed-in non-admin is told that the area is
+    // restricted and nothing else: no claim button, no SQL to copy, no hint at
+    // how the role is granted. Privileges are set in the database by the owner;
+    // a page that explains the path is a page that invites people to walk it.
     return (
-      <div className="mx-auto max-w-xl space-y-4">
-        <div className="card p-8 text-center">
-          <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl" style={{ backgroundColor: "var(--warn-soft)", color: "var(--warn)" }}>
-            <Icon name="shield" size={22} />
-          </span>
-          <h1 className="mt-3 text-xl font-bold">You are not an administrator</h1>
-          <p className="mt-1.5 text-sm muted">
-            Signed in as <strong>{profile?.email ?? user.email}</strong>. Admin tools (publishing and
-            uploads) are restricted by Row-Level Security.
-          </p>
-
-          <div className="mt-4 rounded-xl border px-4 py-3 text-left text-xs" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}>
-            <p className="font-semibold">First-time setup</p>
-            <p className="mt-1 muted">
-              If no administrator exists yet, you can claim the role once. Afterwards, ask an existing admin
-              to grant access.
-            </p>
-          </div>
-
-          {claimError && <div className="mt-3"><Notice tone="danger" icon="alert">{claimError}</Notice></div>}
-
-          <button className="btn btn-primary mt-4" onClick={handleClaim} disabled={claiming}>
-            {claiming ? <Spinner size={14} /> : <Icon name="shield" size={15} />}
-            Claim admin access
+      <div className="card mx-auto max-w-lg p-8 text-center">
+        <span
+          className="mx-auto grid h-12 w-12 place-items-center rounded-2xl"
+          style={{ backgroundColor: "var(--surface-3)", color: "var(--fg-soft)" }}
+        >
+          <Icon name="lock" size={22} />
+        </span>
+        <h1 className="mt-3 text-xl font-bold">This area is restricted</h1>
+        <p className="mt-1.5 text-sm muted">
+          Signed in as <strong>{profile?.email ?? user.email}</strong>. This account does not have access to the
+          admin panel.
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <Link href="/dashboard" className="btn btn-primary">
+            <Icon name="dashboard" size={15} /> Back to the dashboard
+          </Link>
+          <button className="btn" onClick={() => void signOut()}>
+            <Icon name="user" size={15} /> Sign out
           </button>
-        </div>
-
-        <div className="card p-5">
-          <SectionHeader title="Have the SQL editor open?" subtitle="Run this once to grant admin rights to your account" />
-          <pre className="overflow-x-auto rounded-lg p-3 text-[11px]" style={{ backgroundColor: "var(--surface-3)" }}>
-{`update public.user_profiles
-   set is_admin = true
- where email = '${profile?.email ?? user.email ?? "you@example.com"}';`}
-          </pre>
         </div>
       </div>
     );

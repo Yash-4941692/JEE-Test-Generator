@@ -119,8 +119,14 @@ update public.user_profiles set is_admin = true where email = 'you@example.com';
 ```
 
 Only `is_admin = true` users see the **Admin Panel** tab, and **RLS rejects** all
-question/storage writes from everyone else. The `/admin` page still offers a one-time
-**“Claim admin access”** fallback (`claim_admin()` RPC) for a brand-new project with zero admins.
+question/storage writes from everyone else.
+
+There is **no self-service path to admin** — not a button, not an RPC, not a hint on the
+page. A signed-in non-admin who opens `/admin` is told that the area is restricted and
+nothing more. The role is granted in the database, by whoever owns the project, one row at
+a time (the `update … set is_admin = true` above). Migration `0013` retires the old
+`claim_admin()` bootstrap function for exactly this reason: a privilege that grants itself
+is not a privilege.
 
 ### Display name
 
@@ -299,7 +305,7 @@ Migrations (all applied to the project above):
 
 Views (security invoker): `chapter_question_counts`, `concept_cluster_counts`.
 
-`public.is_admin(uid)` is a `SECURITY DEFINER` helper so admin policies don't recurse; `tg_guard_profile_admin()` blocks privilege escalation; `claim_admin()` bootstraps the first administrator.
+`public.is_admin(uid)` is a `SECURITY DEFINER` helper so admin policies don't recurse; `tg_guard_profile_admin()` blocks privilege escalation, so no account can raise its own `is_admin` flag. Admin rights are granted by hand in the SQL editor (migration `0013` removed the old `claim_admin()` bootstrap function).
 
 ### Storage
 

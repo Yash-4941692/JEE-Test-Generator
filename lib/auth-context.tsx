@@ -17,7 +17,6 @@ interface AuthContextValue {
     patch: Partial<Pick<UserProfile, "selected_chapters" | "marking_pattern" | "display_name">>,
   ) => Promise<void>;
   signOut: () => Promise<void>;
-  claimAdmin: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -128,12 +127,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
   }, []);
 
-  const claimAdmin = useCallback(async () => {
-    const { error } = await supabaseBrowser().rpc("claim_admin");
-    if (error) throw new Error(error.message);
-    await refreshProfile();
-  }, [refreshProfile]);
-
   const store = useMemo(() => createStore(user?.id ?? null), [user?.id]);
 
   const value = useMemo<AuthContextValue>(
@@ -146,9 +139,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       refreshProfile,
       updateProfile,
       signOut,
-      claimAdmin,
     }),
-    [user, profile, loading, store, refreshProfile, updateProfile, signOut, claimAdmin],
+    [user, profile, loading, store, refreshProfile, updateProfile, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

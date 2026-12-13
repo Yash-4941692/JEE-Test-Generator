@@ -242,8 +242,7 @@ export default function DashboardPage() {
               </Link>
             ) : (
               <span className="text-xs muted">
-                Ask your administrator to publish chapter PYQs — or, if you are setting this up, claim admin
-                access from the Admin Panel.
+                Ask your administrator to publish chapter PYQs for the chapters you need.
               </span>
             )}
             <Link href="/chapters" className="btn btn-secondary btn-sm">Browse all {TOTAL_UNITS} chapters</Link>
