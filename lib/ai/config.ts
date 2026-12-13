@@ -42,14 +42,6 @@ interface ProviderSpec {
 
 const SPECS: ProviderSpec[] = [
   {
-    id: "gemini",
-    label: "Google Gemini",
-    kind: "gemini",
-    baseUrl: "https://generativelanguage.googleapis.com",
-    models: ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"],
-    keyVars: ["GEMINI_API_KEY"],
-  },
-  {
     id: "groq",
     label: "Groq",
     kind: "openai",
@@ -60,11 +52,12 @@ const SPECS: ProviderSpec[] = [
     models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
   },
   {
-    id: "cerebras",
-    label: "Cerebras",
-    kind: "openai",
-    baseUrl: "https://api.cerebras.ai/v1",
-    models: ["llama-3.3-70b", "llama3.1-8b"],
+    id: "gemini",
+    label: "Google Gemini",
+    kind: "gemini",
+    baseUrl: "https://generativelanguage.googleapis.com",
+    models: ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"],
+    keyVars: ["GEMINI_API_KEY"],
   },
   {
     id: "openrouter",
@@ -72,26 +65,29 @@ const SPECS: ProviderSpec[] = [
     kind: "openai",
     baseUrl: "https://openrouter.ai/api/v1",
     // OpenRouter is a marketplace, so the *models* are the choice that matters,
-    // not the company. Defaults are Meta (US), Google (US) and Mistral (France);
-    // the popular Chinese models (DeepSeek, Qwen) are deliberately not in the
-    // default chain. Add them with OPENROUTER_MODEL="deepseek/…,qwen/…" if wanted.
+    // not the company. The popular Chinese models (DeepSeek, Qwen, GLM, MiniMax)
+    // are deliberately not in the default chain; add them with
+    // OPENROUTER_MODEL="deepseek/…,qwen/…" if you ever want them.
+    // `:free` ids are pulled or repriced every few weeks — Llama 3.3 70B, Gemma 3
+    // and GPT-OSS all lost their free variants inside 2026 — so these are the
+    // non-Chinese ones OpenRouter still served at the end of 2026, best first.
+    // A dead id is only a wasted attempt: the router retires it for the instance
+    // and moves on. `openrouter/free` exists and would never rot, but it picks a
+    // free model at random, which can mean a Chinese host — not a default here.
+    // Check https://openrouter.ai/models?max_price=0 when they stop answering.
     models: [
-      "meta-llama/llama-3.3-70b-instruct:free",
-      "google/gemma-3-27b-it:free",
-      "mistralai/mistral-small-3.2-24b-instruct:free",
+      "nvidia/nemotron-3.5-super-vl:free",
+      "meta/muse-ember-1.1:free",
+      "liquid/lfm-3-1.7b:free",
     ],
     headers: { "HTTP-Referer": "https://fuxjee.vercel.app", "X-Title": "Fux your JEE" },
   },
   {
-    id: "mistral",
-    label: "Mistral",
+    id: "cerebras",
+    label: "Cerebras",
     kind: "openai",
-    baseUrl: "https://api.mistral.ai/v1",
-    // Mistral's free mode stopped including API access in November 2026: a key
-    // works, but every call answers 402 until billing is switched on, and the
-    // old Nemo id is retired. Kept in the list because it is one env var away
-    // for anyone who does enable billing; the chain simply moves on otherwise.
-    models: ["mistral-medium-latest", "mistral-small-latest", "ministral-8b-latest"],
+    baseUrl: "https://api.cerebras.ai/v1",
+    models: ["llama-3.3-70b", "llama3.1-8b"],
   },
   {
     id: "together",
@@ -99,6 +95,17 @@ const SPECS: ProviderSpec[] = [
     kind: "openai",
     baseUrl: "https://api.together.xyz/v1",
     models: ["meta-llama/Llama-3.3-70B-Instruct-Turbo-Free", "meta-llama/Llama-Vision-Free"],
+  },
+  {
+    id: "mistral",
+    label: "Mistral",
+    kind: "openai",
+    baseUrl: "https://api.mistral.ai/v1",
+    // Last, deliberately. Mistral's free mode stopped including API access in
+    // November 2026 — a key works, every call answers 402 "billing_no_api_budget"
+    // — so it is only reachable after every free provider has been tried, and
+    // the shared health map then skips it for an hour at a time.
+    models: ["mistral-medium-latest", "mistral-small-latest", "ministral-8b-latest"],
   },
   {
     id: "deepseek",

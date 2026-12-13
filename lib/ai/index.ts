@@ -1,4 +1,5 @@
 import { providerConfigs, type ProviderConfig } from "./config";
+import { loadSharedHealth, rememberHealth, type SharedHealth } from "./health";
 import { ProviderError, callGemini, callOpenAiCompatible, type CallArgs } from "./call";
 import type { JsonSchema } from "./schema";
 import { validateAgainstSchema } from "./schema";
@@ -110,6 +111,9 @@ function cool(id: string, ms: number, reason: string): void {
   state.failures += 1;
   state.lastError = reason.slice(0, 300);
   state.cooldownUntil = Math.max(state.cooldownUntil, Date.now() + ms);
+  // Told to the other instances too: an account that has no API budget will still
+  // have none on the next request, whichever lambda answers it.
+  rememberHealth(id, { coolingUntil: state.cooldownUntil, lastError: state.lastError });
 }
 
 function noteSuccess(id: string, model: string): void {
@@ -119,6 +123,7 @@ function noteSuccess(id: string, model: string): void {
   state.lastError = undefined;
   state.lastOkAt = Date.now();
   workingModel.set(id, model);
+  rememberHealth(id, { coolingUntil: 0, lastOkAt: state.lastOkAt, lastError: null });
 }
 
 /** Test hook. Nothing in the app calls this. */
@@ -214,13 +219,25 @@ export function isDailyQuota(error: unknown): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * Providers in the order they should be tried *now*: healthy first, then the
- * ones cooling down (soonest first). Pure, so it can be tested.
+ * Providers in the order they should be tried *now*.
+ *
+ * Three rules, in this order:
+ *
+ *  1. Never-cooling before cooling, and among the cooling ones the soonest to
+ *     come back first.
+ *  2. Among providers that are ready, **the one that answered most recently
+ *     goes first**. This is the whole point of "use the one that works": a run
+ *     that Groq has already answered stays on Groq instead of paying for a
+ *     quota-exhausted Gemini on every single question.
+ *  3. Otherwise the configured order, so a cold start is predictable.
+ *
+ * Pure, so it can be tested.
  */
 export function orderProviders(
   configs: ProviderConfig[],
   now: number = Date.now(),
   getCooldown: (id: string) => number = (id) => health.get(id)?.cooldownUntil ?? 0,
+  getLastOk: (id: string) => number = (id) => health.get(id)?.lastOkAt ?? 0,
 ): ProviderConfig[] {
   return [...configs].sort((a, b) => {
     const aReady = getCooldown(a.id) <= now ? 0 : 1;
@@ -229,7 +246,10 @@ export function orderProviders(
     if (aReady === 1) {
       const delta = getCooldown(a.id) - getCooldown(b.id);
       if (delta !== 0) return delta;
+      return configs.indexOf(a) - configs.indexOf(b);
     }
+    const recency = getLastOk(b.id) - getLastOk(a.id);
+    if (recency !== 0) return recency;
     return configs.indexOf(a) - configs.indexOf(b);
   });
 }
@@ -299,7 +319,25 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
   let sawPolicy = false;
   let lastError: unknown;
 
-  for (const config of orderProviders(configs)) {
+  // What the other instances learned, cached for a few seconds. Reading it costs
+  // one small query per batch instead of one per question.
+  let shared = new Map<string, SharedHealth>();
+  try {
+    shared = await loadSharedHealth();
+  } catch {
+    /* a hint that cannot be read is no hint */
+  }
+  const sharedCooldown = (id: string) => shared.get(id)?.coolingUntil ?? 0;
+  const sharedLastOk = (id: string) => shared.get(id)?.lastOkAt ?? 0;
+
+  const ordered = orderProviders(
+    configs,
+    Date.now(),
+    (id) => Math.max(health.get(id)?.cooldownUntil ?? 0, sharedCooldown(id)),
+    (id) => Math.max(health.get(id)?.lastOkAt ?? 0, sharedLastOk(id)),
+  );
+
+  for (const config of ordered) {
     for (const model of modelsFor(config)) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
