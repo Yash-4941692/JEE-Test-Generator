@@ -346,3 +346,10 @@ grant execute on function public.retry_failed_solution_jobs(text) to anon, authe
 grant execute on function public.set_solution_worker(text, boolean) to anon, authenticated;
 grant execute on function public.solution_worker_stats(text) to anon, authenticated;
 grant execute on function public.recent_solution_jobs(text, int) to anon, authenticated;
+
+-- The background worker runs on the deployment's anon key: there is no service
+-- key in the Vercel environment, and adding one just to write a solution would
+-- skip every check `store_solution_draft` makes. The token argument is the
+-- protection — exactly as it already was for the on-demand route — so the
+-- function has to be executable by anon for the pipeline to persist anything.
+grant execute on function public.store_solution_draft(text, text, text) to anon;
