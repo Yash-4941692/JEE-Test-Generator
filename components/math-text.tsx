@@ -1,5 +1,8 @@
 import katex from "katex";
+import { KATEX_MACROS, splitMath } from "@/lib/math-segments";
 import { normalizeMarkup } from "@/lib/question-markup";
+
+export { splitMath };
 
 const cache = new Map<string, string>();
 
@@ -23,15 +26,6 @@ const HTML_IMAGE_RE = /<img\b[^>]*>/gi;
 export function sanitizeForDisplay(input: string): string {
   return (input ?? "").replace(HTML_IMAGE_RE, "").replace(MARKDOWN_IMAGE_RE, "").replace(INCLUDEGRAPHICS_RE, "");
 }
-
-/**
- * Aliases KaTeX needs on top of its own command set. Keep this list minimal and
- * never point a command at itself.
- */
-const KATEX_MACROS: Record<string, string> = {
-  // siunitx-style unit groups in imported chemistry/physics text.
-  "\\pu": "\\mathrm",
-};
 
 function renderTex(tex: string, display: boolean): string {
   const key = `${display ? "D" : "I"}:${tex}`;
@@ -75,8 +69,6 @@ function renderTex(tex: string, display: boolean): string {
   return html;
 }
 
-type Segment = { type: "text" | "math"; value: string; display?: boolean };
-
 /**
  * `**text**` is printed bold and `*text*` italic. Imported questions keep the
  * emphasis the original paper used ("which is **not** a meaningful quantity"),
@@ -105,35 +97,6 @@ function Prose({ value }: { value: string }) {
   }
   if (last < value.length) nodes.push(value.slice(last));
   return <>{nodes}</>;
-}
-
-const MATH_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\$[^$\n]+?\$|\\\([\s\S]+?\\\))/g;
-
-export function splitMath(input: string): Segment[] {
-  const segments: Segment[] = [];
-  let lastIndex = 0;
-  const text = input ?? "";
-  const re = new RegExp(MATH_RE.source, "g");
-  let match: RegExpExecArray | null;
-
-  while ((match = re.exec(text))) {
-    if (match.index > lastIndex) {
-      segments.push({ type: "text", value: text.slice(lastIndex, match.index) });
-    }
-    const raw = match[0];
-    if (raw.startsWith("$$")) {
-      segments.push({ type: "math", value: raw.slice(2, -2), display: true });
-    } else if (raw.startsWith("\\[")) {
-      segments.push({ type: "math", value: raw.slice(2, -2), display: true });
-    } else if (raw.startsWith("\\(")) {
-      segments.push({ type: "math", value: raw.slice(2, -2), display: false });
-    } else {
-      segments.push({ type: "math", value: raw.slice(1, -1), display: false });
-    }
-    lastIndex = match.index + raw.length;
-  }
-  if (lastIndex < text.length) segments.push({ type: "text", value: text.slice(lastIndex) });
-  return segments;
 }
 
 /**

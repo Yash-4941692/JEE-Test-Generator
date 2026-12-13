@@ -1,0 +1,383 @@
+import { Type } from "@google/genai";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { generateJson } from "./gemini";
+import { answerMatches, normalizeAnswer } from "./scoring";
+import { cleanSolutionText, digitSequence, solutionMarkupProblem } from "./solution-latex";
+import { signSolution } from "./solution-signature";
+import type { QuestionType } from "./types";
+
+/**
+ * Writing one worked solution.
+ *
+ * This lives outside the route because two callers need exactly the same
+ * behaviour: `/api/solutions` (a student opening a question, or a paper export)
+ * and the background pipeline (`/api/solutions/worker`). Keeping two copies is
+ * how one of them ended up rewriting questions that the other had already
+ * written.
+ *
+ * Every outcome is recorded in `solution_jobs`, which is what stops a question
+ * that failed twice from being rewritten on the next click, and what the admin's
+ * report counts.
+ */
+
+export interface SourceQuestion {
+  id: string;
+  type: QuestionType;
+  subject: string;
+  chapter: string;
+  statement_latex: string;
+  options_json: Record<string, string> | null;
+  correct_answer: string;
+  solution_latex: string | null;
+  solution_status: string | null;
+}
+
+export interface GeneratedSolution {
+  id: string;
+  /** cached = a stored solution (official, confirmed, or a stored draft). */
+  status: "cached" | "ai_verified" | "unavailable";
+  solution_latex: string;
+  note: string;
+  /** True when the stored text is the official solution — nothing to vote on. */
+  official?: boolean;
+  /** Set on freshly written text so the student's "correct" click can store it. */
+  signature?: string;
+  /** A stored, non-official solution that a student has confirmed. */
+  confirmed?: boolean;
+  /** What this student said about the stored solution last time, if anything. */
+  your_verdict?: "correct" | "wrong";
+}
+
+const SOLUTION_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    solution_latex: { type: Type.STRING },
+    final_answer: { type: Type.STRING },
+  },
+  required: ["solution_latex", "final_answer"],
+  propertyOrdering: ["solution_latex", "final_answer"],
+} as const;
+
+const JUDGE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    same_answer: { type: Type.BOOLEAN },
+    reason: { type: Type.STRING },
+  },
+  required: ["same_answer", "reason"],
+  propertyOrdering: ["same_answer", "reason"],
+} as const;
+
+/** How many times the writer will fail on one question before it is left alone. */
+export const MAX_ATTEMPTS = 2;
+
+const FORMAT_RULES = `OUTPUT FORMAT — the app renders your text with KaTeX, so it must be valid LaTeX and nothing else:
+- Inline maths in single $...$, display maths in $$...$$ on its own line.
+- KaTeX-supported commands only: \\frac{}{}, \\sqrt{}, \\times, \\rightarrow, \\mathrm{...}, \\begin{aligned}...\\end{aligned}. Never \\begin{align}, never \\ce{...}, never \\over, never \\label or \\tag.
+- No Markdown (no #, **, backticks, tables, bullet lists with -), no HTML, no images.
+- Plain sentences outside the $ signs. Units in \\mathrm{...} inside maths.
+- Never mention that you are an AI, never hedge, never ask a question.`;
+
+function describe(q: SourceQuestion): string {
+  const options = q.options_json
+    ? Object.entries(q.options_json)
+        .filter(([, value]) => value && value.trim())
+        .map(([key, value]) => `(${key}) ${value}`)
+        .join("\n")
+    : "";
+  return [
+    `Subject: ${q.subject}`,
+    `Chapter: ${q.chapter}`,
+    `Type: ${q.type === "MCQ" ? "single-correct MCQ with options A-D" : "numerical-value question (no options)"}`,
+    `Question:\n${q.statement_latex}`,
+    options ? `Options:\n${options}` : "",
+    `Official answer key: ${q.correct_answer}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function solvePrompt(q: SourceQuestion, previous?: { answer: string; wanted: string }): string {
+  const correction = previous
+    ? `\n\nYOUR PREVIOUS ATTEMPT WAS WRONG. It ended at "${previous.answer}" but the printed answer key says "${previous.wanted}". Re-derive the solution carefully and make sure the arithmetic, signs and units really produce "${previous.wanted}". Do not simply restate the key — show the working that reaches it.`
+    : "";
+  return `You are a JEE Main physics/chemistry/mathematics teacher writing the model solution that appears under a solved question.
+
+${describe(q)}
+
+Write a complete step-by-step solution:
+1. Name the concept in one short sentence, then show the standard formula you will use.
+2. Substitute the numbers/symbols and simplify, one line at a time. Every display equation on its own $$...$$ line.
+3. Finish with a final line beginning "Therefore" that states the answer exactly as the key does.
+
+"final_answer" must be the bare answer you reached: for an MCQ the single letter A, B, C or D; for a numerical question the number only (no unit, no text). It must equal the official answer key value.
+
+${FORMAT_RULES}${correction}
+
+Return JSON only: {"solution_latex": "...", "final_answer": "..."}.`;
+}
+
+function repairPrompt(q: SourceQuestion, draft: string, problem: string): string {
+  return `You are a LaTeX proof-reader. Rewrite the solution below so it renders perfectly in KaTeX, without changing a single number, sign, symbol or conclusion.
+
+${describe(q)}
+
+THE RENDERER FAILED ON THE DRAFT BELOW with this error:
+${problem}
+
+SOLUTION TO REPAIR:
+${draft}
+
+Rewrite the whole solution. Keep every step and every number exactly as it is; change only how the maths is written so it renders. Prefer simple constructions: \\frac{}{}, \\sqrt{}, plain _ and ^ subscripts, \\begin{aligned} with \\\\ line breaks, \\mathrm{} for units. Never use \\ce, \\begin{align}, \\over, \\tag, \\label, \\begin{equation}, or \\text containing maths. No Markdown.
+
+${FORMAT_RULES}
+
+Return JSON only: {"solution_latex": "...", "final_answer": "<the same final answer>"}.`;
+}
+
+function answerAgrees(q: SourceQuestion, finalAnswer: string): boolean {
+  const generated = (finalAnswer ?? "").trim();
+  if (!generated) return false;
+  const key = (q.correct_answer ?? "").trim();
+  if (!key) return false;
+
+  if (q.type === "MCQ") {
+    const letter = normalizeAnswer(generated).replace(/[^A-D]/g, "").slice(0, 1);
+    if (!letter) return false;
+    return letter === normalizeAnswer(key).replace(/[^A-D]/g, "").slice(0, 1);
+  }
+
+  if (answerMatches(generated, key)) return true;
+  // 1 % tolerance for numerical answers written in different precision.
+  const a = Number(generated.replace(/[^0-9eE+\-.]/g, ""));
+  const b = Number(key.replace(/[^0-9eE+\-.]/g, ""));
+  if (Number.isFinite(a) && Number.isFinite(b) && b !== 0) {
+    return Math.abs(a - b) <= Math.max(Math.abs(b) * 0.01, 1e-3);
+  }
+  return false;
+}
+
+async function judgeEquivalence(q: SourceQuestion, generated: string): Promise<boolean> {
+  try {
+    const result = await generateJson<{ same_answer: boolean }>({
+      parts: [
+        {
+          text: `Two answers to the same ${q.type === "MCQ" ? "multiple-choice" : "numerical"} JEE Main question.
+
+Official answer key: ${q.correct_answer}
+Answer produced by a model: ${generated}
+
+Are these the same answer, allowing for equivalent written forms (0.5 vs 1/2, 2√3 vs 3.464, "B" vs "option B", -2 vs −2, scientific notation, trailing zeros)? Ignore units and formatting. Answer true only if a student giving the second would be marked correct.`,
+        },
+      ],
+      schema: JUDGE_SCHEMA,
+      temperature: 0,
+      topP: 0.8,
+      maxOutputTokens: 512,
+    });
+    return Boolean(result.data?.same_answer);
+  } catch {
+    return false;
+  }
+}
+
+/** One generation attempt, then up to two model repairs of anything KaTeX refuses. */
+async function writeDraft(
+  q: SourceQuestion,
+  previous?: { answer: string; wanted: string },
+): Promise<{ latex: string; finalAnswer: string } | null> {
+  const first = await generateJson<{ solution_latex: string; final_answer: string }>({
+    parts: [{ text: solvePrompt(q, previous) }],
+    schema: SOLUTION_SCHEMA,
+    temperature: 0.15,
+    topP: 0.95,
+    maxOutputTokens: 4096,
+  });
+
+  let latex = cleanSolutionText(first.data?.solution_latex ?? "");
+  const finalAnswer = (first.data?.final_answer ?? "").trim();
+  if (!latex) return null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const problem = solutionMarkupProblem(latex);
+    if (!problem) break;
+    try {
+      const repaired = await generateJson<{ solution_latex: string; final_answer: string }>({
+        parts: [{ text: repairPrompt(q, latex, problem) }],
+        schema: SOLUTION_SCHEMA,
+        temperature: 0,
+        topP: 0.8,
+        maxOutputTokens: 4096,
+      });
+      const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
+      // Only accept the repair when it renders and preserves every digit: a
+      // proof-reader that "fixes" a sign has answered a different question.
+      if (!candidate || digitSequence(candidate) !== digitSequence(latex)) break;
+      latex = candidate;
+    } catch {
+      break;
+    }
+  }
+
+  return { latex, finalAnswer };
+}
+
+// ---------------------------------------------------------------------------
+// The queue the office reads
+// ---------------------------------------------------------------------------
+
+export interface JobGate {
+  skip: boolean;
+  note: string | null;
+}
+
+/** Asked before writing for a student: has this question already failed twice? */
+export async function solutionJobGate(
+  client: SupabaseClient,
+  token: string | undefined,
+  id: string,
+): Promise<JobGate> {
+  if (!token) return { skip: false, note: null };
+  const { data, error } = await client.rpc("solution_job_gate", { p_token: token, p_id: id });
+  if (error || !data) return { skip: false, note: null };
+  const record = data as { skip?: boolean; note?: string | null };
+  return { skip: Boolean(record.skip), note: record.note ?? null };
+}
+
+async function recordJob(
+  client: SupabaseClient,
+  token: string | undefined,
+  id: string,
+  ok: boolean,
+  note: string,
+): Promise<void> {
+  if (!token) return;
+  try {
+    await client.rpc("finish_solution_job", {
+      p_token: token,
+      p_id: id,
+      p_ok: ok,
+      p_note: note.slice(0, 500),
+    });
+  } catch {
+    /* the queue is bookkeeping — never let it fail a solution */
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+export async function buildSolution(
+  client: SupabaseClient,
+  q: SourceQuestion,
+  token: string | undefined,
+): Promise<GeneratedSolution> {
+  const cached = (q.solution_latex ?? "").trim();
+  if (cached && (q.solution_status ?? "none") !== "none") {
+    return {
+      id: q.id,
+      status: "cached",
+      solution_latex: cached,
+      note: "",
+      official: q.solution_status === "official",
+      confirmed: q.solution_status === "ai_confirmed",
+    };
+  }
+
+  // A question that has already failed twice is not rewritten again. Without
+  // this, every "write missing solutions" click paid for the same broken answer.
+  const gate = await solutionJobGate(client, token, q.id);
+  if (gate.skip) {
+    return {
+      id: q.id,
+      status: "unavailable",
+      solution_latex: "",
+      note: gate.note ?? "This question was set aside after repeated failures. The answer key is correct.",
+    };
+  }
+
+  let draft = await writeDraft(q);
+  if (!draft) {
+    const note = "The solution writer returned nothing.";
+    await recordJob(client, token, q.id, false, note);
+    return { id: q.id, status: "unavailable", solution_latex: "", note };
+  }
+
+  let verified = answerAgrees(q, draft.finalAnswer);
+  if (!verified) verified = await judgeEquivalence(q, draft.finalAnswer);
+
+  // One corrective attempt: tell the model what the printed key says and make it redo the work.
+  if (!verified) {
+    const retry = await writeDraft(q, { answer: draft.finalAnswer, wanted: q.correct_answer });
+    if (retry) {
+      draft = retry;
+      verified = answerAgrees(q, draft.finalAnswer);
+      if (!verified) verified = await judgeEquivalence(q, draft.finalAnswer);
+    }
+  }
+
+  if (!verified) {
+    // Never show a worked solution that contradicts the printed key.
+    const note = `The written solution did not end at the official answer (${q.correct_answer}), so it was withheld.`;
+    await recordJob(client, token, q.id, false, note);
+    return { id: q.id, status: "unavailable", solution_latex: "", note };
+  }
+
+  // The last gate is the real renderer, not a pattern: a formula KaTeX refuses
+  // would reach the student as a red error box.
+  const problem = solutionMarkupProblem(draft.latex);
+  if (problem) {
+    const note = `The written solution would not render (${problem}), so it was withheld.`;
+    await recordJob(client, token, q.id, false, note);
+    return { id: q.id, status: "unavailable", solution_latex: "", note };
+  }
+
+  if (!token) {
+    return { id: q.id, status: "ai_verified", solution_latex: draft.latex, note: "" };
+  }
+
+  // Keep the verified solution. Storing it here is what stops a reopened question
+  // from writing a brand-new solution.
+  const { data: storeOutcome, error: storeError } = await client.rpc("store_solution_draft", {
+    p_id: q.id,
+    p_solution: draft.latex,
+    p_token: token,
+  });
+  const outcome = String(storeOutcome ?? "");
+
+  if (!storeError && (outcome === "stored" || outcome === "exists")) {
+    await recordJob(client, token, q.id, true, "");
+    return { id: q.id, status: "cached", solution_latex: draft.latex, note: "", official: false, confirmed: false };
+  }
+
+  if (!storeError && outcome === "conflict") {
+    // Another writer stored a different solution while this one was being
+    // written. Show theirs so two students never read two different texts.
+    const { data: current } = await client
+      .from("questions")
+      .select("solution_latex,solution_status")
+      .eq("id", q.id)
+      .maybeSingle();
+    const text = String(current?.solution_latex ?? "").trim();
+    if (text) {
+      await recordJob(client, token, q.id, true, "");
+      return {
+        id: q.id,
+        status: "cached",
+        solution_latex: text,
+        note: "",
+        official: current?.solution_status === "official",
+        confirmed: current?.solution_status === "ai_confirmed",
+      };
+    }
+  }
+
+  // Storage unavailable or refused: keep the text visible, signed, so a student
+  // can confirm it and the next click does not pay for it again.
+  return {
+    id: q.id,
+    status: "ai_verified",
+    solution_latex: draft.latex,
+    note: storeError ? `Solution storage failed: ${storeError.message}` : "",
+    signature: signSolution(q.id, draft.latex, token),
+  };
+}

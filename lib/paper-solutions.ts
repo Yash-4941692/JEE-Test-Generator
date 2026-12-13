@@ -25,6 +25,8 @@ export interface PaperSolution {
   verified: boolean;
   /** bank = was already stored; written = produced by this run. */
   source: "bank" | "written";
+  /** Proof the text came from our server, needed to store a vote on a draft. */
+  signature?: string;
 }
 
 export interface SolutionsRun {
@@ -169,6 +171,7 @@ export function usePaperSolutions(questions: Question[], canWrite: boolean) {
           const stored = Boolean(item.official || item.confirmed);
           fresh[item.id] = {
             latex: item.solution_latex,
+            signature: item.signature,
             // A solution another reader stored while this run was going is
             // verified; text this run wrote is not.
             verified: stored,
