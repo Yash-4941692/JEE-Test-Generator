@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { MAX_QUESTIONS, selectForMock, selectForPaper, type SelectRequest } from "@/lib/pool-select";
 import { signQuestionIds } from "@/lib/question-signature";
 import { allowRequest, clientKey } from "@/lib/rate-limit";
+import { isAdminRequest } from "@/lib/api-auth";
 
 /**
  * The only way a paper or a mock gets its questions.
@@ -35,8 +36,11 @@ export async function POST(request: Request) {
   // A student asks for a handful of papers an hour. A script that wants the
   // whole bank has to draw it 150 random questions at a time, so slowing the
   // draw is what makes that pointless rather than instant.
+  // Limits are for strangers. The owner runs this site and can draw as much as
+  // they like, as often as they like.
+  const owner = await isAdminRequest(request);
   const ip = clientKey(request);
-  if (!allowRequest(`select:${ip}`, 20, 60_000) || !allowRequest(`select-hour:${ip}`, 60, 3_600_000)) {
+  if (!owner && (!allowRequest(`select:${ip}`, 20, 60_000) || !allowRequest(`select-hour:${ip}`, 60, 3_600_000))) {
     return NextResponse.json({ error: "Too many requests. Try again in a little while." }, { status: 429 });
   }
 
@@ -69,8 +73,11 @@ export async function POST(request: Request) {
     seed: Number.isFinite(Number(body.seed)) ? Number(body.seed) : undefined,
   };
 
+  // Server-side flag: the body can never ask for this.
+  payload.unlimited = owner;
+
   const wanted = (payload.mcq ?? 0) + (payload.numerical ?? 0) || (payload.count ?? 0);
-  if (target === "paper" && wanted > MAX_QUESTIONS) {
+  if (target === "paper" && !owner && wanted > MAX_QUESTIONS) {
     return NextResponse.json(
       {
         error: `A paper can hold at most ${MAX_QUESTIONS} questions.`,

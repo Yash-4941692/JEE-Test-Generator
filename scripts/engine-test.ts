@@ -501,6 +501,14 @@ check(
 );
 // Nobody can walk away with the bank: 400 asked for, 150 is the ceiling.
 check("a huge request is capped at 150", thinYears.requested === 150, thinYears.requested);
+// The owner is not a student: their ceiling is whatever they ask for.
+const fatPoolOwnerCheck = generatePaper({ pool: makePool(4000), subjects, count: 400, mode: "practice", seed: 13, cap: Number.POSITIVE_INFINITY });
+check("the owner's ceiling is lifted", fatPoolOwnerCheck.delivered === 400, fatPoolOwnerCheck.delivered);
+check(
+  "and without it the same request stops at 150",
+  generatePaper({ pool: makePool(4000), subjects, count: 400, mode: "practice", seed: 13 }).delivered === 150,
+);
+
 const fatPool = makePool(4000);
 const greedy = generatePaper({ pool: fatPool, subjects, count: 4000, mode: "practice", seed: 11 });
 check("the cap holds even when the pool is deep", greedy.delivered === 150 && greedy.questions.length === 150, greedy.delivered);

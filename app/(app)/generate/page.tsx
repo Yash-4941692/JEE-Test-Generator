@@ -9,6 +9,7 @@ import { fetchYearCounts, selectPaperQuestions } from "@/lib/data";
 import { totalsForYears, yearOptions, yearsLabel, type YearCount } from "@/lib/years";
 import { YearFilter } from "@/components/year-filter";
 import { MAX_PAPER_QUESTIONS } from "@/lib/generator";
+import { isOwner } from "@/lib/owner";
 import { chapterAccuracy } from "@/lib/scoring";
 import { MARKING, type MarkingPattern, type MockAttempt, type PaperMode, type Subject } from "@/lib/types";
 import { chapterKey } from "@/lib/types";
@@ -51,7 +52,10 @@ const MODES: { id: PaperMode; label: string; icon: IconName; blurb: string; deta
 
 export default function GeneratePage() {
   const router = useRouter();
-  const { store, profile, user, loading: authLoading } = useAuth();
+  const { store, profile, user, isAdmin, loading: authLoading } = useAuth();
+  // The owner draws as many questions as they like; the ceiling is for students.
+  const owner = isOwner(user?.email, isAdmin);
+  const paperCap = owner ? Number.POSITIVE_INFINITY : MAX_PAPER_QUESTIONS;
   const chapters = useChapterData();
 
   const [mode, setMode] = useState<PaperMode>("practice");
@@ -164,13 +168,13 @@ export default function GeneratePage() {
           mcq: Math.min(mcqCount, typePool.all.mcq),
           numerical: Math.min(numericalCount, typePool.all.numerical),
         };
-  // No paper on this site may hold more than 150 questions, and the server
-  // refuses anything larger even if this clamp is bypassed.
-  const overCap = rawWanted.mcq + rawWanted.numerical > MAX_PAPER_QUESTIONS;
+  // A student's paper stops at 150 — the server refuses anything larger even if
+  // this clamp is bypassed. The owner has no ceiling.
+  const overCap = rawWanted.mcq + rawWanted.numerical > paperCap;
   const wanted = overCap
     ? {
-        mcq: Math.floor((rawWanted.mcq * MAX_PAPER_QUESTIONS) / (rawWanted.mcq + rawWanted.numerical)),
-        numerical: Math.floor((rawWanted.numerical * MAX_PAPER_QUESTIONS) / (rawWanted.mcq + rawWanted.numerical)),
+        mcq: Math.floor((rawWanted.mcq * paperCap) / (rawWanted.mcq + rawWanted.numerical)),
+        numerical: Math.floor((rawWanted.numerical * paperCap) / (rawWanted.mcq + rawWanted.numerical)),
       }
     : rawWanted;
   const totalWanted = wanted.mcq + wanted.numerical;
@@ -385,14 +389,14 @@ export default function GeneratePage() {
                     id="mcq"
                     label="MCQs"
                     value={wanted.mcq}
-                    max={Math.min(typePool.all.mcq, MAX_PAPER_QUESTIONS)}
+                    max={owner ? typePool.all.mcq : Math.min(typePool.all.mcq, MAX_PAPER_QUESTIONS)}
                     onChange={setMcqCount}
                   />
                   <CountField
                     id="numerical"
                     label="Integer type"
                     value={wanted.numerical}
-                    max={Math.min(typePool.all.numerical, MAX_PAPER_QUESTIONS)}
+                    max={owner ? typePool.all.numerical : Math.min(typePool.all.numerical, MAX_PAPER_QUESTIONS)}
                     onChange={setNumericalCount}
                   />
                 </div>
@@ -421,7 +425,7 @@ export default function GeneratePage() {
                 <span>
                   Total {totalWanted} questions · {totalWanted * 4} marks
                   {pattern === "custom" && ` · ${typePool.all.mcq.toLocaleString("en-IN")} MCQ + ${typePool.all.numerical.toLocaleString("en-IN")} integer in your chapters`}
-                  {overCap && ` · capped at ${MAX_PAPER_QUESTIONS} questions`}
+                  {overCap && ` · capped at ${paperCap} questions`}
                 </span>
                 {anyShortage && (
                   <span style={{ color: "var(--warn)" }}>

@@ -42,6 +42,8 @@ export interface GenerateRequest {
   /** exam years to draw from; omitted or empty means every year */
   years?: number[];
   seed?: number;
+  /** Ceiling for this draw. Owners pass Infinity; everyone else gets 150. */
+  cap?: number;
 }
 
 /**
@@ -244,11 +246,14 @@ export function generatePaper(req: GenerateRequest): GeneratedSelection {
   const pool = filterPoolByYears(req.pool, req.years);
   const typed = req.mcq !== undefined || req.numerical !== undefined;
   const wanted = typed ? Math.max(0, (req.mcq ?? 0) + (req.numerical ?? 0)) : req.count;
-  const requested = Math.min(wanted, MAX_PAPER_QUESTIONS);
+  // The 150 ceiling is for students. The owner asked to draw as many as they
+  // like, so the cap is a parameter rather than a constant.
+  const cap = req.cap ?? MAX_PAPER_QUESTIONS;
+  const requested = Number.isFinite(cap) ? Math.min(wanted, cap) : wanted;
 
   // A hand-crafted request may ask for 400, but the ceiling holds and the split
   // between sections is scaled down rather than truncated.
-  const scale = wanted > MAX_PAPER_QUESTIONS ? MAX_PAPER_QUESTIONS / wanted : 1;
+  const scale = Number.isFinite(cap) && wanted > cap ? cap / wanted : 1;
   const mcqWanted = Math.min(req.mcq ?? 0, Math.round((req.mcq ?? 0) * scale));
   const numericalWanted = Math.min(req.numerical ?? 0, Math.max(0, requested - mcqWanted));
 

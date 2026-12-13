@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "./supabase/admin";
 import { assessStatement } from "./question-quality";
 import {
+  MAX_PAPER_QUESTIONS,
   buildMockSelection,
   filterPoolByYears,
   generatePaper,
@@ -42,6 +43,11 @@ export interface SelectRequest {
   mcq?: number;
   numerical?: number;
   chapterAccuracy?: Record<string, { accuracy: number; attempts: number }>;
+  /**
+   * Set by the route when the caller is an administrator. Never read from the
+   * request body: it decides whether the ceiling applies.
+   */
+  unlimited?: boolean;
   /** mock */
   allowPartial?: boolean;
   /** Deterministic runs for tests; omitted in production. */
@@ -175,7 +181,7 @@ export function requestedCount(request: Pick<SelectRequest, "count" | "mcq" | "n
 
 export async function selectForPaper(request: SelectRequest): Promise<PaperSelectResult> {
   const requested = requestedCount(request);
-  if (requested > MAX_QUESTIONS) {
+  if (!request.unlimited && requested > MAX_QUESTIONS) {
     throw new RangeError(`A paper can hold at most ${MAX_QUESTIONS} questions.`);
   }
 
@@ -196,6 +202,7 @@ export async function selectForPaper(request: SelectRequest): Promise<PaperSelec
     chapterAccuracy: request.chapterAccuracy,
     years: request.years ?? undefined,
     seed: request.seed,
+    cap: request.unlimited ? Number.POSITIVE_INFINITY : MAX_PAPER_QUESTIONS,
   });
 
   return {
@@ -212,6 +219,8 @@ export async function selectForPaper(request: SelectRequest): Promise<PaperSelec
 
 export async function selectForMock(request: SelectRequest): Promise<MockSelectResult> {
   const { rows, excluded } = await loadScope(client(), request.keys);
+  // A mock keeps its NTA shape (20 MCQ + 5 integer per subject); the owner's
+  // no-limit setting is about papers, not about breaking the pattern.
   const selection = buildMockSelection(rows, [...SUBJECTS], {
     allowPartial: Boolean(request.allowPartial),
     years: request.years ?? undefined,
