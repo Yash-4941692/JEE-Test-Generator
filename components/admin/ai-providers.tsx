@@ -123,6 +123,16 @@ export function AiProvidersCard() {
         })}
       </ul>
 
+      {Object.keys(status.sidelined ?? {}).length ? (
+        <ul className="mt-2 space-y-1 border-t pt-2 text-[11px] muted" style={{ borderColor: "var(--border)" }}>
+          {Object.entries(status.sidelined).map(([id, why]) => (
+            <li key={id}>
+              <strong style={{ color: "var(--fg)" }}>{id}</strong> sits out — {why}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
       {probes ? (
         <ul className="mt-2 space-y-1 border-t pt-2" style={{ borderColor: "var(--border)" }}>
           {probes.map((item) => (
