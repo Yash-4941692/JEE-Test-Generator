@@ -54,7 +54,10 @@ const SPECS: ProviderSpec[] = [
     label: "Groq",
     kind: "openai",
     baseUrl: "https://api.groq.com/openai/v1",
-    models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+    // Groq shut llama-3.3-70b-versatile and llama-3.1-8b-instant down for free
+    // and developer keys on 16 August 2026 (they answer 404 now); the open
+    // GPT-OSS models are the replacements Groq itself names.
+    models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
   },
   {
     id: "cerebras",
@@ -84,7 +87,11 @@ const SPECS: ProviderSpec[] = [
     label: "Mistral",
     kind: "openai",
     baseUrl: "https://api.mistral.ai/v1",
-    models: ["mistral-medium-latest", "open-mistral-nemo"],
+    // Mistral's free mode stopped including API access in November 2026: a key
+    // works, but every call answers 402 until billing is switched on, and the
+    // old Nemo id is retired. Kept in the list because it is one env var away
+    // for anyone who does enable billing; the chain simply moves on otherwise.
+    models: ["mistral-medium-latest", "mistral-small-latest", "ministral-8b-latest"],
   },
   {
     id: "together",

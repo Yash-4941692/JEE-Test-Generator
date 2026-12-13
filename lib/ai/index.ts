@@ -87,8 +87,12 @@ const workingModel = new Map<string, string>();
 /** How long a provider sits out after a given kind of failure. */
 export const COOLDOWNS = {
   quota: 60_000,
+  /** A per-day cap, which will not refill inside this run. */
+  quotaDaily: 1_800_000,
   transient: 15_000,
   auth: 600_000,
+  /** Account-level refusal (data policy, guardrail): only a human fixes it. */
+  policy: 3_600_000,
   malformed: 5_000,
 } as const;
 
@@ -127,10 +131,25 @@ export function __resetAiState(): void {
 // Failure classification
 // ---------------------------------------------------------------------------
 
-export type FailureKind = "model" | "quota" | "transient" | "auth" | "malformed" | "unknown";
+export type FailureKind =
+  | "model"
+  | "quota"
+  | "transient"
+  | "auth"
+  /** Key is fine, the account is not allowed to use these models (OpenRouter
+   *  data-policy opt-out, guardrail) — no amount of retrying fixes it. */
+  | "policy"
+  | "malformed"
+  | "unknown";
 
-const text = (error: unknown): string =>
-  error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? "");
+const text = (error: unknown): string => {
+  if (error instanceof Error) return `${error.name}: ${error.message}`;
+  // Vendor SDKs and fetch wrappers do not always throw a real Error; reading
+  // `.message` off a plain object is the difference between classifying a
+  // refusal correctly and calling every one of them "unknown".
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === "string" ? message : String(error ?? "");
+};
 
 const status = (error: unknown): number | undefined => {
   const value = (error as { status?: unknown } | null)?.status;
@@ -145,6 +164,18 @@ export function classifyFailure(error: unknown): FailureKind {
   const code = status(error);
   const message = text(error);
 
+  // An account-level refusal is not a dead model and not a busted key: retrying,
+  // or retiring the model id, only hides the one sentence that says what to do.
+  // OpenRouter answers 404 with "No endpoints found matching your data policy
+  // (Free model publication)" until free-model publication is enabled.
+  if (/data policy|free model publication|privacy settings|model blocked by guardrail/i.test(message)) {
+    return "policy";
+  }
+  // 402 is a plan or balance problem: Mistral's free mode has no API access at
+  // all since November 2026, and OpenRouter answers 402 with no credits.
+  if (code === 402 || /\b402\b|payment required|insufficient credit|billing|no credits/i.test(message)) {
+    return "auth";
+  }
   if (code === 401 || code === 403 || /\b401\b|\b403\b|invalid api key|unauthor|permission denied|forbidden/i.test(message)) {
     return "auth";
   }
@@ -164,6 +195,18 @@ export function classifyFailure(error: unknown): FailureKind {
     return "malformed";
   }
   return "unknown";
+}
+
+/**
+ * A per-day cap does not refill in sixty seconds. Gemini's free tier answers
+ * "429 … quota exceeded … PerDay" and then keeps answering it until midnight
+ * Pacific, so resting it for a minute only means every later question spends its
+ * first attempt on a wall. A daily refusal is rested for half an hour instead,
+ * which is long enough for a bulk run to get on with the providers that work.
+ */
+export function isDailyQuota(error: unknown): boolean {
+  const message = text(error);
+  return /per\s*day|perday|\bdaily\b|\bRPD\b|requests per day|quota_exceeded.*day/i.test(message);
 }
 
 // ---------------------------------------------------------------------------
@@ -253,6 +296,7 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
 
   const attempts: string[] = [];
   let sawBusy = false;
+  let sawPolicy = false;
   let lastError: unknown;
 
   for (const config of orderProviders(configs)) {
@@ -281,8 +325,14 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
             attempt = 2; // stop this provider entirely
             break;
           }
+          if (kind === "policy") {
+            cool(config.id, COOLDOWNS.policy, text(error));
+            sawPolicy = true;
+            break; // every model on this account is refused the same way
+          }
           if (kind === "quota") {
-            cool(config.id, COOLDOWNS.quota, text(error));
+            const daily = isDailyQuota(error);
+            cool(config.id, daily ? COOLDOWNS.quotaDaily : COOLDOWNS.quota, text(error));
             sawBusy = true;
             break; // next provider: the quota is per account, not per model
           }
@@ -301,16 +351,29 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
     }
   }
 
+  // The provider's own sentence is the only thing that says *what to do*, so it
+  // travels with the error into `solution_jobs.note` instead of being swallowed.
+  const said = lastError instanceof Error ? lastError.message : "";
+  const detail = said ? ` Last one said: ${said.slice(0, 400)}` : "";
+
+  if (sawPolicy) {
+    throw new AiConfigError(
+      "A provider refused the account, not the key. Tried: " +
+        `${attempts.join("; ")}.${detail} OpenRouter's free models answer 404 until ` +
+        "\"Enable free endpoints that may publish prompts\" is switched on at " +
+        "openrouter.ai/settings/privacy — that is a checkbox, not a code change.",
+    );
+  }
+
   if (sawBusy) {
     throw new AiBusyError(
       "Every AI provider is busy or rate-limited right now. Tried: " +
-        `${attempts.join("; ")}. Wait a minute and press the button again — the next attempt starts with a ` +
-        "different provider. Adding another free key (GROQ_API_KEY, CEREBRAS_API_KEY, OPENROUTER_API_KEY…) " +
+        `${attempts.join("; ")}.${detail} Wait a minute and press the button again — the next attempt ` +
+        "starts with a different provider. Adding another free key (GROQ_API_KEY, OPENROUTER_API_KEY…) " +
         "makes this much rarer.",
     );
   }
 
-  const detail = lastError instanceof Error ? ` Last error: ${lastError.message}` : "";
   throw new Error(`No AI provider produced a usable answer. Tried: ${attempts.join("; ")}.${detail}`);
 }
 
@@ -347,4 +410,65 @@ export function providerStatus(): { providers: ProviderStatus[]; order: string[]
     };
   });
   return { providers, order: orderProviders(configs).map((config) => config.id) };
+}
+
+// ---------------------------------------------------------------------------
+// The probe
+// ---------------------------------------------------------------------------
+
+export interface ProbeResult {
+  id: string;
+  label: string;
+  model: string;
+  ok: boolean;
+  /** The vendor's own words when it refused, trimmed to something readable. */
+  error?: string;
+}
+
+/**
+ * Ask every configured provider the smallest possible question and report what
+ * each one said.
+ *
+ * This exists because a key being *present* proves nothing: Groq retired the
+ * Llama ids, OpenRouter refuses free models until a privacy box is ticked, and
+ * Mistral's free mode answers 402 for every call. All three looked identical
+ * from the outside — "providers ready, every solution failed". The probe turns
+ * that into one line per vendor, in the admin panel, without reading logs.
+ */
+export async function probeProviders(): Promise<ProbeResult[]> {
+  const schema: JsonSchema = {
+    type: "object",
+    properties: { ok: { type: "boolean" } },
+    required: ["ok"],
+  } as unknown as JsonSchema;
+
+  const args: Required<GenerateArgs> = {
+    prompt:
+      'Reply with exactly this JSON and nothing else: {"ok":true}. ' +
+      "This is a connectivity check for a study app; no other output is wanted.",
+    schema,
+    temperature: 0,
+    topP: 1,
+    maxOutputTokens: 512,
+  };
+
+  return Promise.all(
+    providerConfigs().map(async (config): Promise<ProbeResult> => {
+      const model = config.models[0] ?? "";
+      if (!model) return { id: config.id, label: config.label, model, ok: false, error: "No model configured." };
+      try {
+        await askProvider(config, model, args);
+        return { id: config.id, label: config.label, model, ok: true };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          id: config.id,
+          label: config.label,
+          model,
+          ok: false,
+          error: `${classifyFailure(error)}: ${message.replace(/\s+/g, " ").slice(0, 300)}`,
+        };
+      }
+    }),
+  );
 }

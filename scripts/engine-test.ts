@@ -12,7 +12,7 @@ import { allowRequest, limitKey } from "../lib/rate-limit";
 import { drawPreferringFresh } from "../lib/pool-select";
 import { describeSchema, validateAgainstSchema } from "../lib/ai/schema";
 import { providerConfigs } from "../lib/ai/config";
-import { classifyFailure, orderProviders } from "../lib/ai/index";
+import { classifyFailure, isDailyQuota, orderProviders } from "../lib/ai/index";
 import { MAX_BATCH_BYTES, MAX_BATCH_ROWS, planBatches } from "../lib/publish-batches";
 import { isReadable, issueLabel, issueSummary, stripExamHeader, textIssues } from "../lib/text-quality";
 import { activityCounts, filterActivity, mergeActivity, paperEntry, attemptEntry } from "../lib/activity";
@@ -588,6 +588,23 @@ check(
   check("a bad key is an auth failure", classifyFailure({ status: 401 }) === "auth");
   check("a 503 is transient", classifyFailure({ status: 503 }) === "transient");
   check("a timeout is transient", classifyFailure(new Error("ETIMEDOUT")) === "transient");
+  // A refused account is not a retired model: these three used to be
+  // indistinguishable, which is why a whole evening of solutions failed.
+  check(
+    "OpenRouter's data-policy 404 is a policy failure, not a dead model",
+    classifyFailure({
+      status: 404,
+      message: "No endpoints found matching your data policy (Free model publication). Configure: https://openrouter.ai/settings/privacy",
+    }) === "policy",
+  );
+  check("a retired model id is still a model failure", classifyFailure({ status: 404, message: "model not found" }) === "model");
+  check("Mistral's 402 (plan has no API access) is an auth failure", classifyFailure({ status: 402 }) === "auth");
+  check("no credits is an auth failure", classifyFailure(new Error("insufficient credit")) === "auth");
+  check(
+    "a per-day Gemini cap is recognised as daily",
+    isDailyQuota(new Error("429 RESOURCE_EXHAUSTED quota exceeded, limit: 250, PerDay")) === true,
+  );
+  check("a per-minute cap is not daily", isDailyQuota(new Error("429 rate limit, 15 RPM")) === false);
 
   const make = (id: string) => ({ id, label: id, kind: "openai" as const, apiKey: "k", baseUrl: "u", models: ["m"] });
   const list = [make("a"), make("b"), make("c")];
@@ -606,7 +623,7 @@ check(
   check("models can be preferred per provider", pinned.slice(0, 2).join("|") === "a|b", pinned.join("|"));
   check(
     "pinning a model keeps the built-in fallbacks behind it",
-    pinned.length > 2 && pinned[2] === "llama-3.3-70b-versatile",
+    pinned.length > 2 && pinned.slice(2).every((model) => model.startsWith("openai/gpt-oss-")),
     pinned.join("|"),
   );
   const pinnedKnown = providerConfigs({ ...env, GEMINI_MODEL: "gemini-2.5-flash" } as unknown as NodeJS.ProcessEnv)[1].models;
