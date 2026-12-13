@@ -1,3 +1,5 @@
+import { wrapStrayMath } from "./math-segments";
+
 /**
  * Cleans up the way imported questions are actually written before they reach
  * the screen.
@@ -305,6 +307,10 @@ function normalizeInline(text: string): string {
   );
 
   out = mapProse(out, mathifyUnicodeRuns);
+
+  // LaTeX that arrived without its `$`: "so \Delta U_{YX}=-\Delta U_{XY}" would
+  // otherwise print the backslashes and the braces and swallow the subscript.
+  out = mapProse(out, wrapStrayMath);
 
   // A stray backtick from a broken quote would otherwise print literally.
   return out.replace(/`/g, "");

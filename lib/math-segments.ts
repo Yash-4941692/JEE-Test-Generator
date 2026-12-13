@@ -45,3 +45,132 @@ export function splitMath(input: string): MathSegment[] {
   if (lastIndex < text.length) segments.push({ type: "text", value: text.slice(lastIndex) });
   return segments;
 }
+
+/* ---------------------------------------------------------------------------
+ * Maths that escaped its delimiters.
+ *
+ * Two of the free providers do this: a sentence like
+ *
+ *   "Internal energy is a state function, so \Delta U_{YX}=-\Delta U_{XY}"
+ *
+ * — correct LaTeX, no `$` around it. The renderer then prints the backslashes
+ * literally and the underscore of `U_{YX}` as punctuation, so a student reads
+ * "\Delta U_{YX}=-\Delta U_{XY}" in the middle of a worked solution. It is not a
+ * thinking error, it is a missing pair of delimiters, and no amount of asking
+ * models politely stops it happening occasionally.
+ *
+ * So the delimiters are supplied here instead: a run of arithmetic-looking words
+ * that contains a TeX command or a braced script is one formula, and gets `$…$`
+ * around it. Ordinary words end the run, which is what keeps prose prose.
+ * ------------------------------------------------------------------------- */
+
+/** A word that is part of a formula rather than a sentence. */
+function isFormulaWord(word: string): boolean {
+  const core = word.replace(/^[([]+/, "").replace(/[.,;:!?)\]]+$/, "");
+  if (!core) return false;
+  // A TeX command, or a script with its argument: \Delta, \frac{1}{2}, U_{YX}.
+  if (/\\[A-Za-z]+/.test(core)) return true;
+  if (/[_^]\{/.	test(core)) return true;
+  if (/[_^][A-Za-z0-9]/.test(core)) return true;
+  // An equation written flat: U=q+w, T=2\pi\sqrt{l/g}, x=3.
+  if (/[A-Za-z0-9]/.test(core) && /[=<>]/.test(core)) return true;
+  // A bare operator/number token only counts next to one of those, which the
+  // grouping below enforces: on its own "2" or "=" is prose punctuation.
+  return /^[0-9+\-=<>()[\]{}|/\\^_.,]+$/.test(core) && /[=<>+^_-]/.test(core);
+}
+
+/** Trailing punctuation belongs to the sentence, not to the formula. */
+function splitTrailingPunct(run: string): { body: string; trailing: string } {
+  let body = run.replace(/[.,;:!?]+$/, "");
+  const trailing = run.slice(body.length);
+  // An unclosed bracket the run picked up on the way in is prose.
+  for (const [open, close] of [
+    ["(", ")"],
+    ["[", "]"],
+  ] as const) {
+    if (body.startsWith(open) && body.split(open).length > body.split(close).length) {
+      body = body.slice(1);
+      return { body, trailing: open + trailing };
+    }
+  }
+  return { body, trailing };
+}
+
+function wrapProseChunk(chunk: string): string {
+  // Cheap exit: no command, no braced script, no flat equation, nothing to do.
+  if (!/\\[A-Za-z]|[_^]\{|[A-Za-z0-9][=<>]/.test(chunk)) return chunk;
+  const words: Array<{ text: string; start: number; end: number; formula: boolean }> = [];
+  for (const match of chunk.matchAll(/\S+/g)) {
+    const start = match.index ?? 0;
+    words.push({ text: match[0], start, end: start + match[0].length, formula: isFormulaWord(match[0]) });
+  }
+  if (!words.some((word) => word.formula)) return chunk;
+
+  let out = "";
+  let cursor = 0;
+  let index = 0;
+  while (index < words.length) {
+    if (!words[index].formula) {
+      index += 1;
+      continue;
+    }
+    const first = index;
+    while (index + 1 < words.length && words[index + 1].formula) index += 1;
+    const last = index;
+    const group = chunk.slice(words[first].start, words[last].end);
+    const hasCommand = /\\[A-Za-z]|[_^]\{/.test(group);
+    // "U=q+w" alone prints as plain text: wrong, but not broken-looking. It is a
+    // short, unspaced equation, which prose never is, so it is worth typesetting.
+    const flatEquation = !/\s/.test(group) && /[=<>]/.test(group) && /[A-Za-z0-9]/.test(group) && group.length <= 24;
+    if (hasCommand || flatEquation) {
+      const { body, trailing } = splitTrailingPunct(group);
+      if (body) {
+        // An alignment block is display maths; inline `$` around it is invalid.
+        const delimiter = /\\begin\{/.test(body) ? "$$" : "$";
+        out += chunk.slice(cursor, words[first].start) + `${delimiter}${body}${delimiter}` + trailing;
+        cursor = words[last].end;
+      }
+    }
+    index += 1;
+  }
+  out += chunk.slice(cursor);
+  return out;
+}
+
+/** An alignment block is always maths, and always display maths. */
+const ENVIRONMENT_BLOCK = /\\begin\{([a-zA-Z*]+)\}[\s\S]*?\\end\{\1\}/g;
+
+/**
+ * Environments first: `\begin{aligned} … \end{aligned}` has spaces inside it, so
+ * the word scan below would split it at "a &= b" and wrap half a block. The whole
+ * block is one display formula.
+ */
+function wrapEnvironmentsIn(chunk: string): string {
+  let out = "";
+  let last = 0;
+  for (const match of chunk.matchAll(ENVIRONMENT_BLOCK)) {
+    const index = match.index ?? 0;
+    if (index > last) out += wrapProseChunk(chunk.slice(last, index));
+    out += `$$${match[0]}$$`;
+    last = index + match[0].length;
+  }
+  out += wrapProseChunk(chunk.slice(last));
+  return out;
+}
+
+/** Wraps accidental LaTeX outside `$…$`. Existing maths is left untouched. */
+export function wrapStrayMath(input: string): string {
+  const text = input ?? "";
+  if (!text) return text;
+  const re = new RegExp(MATH_RE.source, "g");
+  let out = "";
+  let last = 0;
+  for (const match of text.matchAll(re)) {
+    const index = match.index ?? 0;
+    if (index > last) out += wrapEnvironmentsIn(text.slice(last, index));
+    out += match[0];
+    last = index + match[0].length;
+  }
+  if (last < text.length) out += wrapEnvironmentsIn(text.slice(last));
+  return out;
+}

@@ -142,6 +142,23 @@ The two failure notes that show up in that table mean different things:
   the printed answer key, but wrote KaTeX the renderer rejects. The solution is
   withheld rather than shown broken, and retried later with the repair prompt.
 
+### Re-setting a solution the owner has read
+
+A model can put correct LaTeX in the middle of a sentence without the `$` that
+would make it typeset — `\Delta U_{YX}=-\Delta U_{XY}` printed as those
+characters. `wrapStrayMath` (in `lib/math-segments.ts`) supplies the missing
+delimiters on the way in *and* on the way out, so stored text and the 6,000
+solutions written before this existed both read correctly.
+
+For the cases no regular expression fixes, every row in **Admin → Written
+solutions** carries **Improve formatting** with a box for the owner's own
+instruction ("show every algebra step"). That calls `POST
+/api/admin/solutions/rewrite`, which re-sets the text and writes it back to
+`questions` — same numbers, same conclusion. The server compares the digit
+sequence before and after and stores the result as **unverified** if a digit
+moved or the answer no longer matches the printed key. The official (NTA)
+solutions are never rewritten.
+
 Production build:
 
 ```bash

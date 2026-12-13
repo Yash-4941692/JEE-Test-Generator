@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { MathText } from "@/components/math-text";
 import { Icon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
-import { fetchWrittenSolutions, type WrittenSolution } from "@/lib/api-client";
+import { fetchWrittenSolutions, rewriteWrittenSolution, type WrittenSolution } from "@/lib/api-client";
 
 /**
  * The written bank, readable.
@@ -17,6 +17,11 @@ import { fetchWrittenSolutions, type WrittenSolution } from "@/lib/api-client";
  *
  * Rows written before provenance existed say so instead of guessing: a blank
  * model is "before this was recorded", not "unknown model".
+ *
+ * A row can also be re-set: the typesetting is a model's job and models get it
+ * wrong, so each row carries "improve formatting" with a box for what should
+ * change — the owner's own words reach the prompt. The content is protected by
+ * the server, which only accepts a rewrite whose digits all survived.
  */
 
 const PAGE = 20;
@@ -55,6 +60,10 @@ export function WrittenSolutions() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  /** Which row is mid-rewrite, and the note the owner typed for it. */
+  const [rewriting, setRewriting] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [messages, setMessages] = useState<Record<string, string>>({});
 
   // Typing should not fire a request per keystroke: the bank is 6,000 rows and
   // every one of those is a database round trip.
@@ -90,6 +99,24 @@ export function WrittenSolutions() {
 
   const counts = useMemo(() => byModel.reduce((sum, item) => sum + item.count, 0), [byModel]);
 
+  const rewrite = useCallback(async (id: string) => {
+    setRewriting(id);
+    setMessages((current) => ({ ...current, [id]: "" }));
+    try {
+      const result = await rewriteWrittenSolution(id, notes[id] ?? "");
+      setRows((current) => current.map((row) => (row.id === id ? result.row : row)));
+      setMessages((current) => ({ ...current, [id]: result.note }));
+      setNotes((current) => ({ ...current, [id]: "" }));
+    } catch (e) {
+      setMessages((current) => ({
+        ...current,
+        [id]: e instanceof Error ? e.message : "Could not rewrite this solution.",
+      }));
+    } finally {
+      setRewriting(null);
+    }
+  }, [notes]);
+
   return (
     <section className="card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -116,8 +143,9 @@ export function WrittenSolutions() {
       </div>
 
       <p className="mt-1.5 text-[11px] leading-relaxed muted">
-        Read-only. Every solution here is stored against its question and shown to students exactly as it appears
-        below, rendered by the same maths engine, after it agreed with the printed answer key.
+        Every solution here is stored against its question and shown to students exactly as it appears below,
+        rendered by the same maths engine, after it agreed with the printed answer key. “Improve formatting” sends
+        one back to a provider to be re-set — same numbers, same answer — when the typesetting is wrong.
       </p>
 
       {error ? (
@@ -192,6 +220,35 @@ export function WrittenSolutions() {
                     {provider ? `${provider} · ${row.model}` : "Model not recorded"} · stored {when(row.written_at)} ·{" "}
                     status {row.status}
                   </p>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t pt-2" style={{ borderColor: "var(--border)" }}>
+                    <input
+                      className="input w-64"
+                      placeholder="What should change? (optional)"
+                      value={notes[row.id] ?? ""}
+                      disabled={rewriting === row.id}
+                      onChange={(event) =>
+                        setNotes((current) => ({ ...current, [row.id]: event.target.value }))
+                      }
+                    />
+                    <button
+                      className="btn btn-sm"
+                      disabled={rewriting !== null || row.status === "official"}
+                      title={
+                        row.status === "official"
+                          ? "The official solution is not rewritten"
+                          : "Ask a provider to re-set this solution: same numbers, same answer, better typesetting"
+                      }
+                      onClick={() => void rewrite(row.id)}
+                    >
+                      {rewriting === row.id ? <Spinner size={13} /> : <Icon name="sparkles" size={13} />}
+                      Improve formatting
+                    </button>
+                    {rewriting === row.id ? <span className="text-[11px] muted">asking a provider…</span> : null}
+                  </div>
+                  {messages[row.id] ? (
+                    <p className="mt-1 text-[11px] muted">{messages[row.id]}</p>
+                  ) : null}
                 </div>
               ) : null}
             </li>

@@ -74,6 +74,7 @@ export const MAX_ATTEMPTS = 2;
 
 const FORMAT_RULES = `OUTPUT FORMAT — the app renders your text with KaTeX, so it must be valid LaTeX and nothing else:
 - Inline maths in single $...$, display maths in $$...$$ on its own line.
+- Every formula, however small, sits INSIDE those delimiters. Writing \\Delta U or U_{XY} in a bare sentence prints the backslash and the braces instead of the symbol — that is the single most common way a solution looks broken. If it has a letter with a subscript, or a Greek name, or an equals sign, delimit it.
 - KaTeX-supported commands only: \\frac{}{}, \\sqrt{}, \\times, \\rightarrow, \\mathrm{...}, \\begin{aligned}...\\end{aligned}. Never \\begin{align}, never \\ce{...}, never \\over, never \\label or \\tag.
 - No Markdown (no #, **, backticks, tables, bullet lists with -), no HTML, no images.
 - Plain sentences outside the $ signs. Units in \\mathrm{...} inside maths.
@@ -230,6 +231,102 @@ async function writeDraft(
   }
 
   return { latex, finalAnswer, provider: writer.provider, model: writer.model };
+}
+
+// ---------------------------------------------------------------------------
+// Re-formatting a solution the owner has already read
+// ---------------------------------------------------------------------------
+
+/**
+ * "The physics is right, the typesetting is wrong."
+ *
+ * A model writing under pressure sometimes puts correct LaTeX in the middle of a
+ * sentence without the `$` that would make it render — `\Delta U_{YX}=-\Delta
+ * U_{XY}` printed as those characters — or writes `\text{ J}` where a unit needs
+ * `\mathrm{ J}`. `wrapStrayMath` (see lib/math-segments) catches most of it on
+ * the way in, but the owner reading the bank will still meet a solution whose
+ * shape is wrong in a way no regular expression fixes.
+ *
+ * This rewrites the formatting and nothing else: the same steps, the same
+ * numbers, the same conclusion. The digits are compared before the result is
+ * offered, because a proof-reader that "corrects" a sign has answered a
+ * different question.
+ */
+export interface ReformattedSolution {
+  latex: string;
+  finalAnswer: string;
+  provider: string;
+  model: string;
+  /** True when the rewrite changed a digit — the caller decides what to do. */
+  digitsChanged: boolean;
+}
+
+function reformatPrompt(q: SourceQuestion, draft: string, note: string): string {
+  const instruction = note.trim()
+    ? `The owner read this solution and asked for this, specifically:\n${note.trim()}`
+    : "The owner read this solution and asked for the formatting to be cleaned up.";
+  return `You are a LaTeX proof-reader for a JEE Main answer key. Rewrite the solution below so that it renders perfectly in the app and reads cleanly on a phone, without changing a single number, sign, symbol, step or conclusion.
+
+${describe(q)}
+
+${instruction}
+
+WHAT IS WRONG WITH IT, IN GENERAL: every mathematical expression must sit inside $...$ (inline) or $$...$$ on its own line (display). A formula outside the delimiters is printed as literal backslashes and underscores. Units go in \\mathrm{} inside the maths. One step per line, no walls of text, no Markdown.
+
+SOLUTION TO REWRITE:
+${draft}
+
+${FORMAT_RULES}
+
+Return JSON only: {"solution_latex": "...", "final_answer": "<the same final answer>"}.`;
+}
+
+export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): Promise<ReformattedSolution | null> {
+  const draft = cleanSolutionText(q.solution_latex ?? "");
+  if (!draft) return null;
+
+  const first = await generateJson<{ solution_latex: string; final_answer: string }>({
+    prompt: reformatPrompt(q, draft, note),
+    schema: SOLUTION_SCHEMA,
+    temperature: 0,
+    topP: 0.9,
+    maxOutputTokens: 8192,
+  });
+
+  let latex = cleanSolutionText(first.data?.solution_latex ?? "");
+  let finalAnswer = (first.data?.final_answer ?? "").trim();
+  let writer = { provider: first.provider, model: first.model };
+  if (!latex) return null;
+
+  // One model repair of anything KaTeX refuses, as in the writer itself.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const problem = solutionMarkupProblem(latex);
+    if (!problem) break;
+    try {
+      const repaired = await generateJson<{ solution_latex: string; final_answer: string }>({
+        prompt: repairPrompt(q, latex, problem),
+        schema: SOLUTION_SCHEMA,
+        temperature: 0,
+        topP: 0.8,
+        maxOutputTokens: 8192,
+      });
+      const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
+      if (!candidate || digitSequence(candidate) !== digitSequence(latex)) break;
+      latex = candidate;
+      finalAnswer = (repaired.data?.final_answer ?? finalAnswer).trim();
+      writer = { provider: repaired.provider, model: repaired.model };
+    } catch {
+      break;
+    }
+  }
+
+  return {
+    latex,
+    finalAnswer,
+    provider: writer.provider,
+    model: writer.model,
+    digitsChanged: digitSequence(latex) !== digitSequence(draft),
+  };
 }
 
 // ---------------------------------------------------------------------------
