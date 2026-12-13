@@ -6,6 +6,7 @@ import { makeQuestionId } from "./question-id";
 import { SUBJECTS, type Session, type Subject } from "./types";
 import { normalizeQuestionType, readQuestionDifficulty } from "./question-type";
 import type { PublishError, PublishResult } from "./admin-types";
+import { planBatches } from "./publish-batches";
 import type { SolutionStatus } from "./types";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -33,11 +34,85 @@ async function authHeader(): Promise<Record<string, string>> {
 }
 
 /**
- * Publishes through the validated server route. If that route is unavailable
- * (e.g. the server cannot reach Supabase), falls back to a direct browser
- * upsert — still protected by RLS, which only allows admin writes.
+ * A bulk import is sent in batches — see `lib/publish-batches.ts` for why and
+ * how. One import still looks like one import to the admin: the batch answers
+ * are added back up here.
+ */
+function emptyResult(): PublishResult {
+  return {
+    ok: true,
+    inserted: 0,
+    updated: 0,
+    total: 0,
+    difficultyMix: { Easy: 0, Moderate: 0, Hard: 0 },
+    unrecognisedDifficulties: [],
+  };
+}
+
+/**
+ * Publishes through the validated server route, in batches. If the route is
+ * unavailable (e.g. the server cannot reach Supabase), falls back to a direct
+ * browser upsert — still protected by RLS, which only allows admin writes.
  */
 export async function publishQuestions(
+  questions: Array<Record<string, unknown>>,
+  options: { onProgress?: (done: number, total: number) => void } = {},
+): Promise<{ result: PublishResult; errors: PublishError[]; viaFallback?: boolean }> {
+  const batches = planBatches(questions);
+  const total = questions.length;
+  const combined = emptyResult();
+  const errors: PublishError[] = [];
+  const unrecognised = new Set<string>();
+  let viaFallback = false;
+  let done = 0;
+
+  options.onProgress?.(0, total);
+
+  for (const batch of batches) {
+    let outcome: { result: PublishResult; errors: PublishError[]; viaFallback?: boolean };
+    try {
+      outcome = await publishBatch(batch.rows);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Publish failed.";
+      const already = done > 0 ? ` ${done} of ${total} questions were published before this batch failed;` : "";
+      const error = new Error(`${message}${already} re-run the import to finish the rest.`) as Error & {
+        errors?: PublishError[];
+        partial?: number;
+      };
+      error.errors = [
+        ...errors,
+        ...(((e as Error & { errors?: PublishError[] }).errors) ?? []).map((item) => ({
+          ...item,
+          index: item.index + batch.offset,
+        })),
+      ];
+      error.partial = done;
+      throw error;
+    }
+
+    viaFallback = viaFallback || Boolean(outcome.viaFallback);
+    combined.inserted += outcome.result.inserted;
+    combined.updated += outcome.result.updated;
+    combined.total += outcome.result.total;
+    const mix = outcome.result.difficultyMix;
+    if (mix && combined.difficultyMix) {
+      combined.difficultyMix.Easy += mix.Easy;
+      combined.difficultyMix.Moderate += mix.Moderate;
+      combined.difficultyMix.Hard += mix.Hard;
+    }
+    for (const value of outcome.result.unrecognisedDifficulties ?? []) unrecognised.add(value);
+    errors.push(...outcome.errors.map((item) => ({ ...item, index: item.index + batch.offset })));
+
+    done += batch.rows.length;
+    options.onProgress?.(done, total);
+  }
+
+  combined.unrecognisedDifficulties = [...unrecognised].slice(0, 8);
+  return { result: combined, errors, viaFallback };
+}
+
+/** One batch, through the server route with a direct-upsert fallback. */
+async function publishBatch(
   questions: Array<Record<string, unknown>>,
 ): Promise<{ result: PublishResult; errors: PublishError[]; viaFallback?: boolean }> {
   const headers = await authHeader();
@@ -53,11 +128,17 @@ export async function publishQuestions(
       return { ...(await clientPublish(questions)), viaFallback: true };
     }
 
+    if (res.status === 413) {
+      throw new Error(
+        "The server refused this batch as too large (413). That should not happen — report it with the file size.",
+      );
+    }
+
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const errors: PublishError[] = Array.isArray(json.errors) ? json.errors : [];
+      const batchErrors: PublishError[] = Array.isArray(json.errors) ? json.errors : [];
       const error = new Error(typeof json.error === "string" ? json.error : `Publish failed (${res.status})`);
-      (error as Error & { errors?: PublishError[] }).errors = errors;
+      (error as Error & { errors?: PublishError[] }).errors = batchErrors;
       throw error;
     }
     return { result: json as PublishResult, errors: [] };

@@ -58,6 +58,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
   const [showImportText, setShowImportText] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -220,8 +221,11 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
     }
     const list = importList(parsed);
     setImporting(true);
+    setImportProgress({ done: 0, total: list.length });
     try {
-      const { result } = await publishQuestions(list as Record<string, unknown>[]);
+      const { result } = await publishQuestions(list as Record<string, unknown>[], {
+        onProgress: (done, total) => setImportProgress({ done, total }),
+      });
       const mix = result.difficultyMix;
       const missed = result.unrecognisedDifficulties ?? [];
       let summary = `Imported ${result.total} questions (${result.inserted} new, ${result.updated} updated).`;
@@ -247,6 +251,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
       );
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   }
 
@@ -474,6 +479,11 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
         }
       >
         <div className="space-y-3">
+          {importing && importProgress && importProgress.total > 0 && (
+            <p className="text-xs muted">
+              Publishing {importProgress.done} of {importProgress.total} questions…
+            </p>
+          )}
           {importMessage && (
             <Notice tone={importMessage.includes("Imported") ? "success" : "danger"} icon={importMessage.includes("Imported") ? "check" : "alert"}>
               {importMessage}
@@ -574,8 +584,8 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
               </p>
               {importPreview.count > MAX_IMPORT_QUESTIONS && (
                 <Notice tone="danger" icon="alert">
-                  {importPreview.count} questions is more than the {MAX_IMPORT_QUESTIONS} the server accepts in one
-                  import. Split the file by chapter and import the parts one at a time.
+                  {importPreview.count} questions is more than the {MAX_IMPORT_QUESTIONS} this importer takes at a
+                  time. Split the file by chapter and import the parts one after another.
                 </Notice>
               )}
               {importPreview.unrecognised.length > 0 && (

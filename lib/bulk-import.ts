@@ -11,7 +11,11 @@
 /** The server refuses more than this many rows in one request (HTTP 413). */
 export const MAX_IMPORT_QUESTIONS = 500;
 
-/** A 500-question file is well under a megabyte; anything this big is a mistake. */
+/**
+ * How much JSON the browser will parse in one go. The upload itself is sent in
+ * batches (`publishQuestions`), so this is about not freezing the tab on a
+ * runaway file rather than about any request limit.
+ */
 export const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
 
 /**
