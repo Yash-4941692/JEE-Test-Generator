@@ -51,13 +51,16 @@ export async function POST(request: Request) {
   }
   const client = createAdminClient();
 
-  let body: { questions?: IncomingQuestion[] };
+  let body: { questions?: IncomingQuestion[]; dryRun?: boolean };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
+  // A dry run answers the only question the importer needs before it writes
+  // anything: is every row acceptable? Same rules, same error shape, no writes.
+  const dryRun = body.dryRun === true;
   const incoming = Array.isArray(body.questions) ? body.questions : [];
   if (!incoming.length) return NextResponse.json({ error: "No questions supplied." }, { status: 400 });
   if (incoming.length > 500) {
@@ -169,6 +172,18 @@ export async function POST(request: Request) {
     .in("id", ids);
   if (existingError) return NextResponse.json({ error: existingError.message }, { status: 500 });
   const existingIds = new Set((existing ?? []).map((r) => r.id as string));
+
+  if (dryRun) {
+    return NextResponse.json({
+      ok: true,
+      dryRun: true,
+      inserted: ids.filter((id) => !existingIds.has(id)).length,
+      updated: ids.filter((id) => existingIds.has(id)).length,
+      total: rows.length,
+      difficultyMix,
+      unrecognisedDifficulties: [...unrecognised.keys()].slice(0, 8),
+    });
+  }
 
   const { error: upsertError } = await client
     .from("questions")

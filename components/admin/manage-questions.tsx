@@ -58,7 +58,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
   const [showImportText, setShowImportText] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
-  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number; phase: "checking" | "publishing" } | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -221,10 +221,10 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
     }
     const list = importList(parsed);
     setImporting(true);
-    setImportProgress({ done: 0, total: list.length });
+    setImportProgress({ done: 0, total: list.length, phase: "checking" });
     try {
       const { result } = await publishQuestions(list as Record<string, unknown>[], {
-        onProgress: (done, total) => setImportProgress({ done, total }),
+        onProgress: (progress) => setImportProgress({ ...progress }),
       });
       const mix = result.difficultyMix;
       const missed = result.unrecognisedDifficulties ?? [];
@@ -244,9 +244,11 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
       notifyBankChanged();
     } catch (e) {
       const err = e as Error & { errors?: { index: number; message: string }[] };
+      const list = err.errors ?? [];
+      const shown = list.slice(0, 5).map((x) => `#${x.index + 1}: ${x.message}`).join(" · ");
       setImportMessage(
-        err.errors?.length
-          ? `${err.message} ${err.errors.slice(0, 3).map((x) => `#${x.index + 1}: ${x.message}`).join(" · ")}`
+        list.length
+          ? `${err.message} ${shown}${list.length > 5 ? ` · …and ${list.length - 5} more` : ""}`
           : err.message,
       );
     } finally {
@@ -459,7 +461,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         title="Bulk JSON import"
-        description="Drop or choose a JSON file, or paste the array. Existing IDs are updated; new IDs are inserted."
+        description="Drop or choose a JSON file, or paste the array. The whole file is checked first — nothing is written until every row passes — then published in batches. Existing IDs are updated; new IDs are inserted."
         size="lg"
         footer={
           <>
@@ -481,7 +483,9 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
         <div className="space-y-3">
           {importing && importProgress && importProgress.total > 0 && (
             <p className="text-xs muted">
-              Publishing {importProgress.done} of {importProgress.total} questions…
+              {importProgress.phase === "checking"
+                ? `Checking ${importProgress.done} of ${importProgress.total} questions…`
+                : `Publishing ${importProgress.done} of ${importProgress.total} questions…`}
             </p>
           )}
           {importMessage && (
