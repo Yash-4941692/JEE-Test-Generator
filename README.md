@@ -1,4 +1,4 @@
-# FuxWithJEE — JEE Main PYQ Paper Generator & Smart Mock Test Platform
+# Fux your JEE — JEE Main PYQ Paper Generator & Smart Mock Test Platform
 
 A production full-stack platform for **JEE Main (Physics · Chemistry · Mathematics)** built with Next.js App Router, TypeScript, Tailwind CSS, Supabase (Postgres + Auth + Storage) and Google Gemini for on-demand, answer-key-verified worked solutions.
 

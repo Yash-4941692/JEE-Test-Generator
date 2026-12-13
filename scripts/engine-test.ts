@@ -7,6 +7,8 @@ import {
   type PoolQuestion,
 } from "../lib/generator";
 import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections";
+import { questionIdsSignatureValid, signQuestionIds } from "../lib/question-signature";
+import { allowRequest } from "../lib/rate-limit";
 import { isReadable, issueLabel, issueSummary, stripExamHeader, textIssues } from "../lib/text-quality";
 import { activityCounts, filterActivity, mergeActivity, paperEntry, attemptEntry } from "../lib/activity";
 import {
@@ -1027,6 +1029,34 @@ check(
     textIssues("A modern grand-prix racing car travels on a flat circular track of radius R with speed v.", words).length === 0,
   issueSummary(textIssues("If m and n are co-prime then the value is asked here.", words)),
 );
+
+// --- the signature that makes a paper reloadable --------------------------
+// A paper can only be re-read with the signature the server issued with it, so
+// the signature has to be bound to the exact set and to our secret.
+const SECRET = "test-secret";
+const paperIds = ["PHY-COM-118", "MAT-CAL-4", "CHE-EQU-77"];
+const paperSig = signQuestionIds(paperIds, SECRET);
+check("a paper's signature verifies over its own ids", questionIdsSignatureValid(paperIds, paperSig, SECRET));
+check("the order the ids arrive in does not matter", questionIdsSignatureValid([...paperIds].reverse(), paperSig, SECRET));
+check("a different secret does not verify", !questionIdsSignatureValid(paperIds, paperSig, "other-secret"));
+check(
+  "swapping one id in breaks the signature",
+  !questionIdsSignatureValid(["PHY-COM-119", ...paperIds.slice(1)], paperSig, SECRET),
+);
+check(
+  "adding an id to the set breaks the signature",
+  !questionIdsSignatureValid([...paperIds, "MAT-CAL-5"], paperSig, SECRET),
+);
+check("an empty signature is refused", !questionIdsSignatureValid(paperIds, "", SECRET));
+check(
+  "a signature made with another prefix is not interchangeable",
+  !questionIdsSignatureValid(paperIds, signQuestionIds([], SECRET), SECRET),
+);
+
+// --- the limiter that stops a loop from draining the bank -----------------
+check("a burst is allowed up to the limit", allowRequest("unit-test-key", 2, 60_000) && allowRequest("unit-test-key", 2, 60_000));
+check("the request after the limit is refused", !allowRequest("unit-test-key", 2, 60_000));
+check("another caller is unaffected", allowRequest("another-key", 2, 60_000));
 
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

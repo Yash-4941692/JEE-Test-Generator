@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { buildSolution, type SourceQuestion } from "@/lib/solution-writer";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
  * The background half of the solution writer.
@@ -98,7 +99,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ processed: [], stats: await statsOf() });
     }
 
-    const { data: rows, error: readError } = await client.from("questions").select(QUESTION_COLUMNS).in("id", ids);
+    const { data: rows, error: readError } = await createAdminClient().from("questions").select(QUESTION_COLUMNS).in("id", ids);
     if (readError) throw new Error(readError.message);
 
     const byId = new Map(((rows ?? []) as SourceQuestion[]).map((row) => [row.id, row]));

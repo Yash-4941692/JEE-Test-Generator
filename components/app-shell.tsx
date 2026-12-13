@@ -13,7 +13,8 @@ import { BrandLockup } from "./brand";
 import { ThemeToggle } from "./theme-provider";
 import { Modal, Notice, Spinner } from "./ui";
 import { SolutionPipelineDriver } from "./solution-pipeline-driver";
-import { SiteWatermark } from "./watermark";
+import { OWNER_CLASS } from "./watermark";
+import { isOwner } from "@/lib/owner";
 
 interface NavItem {
   href: string;
@@ -50,6 +51,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [nameError, setNameError] = useState<string | null>(null);
 
   const me = displayName(user, profile);
+
+  // The owner never sees the watermark on their own site — not on the paper,
+  // not in the mock, not on a printed sheet.
+  useEffect(() => {
+    document.documentElement.classList.toggle(OWNER_CLASS, isOwner(user?.email, isAdmin));
+  }, [user?.email, isAdmin]);
 
   async function saveName(e: React.FormEvent) {
     e.preventDefault();
@@ -341,9 +348,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Invisible: drains the solution backlog while the admin uses the site. */}
         <SolutionPipelineDriver />
-
-        {/* Names the site over every question, option and solution shown here. */}
-        <SiteWatermark />
 
         {/* Mobile bottom nav */}
         <nav

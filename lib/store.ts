@@ -69,6 +69,7 @@ function mapAttemptRow(row: Record<string, unknown>): MockAttempt {
     time_spent_sec: Number(row.time_spent_sec ?? 0),
     subject_scores: (row.subject_scores as MockAttempt["subject_scores"]) ?? {},
     question_results: (row.question_results as MockAttempt["question_results"]) ?? [],
+    question_sig: (row.question_sig as string) ?? null,
     created_at: String(row.created_at ?? new Date().toISOString()),
   };
 }
@@ -81,6 +82,7 @@ function mapPaperRow(row: Record<string, unknown>): GeneratedPaper {
     mode: String(row.mode ?? "practice"),
     subject_scope: String(row.subject_scope ?? "Combined PCM"),
     question_ids: Array.isArray(row.question_ids) ? (row.question_ids as string[]) : [],
+    question_sig: (row.question_sig as string) ?? null,
     created_at: String(row.created_at ?? new Date().toISOString()),
   };
 }
@@ -198,6 +200,7 @@ const cloudStore: Store = {
       time_spent_sec: attempt.time_spent_sec,
       subject_scores: attempt.subject_scores,
       question_results: attempt.question_results,
+      question_sig: attempt.question_sig ?? null,
     };
     const { data, error } = await client.from("mock_attempts").insert(payload).select("*").single();
     if (error) throw new Error(error.message);
@@ -237,6 +240,7 @@ const cloudStore: Store = {
         mode: paper.mode,
         subject_scope: paper.subject_scope,
         question_ids: paper.question_ids,
+        question_sig: paper.question_sig ?? null,
       })
       .select("*")
       .single();
@@ -365,6 +369,7 @@ export async function mergeGuestDataIntoCloud(): Promise<{
       mode: p.mode,
       subject_scope: p.subject_scope,
       question_ids: p.question_ids,
+      question_sig: p.question_sig ?? null,
       created_at: p.created_at,
     }));
     const { error } = await client.from("generated_papers").insert(rows);
@@ -386,6 +391,7 @@ export async function mergeGuestDataIntoCloud(): Promise<{
       time_spent_sec: a.time_spent_sec,
       subject_scores: a.subject_scores,
       question_results: a.question_results,
+      question_sig: a.question_sig ?? null,
       created_at: a.created_at,
     }));
     const { error } = await client.from("mock_attempts").insert(rows);

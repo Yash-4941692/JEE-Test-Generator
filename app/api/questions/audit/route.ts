@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/supabase/server";
+import { authenticateRequest } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { assessStatement } from "@/lib/question-quality";
 import { stripExamHeader, type TextIssue } from "@/lib/text-quality";
 
@@ -51,14 +51,18 @@ function json(payload: AuditPayload) {
  * of questions that cannot reach a paper.
  */
 export async function GET(request: Request) {
+  // The audit shows excerpts of flagged statements. That is question text, so it
+  // is for administrators only — the same reason the table is closed.
+  const auth = await authenticateRequest(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  if (!auth.isAdmin) return NextResponse.json({ error: "Administrators only." }, { status: 403 });
+
   const refresh = new URL(request.url).searchParams.get("refresh") === "1";
   if (!refresh && cache && Date.now() - cache.at < TTL_MS) {
     return json(cache.payload);
   }
 
-  const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const client = createAdminClient();
 
   const rows: Record<string, unknown>[] = [];
   const pageSize = 1000;

@@ -164,6 +164,7 @@ export default function MockRunPage() {
           time_spent_sec: Math.min(state.duration_sec, elapsedSeconds(state)),
           subject_scores: summary.subject_scores,
           question_results: summary.question_results,
+          question_sig: state.question_sig ?? null,
           created_at: new Date().toISOString(),
         });
         await store.clearActiveMock();
@@ -304,7 +305,7 @@ export default function MockRunPage() {
       <div className="flex min-h-0 flex-1">
         {/* Question area */}
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto scrollbar-thin">
-          <div className="mx-auto w-full max-w-3xl flex-1 px-4 py-5 sm:px-6">
+          <div className="wm mx-auto w-full max-w-3xl flex-1 px-4 py-5 sm:px-6">
             {current && (
               <>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">

@@ -1,4 +1,4 @@
-# 🚀 Go-live sheet — FuxWithJEE (`fuxjee`)
+# 🚀 Go-live sheet — Fux your JEE (`fuxjee`)
 
 **Live site: https://fuxjee.vercel.app**
 

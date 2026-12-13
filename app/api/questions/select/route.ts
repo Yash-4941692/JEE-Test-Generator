@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { MAX_QUESTIONS, selectForMock, selectForPaper, type SelectRequest } from "@/lib/pool-select";
+import { signQuestionIds } from "@/lib/question-signature";
+import { allowRequest, clientKey } from "@/lib/rate-limit";
 
 /**
  * The only way a paper or a mock gets its questions.
@@ -30,6 +32,12 @@ function readKeys(value: unknown): string[] {
 }
 
 export async function POST(request: Request) {
+  // A paper is one request; this only stops a script from drawing the bank in a
+  // loop.
+  if (!allowRequest(`select:${clientKey(request)}`, 20, 60_000)) {
+    return NextResponse.json({ error: "Too many requests. Wait a minute." }, { status: 429 });
+  }
+
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -72,7 +80,13 @@ export async function POST(request: Request) {
 
   try {
     const result = target === "mock" ? await selectForMock(payload) : await selectForPaper(payload);
-    return NextResponse.json(result, { headers: { "cache-control": "no-store" } });
+    // The signature is what lets this paper reload tomorrow: it proves the ids
+    // came from us. It is stored with the paper and sent back to `by-ids`.
+    const sig = result.ids.length ? signQuestionIds(result.ids) : "";
+    return NextResponse.json(
+      { ...result, sig },
+      { headers: { "cache-control": "no-store" } },
+    );
   } catch (error) {
     if (error instanceof RangeError) {
       return NextResponse.json({ error: error.message, cap: MAX_QUESTIONS }, { status: 400 });

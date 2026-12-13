@@ -7,12 +7,12 @@ import { ThemeProvider, themeBootstrapScript } from "@/components/theme-provider
 export const metadata: Metadata = {
   metadataBase: new URL("https://fuxjee.vercel.app"),
   title: {
-    default: "FuxWithJEE — JEE Main PYQ papers & full-length mocks",
-    template: "%s · FuxWithJEE",
+    default: "Fux your JEE — JEE Main PYQ papers & full-length mocks",
+    template: "%s · Fux your JEE",
   },
   description:
     "Generate authentic JEE Main previous-year-question papers, attempt NTA-pattern full-length mock tests, and analyse chapter-wise performance.",
-  applicationName: "FuxWithJEE",
+  applicationName: "Fux your JEE",
 };
 
 export const viewport: Viewport = {

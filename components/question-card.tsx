@@ -55,7 +55,10 @@ export function QuestionCard({
 
   return (
     <article
-      className={cn("card p-4 sm:p-5", compact && "p-3.5")}
+      // `wm` paints the site mark over this card and nothing else: statement,
+      // options, diagram and solution all sit under it, and there is no element
+      // to delete because it is a pseudo-element of the card.
+      className={cn("card wm p-4 sm:p-5", compact && "p-3.5")}
       id={`q-${question.id}`}
       style={accent ? { borderLeftWidth: 3, borderLeftColor: accent } : undefined}
     >

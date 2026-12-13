@@ -1,5 +1,5 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./supabase/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createAdminClient } from "./supabase/admin";
 import { assessStatement } from "./question-quality";
 import {
   buildMockSelection,
@@ -155,11 +155,13 @@ async function loadScope(
   };
 }
 
-/** The public read the browser already had; `questions` is public SELECT. */
+/**
+ * `questions` is no longer readable with the anon key — the whole point of the
+ * lock-down — so selection reads it with the service key, on the server, and
+ * hands the browser only the ids it chose.
+ */
 function client(): SupabaseClient {
-  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  return createAdminClient();
 }
 
 /**

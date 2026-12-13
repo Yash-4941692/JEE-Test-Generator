@@ -45,7 +45,10 @@ export default function MockReportPage() {
         }
         setAttempt(found);
         setAttempts(list);
-        const qs = await fetchQuestionsByIds(found.question_results.map((r) => r.question_id));
+        const qs = await fetchQuestionsByIds(
+          found.question_results.map((r) => r.question_id),
+          found.question_sig,
+        );
         if (!cancelled) setQuestions(qs);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Could not load the report.");
