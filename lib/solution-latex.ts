@@ -1,5 +1,5 @@
 import katex from "katex";
-import { KATEX_MACROS, splitMath } from "./math-segments";
+import { KATEX_MACROS, splitMath, wrapStrayMath } from "./math-segments";
 
 /**
  * Structural checks on solution LaTeX.
@@ -97,6 +97,11 @@ export function cleanSolutionText(input: string): string {
   // \ce{...} is mhchem, which this build of KaTeX does not carry: keep the
   // chemical formula itself and drop the command.
   text = text.replace(/\\ce\{([^{}]*)\}/g, "$1");
+
+  // Maths written without delimiters gets them here, before the text is stored:
+  // otherwise the renderer prints "\Delta U_{YX}" as those characters, which is
+  // what one OpenRouter answer did (CHE-THM-108).
+  text = wrapStrayMath(text);
 
   // Markdown that would otherwise print as literal punctuation. Bullets and
   // minus signs are left alone on purpose: a stripped "-" inside a formula is a

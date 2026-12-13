@@ -60,6 +60,7 @@ import {
   suggestChapters,
 } from "../lib/syllabus";
 import { normalizeMarkup } from "../lib/question-markup";
+import { splitMath, wrapStrayMath } from "../lib/math-segments";
 import {
   cleanSolutionText,
   katexProblem,
@@ -1075,8 +1076,8 @@ check(
 );
 check(
   "repairing the markup is cheaper than repairing the model",
-  solutionMarkupProblem(cleanSolutionText("**Step 1** \\(x = 3\\)\n\\begin{align} a &= b \\end{align}")) === null,
-  String(solutionMarkupProblem(cleanSolutionText("**Step 1** \\(x = 3\\)\n\\begin{align} a &= b \\end{align}"))),
+  solutionMarkupProblem(cleanSolutionText("**Step 1** \\(x = 3\\)\n\\begin{align} a &= b \\\\ c &= d \\end{align}")) === null,
+  String(solutionMarkupProblem(cleanSolutionText("**Step 1** \\(x = 3\\)\n\\begin{align} a &= b \\\\ c &= d \\end{align}"))),
 );
 check(
   "cleaning keeps every digit",
@@ -1127,6 +1128,56 @@ check(
 check("html tag is refused", latexProblem(goodSolution + "\n<img src=\"x.png\">") === "HTML or image tag");
 check("unbalanced dollars are refused", latexProblem("Let $x = 2 and stop there. Then $y$ is fine.") !== null);
 check("markdown bold is refused", latexProblem("This is **wrong** and long enough to pass.") === "markdown bold");
+
+// --- maths that arrived without its dollars ---------------------------------
+// An OpenRouter answer (CHE-THM-108) opened with "so \Delta U_{YX}=-\Delta
+// U_{XY}" and no delimiters. The renderer printed the backslashes literally and
+// the underscore of the subscript as punctuation, which is what the owner saw.
+const bareFirstLaw = "Internal energy is a state function, so \\Delta U_{YX}=-\\Delta U_{XY}; the first law is \\Delta U=q+w where w is work done on the gas.";
+check(
+  "bare LaTeX in a sentence gets dollars around it",
+  wrapStrayMath(bareFirstLaw).includes("$\\Delta U_{YX}=-\\Delta U_{XY}$"),
+  wrapStrayMath(bareFirstLaw),
+);
+check(
+  "every bare formula in the sentence is caught, not just the first",
+  wrapStrayMath(bareFirstLaw).includes("$\\Delta U=q+w$"),
+  wrapStrayMath(bareFirstLaw),
+);
+check(
+  "no backslash command survives outside maths after wrapping",
+  splitMath(normalizeMarkup(bareFirstLaw)).every(
+    (segment) => segment.type === "math" || !/\\[A-Za-z]|[_^]\{/.test(segment.value),
+  ),
+  normalizeMarkup(bareFirstLaw),
+);
+check(
+  "prose without maths is untouched",
+  wrapStrayMath("The gas does work on the surroundings and cools down.") ===
+    "The gas does work on the surroundings and cools down.",
+);
+check(
+  "a formula already inside dollars is not wrapped twice",
+  wrapStrayMath("Energy $\\Delta U = -8$ J here.") === "Energy $\\Delta U = -8$ J here.",
+  wrapStrayMath("Energy $\\Delta U = -8$ J here."),
+);
+check(
+  "an equation written flat in prose is wrapped",
+  wrapStrayMath("For the return leg U=q+w applies.").includes("$U=q+w$"),
+  wrapStrayMath("For the return leg U=q+w applies."),
+);
+check(
+  "wrapping never loses a digit",
+  (wrapStrayMath(bareFirstLaw).match(/\\d/g) ?? []).join("") ===
+    (bareFirstLaw.match(/\\d/g) ?? []).join(""),
+);
+check(
+  "the stored text of that solution is cleaned before it is saved",
+  splitMath(cleanSolutionText(bareFirstLaw)).every(
+    (segment) => segment.type === "math" || !/\\[A-Za-z]|[_^]\{/.test(segment.value),
+  ),
+  cleanSolutionText(bareFirstLaw),
+);
 
 const secret = "test-secret";
 const sig = signSolution("q-1", goodSolution, secret);

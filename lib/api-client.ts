@@ -454,6 +454,13 @@ export interface WrittenSolution {
   written_at: string | null;
 }
 
+/** The owner asking for a stored solution to be re-set, not re-solved. */
+export interface RewriteResult {
+  row: WrittenSolution;
+  digitsChanged: boolean;
+  note: string;
+}
+
 export interface WrittenSolutionsPage {
   rows: WrittenSolution[];
   total: number;
@@ -481,6 +488,24 @@ export async function fetchWrittenSolutions(args: {
   const json = (await res.json().catch(() => ({}))) as Partial<WrittenSolutionsPage> & { error?: string };
   if (!res.ok) throw new Error(json.error ?? `Could not read the written solutions (${res.status})`);
   return { rows: json.rows ?? [], total: json.total ?? 0, byModel: json.byModel ?? [] };
+}
+
+/**
+ * Asks a provider to re-set a stored solution in place.
+ *
+ * Same content, better typesetting — and the server only marks it confirmed when
+ * every digit survived and the answer still matches the printed key.
+ */
+export async function rewriteWrittenSolution(id: string, note = ""): Promise<RewriteResult> {
+  const headers = await authHeader();
+  const res = await fetch("/api/admin/solutions/rewrite", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ id, note }),
+  });
+  const json = (await res.json().catch(() => ({}))) as Partial<RewriteResult> & { error?: string };
+  if (!res.ok || !json.row) throw new Error(json.error ?? `Could not rewrite this solution (${res.status})`);
+  return { row: json.row, digitsChanged: Boolean(json.digitsChanged), note: json.note ?? "" };
 }
 
 export async function fetchSolutionHealth(): Promise<SolutionStorageHealth> {
