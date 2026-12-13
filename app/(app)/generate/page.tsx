@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useChapterData } from "@/lib/use-chapters";
 import { fetchYearCounts, selectPaperQuestions } from "@/lib/data";
+import { guestStore } from "@/lib/local-store";
 import { totalsForYears, yearOptions, yearsLabel, type YearCount } from "@/lib/years";
 import { YearFilter } from "@/components/year-filter";
 import { MAX_PAPER_QUESTIONS } from "@/lib/generator";
@@ -230,6 +231,12 @@ export default function GeneratePage() {
         mcq: wanted.mcq,
         numerical: wanted.numerical,
         chapterAccuracy: accMap,
+        // A guest keeps their papers in this browser, so this is the only place
+        // their history exists. Signed-in readers are looked up server-side.
+        seen:
+          store.kind === "guest"
+            ? guestStore.getPapers().flatMap((paper) => paper.question_ids ?? [])
+            : undefined,
       });
 
       if (!selection.ids.length) {

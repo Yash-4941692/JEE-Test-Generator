@@ -24,6 +24,15 @@ function readYears(value: unknown): number[] | null {
   return years.length ? [...new Set(years)] : null;
 }
 
+/** Ids a guest says they have already seen. Their own draw, their own loss. */
+function readSeen(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((id): id is string => typeof id === "string")
+    .filter((id) => id.length > 0 && id.length <= 64)
+    .slice(0, 4000);
+}
+
 function readKeys(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -77,7 +86,12 @@ export async function POST(request: Request) {
 
   // Server-side flags: the body can never ask for either.
   payload.unlimited = owner;
-  if (target === "paper") payload.avoid = await recentlyUsedQuestionIds(userId);
+  if (target === "paper") {
+    // Signed-in readers are remembered by the database; guests send the ids
+    // from the papers their browser still holds.
+    const remembered = await recentlyUsedQuestionIds(userId);
+    payload.avoid = [...new Set([...remembered, ...readSeen(body.seen)])];
+  }
 
   const wanted = (payload.mcq ?? 0) + (payload.numerical ?? 0) || (payload.count ?? 0);
   if (target === "paper" && !owner && wanted > MAX_QUESTIONS) {
