@@ -26,7 +26,8 @@ const QUESTION_COLUMNS =
   "id,year,session,exam_date,shift,subject,chapter,concept,concept_cluster,type,difficulty,statement_latex,options_json,correct_answer,solution_latex,solution_status,diagram_urls,diagram_status,source_ref,created_at";
 
 export async function POST(request: Request) {
-  if (!allowRequest(`by-ids:${clientKey(request)}`, 40, 60_000)) {
+  const ip = clientKey(request);
+  if (!allowRequest(`by-ids:${ip}`, 40, 60_000) || !allowRequest(`by-ids-hour:${ip}`, 400, 3_600_000)) {
     return NextResponse.json({ error: "Too many requests. Wait a minute and reload the paper." }, { status: 429 });
   }
 
