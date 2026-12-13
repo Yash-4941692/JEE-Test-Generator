@@ -602,9 +602,18 @@ check(
   check("only keyed providers are configured", configured.map((p) => p.id).join(",") === "groq,gemini", configured.map((p) => p.id).join(","));
   check("gemini keeps its key from GEMINI_API_KEY", configured[1].apiKey === "g");
   check("a provider can be pointed elsewhere", providerConfigs({ ...env, GROQ_BASE_URL: "https://x.test/v1/" } as unknown as NodeJS.ProcessEnv)[0].baseUrl === "https://x.test/v1");
+  const pinned = providerConfigs({ ...env, GROQ_MODEL: "a, b" } as unknown as NodeJS.ProcessEnv)[0].models;
+  check("models can be preferred per provider", pinned.slice(0, 2).join("|") === "a|b", pinned.join("|"));
   check(
-    "models can be overridden per provider",
-    providerConfigs({ ...env, GROQ_MODEL: "a, b" } as unknown as NodeJS.ProcessEnv)[0].models.join("|") === "a|b",
+    "pinning a model keeps the built-in fallbacks behind it",
+    pinned.length > 2 && pinned[2] === "llama-3.3-70b-versatile",
+    pinned.join("|"),
+  );
+  const pinnedKnown = providerConfigs({ ...env, GEMINI_MODEL: "gemini-2.5-flash" } as unknown as NodeJS.ProcessEnv)[1].models;
+  check(
+    "a pinned model already in the list is not repeated",
+    pinnedKnown[0] === "gemini-2.5-flash" && pinnedKnown.filter((m) => m === "gemini-2.5-flash").length === 1,
+    pinnedKnown.join("|"),
   );
 }
 
