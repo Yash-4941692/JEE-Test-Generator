@@ -854,6 +854,37 @@ check(
   cleanSolutionText("$$\n- x = 3\n$$").includes("- x = 3"),
 );
 
+// Realistic solutions must pass the same gate the pipeline enforces, or the
+// queue would reject everything and the bank would stay empty.
+const realSolutions: { name: string; text: string }[] = [
+  {
+    name: "physics: fractions, units and display maths",
+    text: "Using $v^2 = u^2 + 2as$ with $u = 0$, $a = 2\\,\\mathrm{m/s^2}$ and $s = 25\\,\\mathrm{m}$:\n\n$$v = \\sqrt{2 \\times 2 \\times 25} = 10\\,\\mathrm{m/s}$$\n\nTherefore the speed is $10\\,\\mathrm{m/s}$.",
+  },
+  {
+    name: "chemistry: equilibrium arrows and subscripts",
+    text: "For $\\mathrm{N_2} + 3\\mathrm{H_2} \\rightleftharpoons 2\\mathrm{NH_3}$ the forward reaction is exothermic, so $K_p$ falls as $T$ rises. Therefore the yield decreases.",
+  },
+  {
+    name: "maths: aligned block with two unknowns",
+    text: "$$\\begin{aligned} x + y &= 5 \\\\ 2x - y &= 4 \\end{aligned}$$ Adding the two equations gives $3x = 9$, so $x = 3$ and $y = 2$.",
+  },
+  {
+    name: "numerical: energy with a fraction bar",
+    text: "The kinetic energy is $E = \\frac{1}{2}mv^2 = \\frac{1}{2} \\times 4 \\times 3^2 = 18\\,\\mathrm{J}$. Therefore the energy is 18.",
+  },
+];
+
+for (const item of realSolutions) {
+  const problem = solutionMarkupProblem(item.text);
+  check(`real solution passes the gate: ${item.name}`, problem === null, String(problem));
+}
+
+check(
+  "a genuinely broken formula still fails the gate",
+  solutionMarkupProblem("$$\\frac{1}{2 \\times 3$$ and then the rest of the text.") !== null,
+);
+
 check("clean solution passes the render check", latexProblem(goodSolution) === null, latexProblem(goodSolution));
 check("markdown image is refused", latexProblem(goodSolution + "\n![figure](http://x/y.png)") === "markdown image");
 check(
