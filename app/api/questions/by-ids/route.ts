@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { isAdminRequest } from "@/lib/api-auth";
+import { currentUserId, isAdminRequest } from "@/lib/api-auth";
 import { questionIdsSignatureValid } from "@/lib/question-signature";
-import { allowRequest, clientKey } from "@/lib/rate-limit";
+import { allowRequest, limitKey } from "@/lib/rate-limit";
 
 /**
  * Hydration endpoint: the questions behind a paper the server already handed
@@ -27,10 +27,10 @@ const QUESTION_COLUMNS =
 
 export async function POST(request: Request) {
   const admin = await isAdminRequest(request);
-  const ip = clientKey(request);
+  const who = limitKey(request, await currentUserId(request));
   if (
     !admin &&
-    (!allowRequest(`by-ids:${ip}`, 40, 60_000) || !allowRequest(`by-ids-hour:${ip}`, 400, 3_600_000))
+    (!allowRequest(`by-ids:${who}`, 40, 60_000) || !allowRequest(`by-ids-hour:${who}`, 400, 3_600_000))
   ) {
     return NextResponse.json({ error: "Too many requests. Wait a minute and reload the paper." }, { status: 429 });
   }

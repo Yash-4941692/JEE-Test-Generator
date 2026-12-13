@@ -43,6 +43,8 @@ export default function PaperPage() {
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<ExportKind | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  /** How many questions here were already in one of the reader's last papers. */
+  const [reused, setReused] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -60,6 +62,13 @@ export default function PaperPage() {
   );
   const writtenCount = Object.values(solutions).filter((solution) => solution.source === "written").length;
   const verifiedCount = Object.values(solutions).filter((solution) => solution.verified).length;
+
+  useEffect(() => {
+    // Read straight off the URL: no Suspense boundary needed, and the note is
+    // decoration — losing it costs nothing.
+    const param = new URLSearchParams(window.location.search).get("reused");
+    setReused(param === null ? null : Number(param));
+  }, []);
 
   useEffect(() => {
     if (authLoading) return;
@@ -215,6 +224,14 @@ export default function PaperPage() {
       </div>
 
       {exportError && <Notice tone="warn" icon="alert" title="Export notice">{exportError}</Notice>}
+
+      {reused !== null && (
+        <div className="card p-3 text-xs muted">
+          {reused === 0
+            ? "Every question here is new to you — nothing on this paper came from your last 30 papers."
+            : `${reused} of these ${questions.length} questions appeared in one of your recent papers. The chapters you chose do not hold enough unseen questions to fill the paper on their own.`}
+        </div>
+      )}
 
       {questions.length < paper.question_ids.length && (
         <Notice tone="warn" icon="alert" title="Some questions are no longer available">

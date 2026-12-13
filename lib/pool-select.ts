@@ -48,6 +48,12 @@ export interface SelectRequest {
    * request body: it decides whether the ceiling applies.
    */
   unlimited?: boolean;
+  /**
+   * Question ids this reader has already been given in recent papers. The draw
+   * prefers everything outside this set, so a second paper does not hand back
+   * the questions the first one just used.
+   */
+  avoid?: string[];
   /** mock */
   allowPartial?: boolean;
   /** Deterministic runs for tests; omitted in production. */
@@ -63,6 +69,10 @@ export interface PaperSelectResult {
   shortfall: number;
   /** Questions in scope dropped because their text did not survive the PDF. */
   excluded: number;
+  /** Questions still in this paper that appeared in a recent one. */
+  reused: number;
+  /** Question ids withheld because they were used recently. */
+  avoided: number;
   cappedAt: number;
 }
 
@@ -170,6 +180,36 @@ function client(): SupabaseClient {
   return createAdminClient();
 }
 
+
+/**
+ * A reader's second paper should not be their first paper shuffled.
+ *
+ * Draw from the questions they have not seen; only fall back to repeats when
+ * the chapters in scope genuinely cannot fill the paper otherwise. `reused`
+ * says how many of the delivered questions had to be repeats, so the paper can
+ * admit it out loud instead of pretending the draw was fresh.
+ */
+export function drawPreferringFresh<Q extends { id: string }, S extends { questions: Q[]; delivered: number }>(
+  scope: Q[],
+  avoid: Set<string>,
+  requested: number,
+  draw: (pool: Q[]) => S,
+): { selection: S; reused: number; avoided: number } {
+  const fresh = avoid.size ? scope.filter((row) => !avoid.has(row.id)) : scope;
+  let selection = draw(fresh);
+
+  if (requested > selection.delivered && fresh.length < scope.length) {
+    const topped = draw(scope);
+    if (topped.delivered > selection.delivered) selection = topped;
+  }
+
+  return {
+    selection,
+    reused: selection.questions.filter((q) => avoid.has(q.id)).length,
+    avoided: scope.length - fresh.length,
+  };
+}
+
 /**
  * The number of questions a request is allowed to ask for. Anything above the
  * ceiling is refused before a single row is read.
@@ -192,18 +232,26 @@ export async function selectForPaper(request: SelectRequest): Promise<PaperSelec
       ? SUBJECTS.filter((subject) => rows.some((row) => row.subject === subject))
       : []) as Subject[];
 
-  const selection: GeneratedSelection = generatePaper({
-    pool: scopeYears,
-    subjects: subjects.length ? subjects : [...SUBJECTS],
-    count: requested,
-    mcq: request.mcq,
-    numerical: request.numerical,
-    mode: request.mode ?? "practice",
-    chapterAccuracy: request.chapterAccuracy,
-    years: request.years ?? undefined,
-    seed: request.seed,
-    cap: request.unlimited ? Number.POSITIVE_INFINITY : MAX_PAPER_QUESTIONS,
-  });
+  const draw = (pool: PoolQuestion[]): GeneratedSelection =>
+    generatePaper({
+      pool,
+      subjects: subjects.length ? subjects : [...SUBJECTS],
+      count: requested,
+      mcq: request.mcq,
+      numerical: request.numerical,
+      mode: request.mode ?? "practice",
+      chapterAccuracy: request.chapterAccuracy,
+      years: request.years ?? undefined,
+      seed: request.seed,
+      cap: request.unlimited ? Number.POSITIVE_INFINITY : MAX_PAPER_QUESTIONS,
+    });
+
+  const { selection, reused, avoided } = drawPreferringFresh(
+    scopeYears,
+    new Set(request.avoid ?? []),
+    requested,
+    draw,
+  );
 
   return {
     target: "paper",
@@ -213,6 +261,8 @@ export async function selectForPaper(request: SelectRequest): Promise<PaperSelec
     perSubject: selection.perSubject,
     shortfall: selection.shortfall,
     excluded,
+    reused,
+    avoided,
     cappedAt: MAX_QUESTIONS,
   };
 }

@@ -104,6 +104,10 @@ export interface PaperSelection {
   shortfall: number;
   perSubject: Record<string, number>;
   excluded: number;
+  /** How many of these questions appeared in one of the reader's last papers. */
+  reused: number;
+  /** How many questions were withheld because they were used recently. */
+  avoided: number;
   cappedAt: number;
 }
 
@@ -159,6 +163,8 @@ export async function selectPaperQuestions(input: {
     shortfall: Number(payload.shortfall ?? 0),
     perSubject: (payload.perSubject as Record<string, number>) ?? {},
     excluded: Number(payload.excluded ?? 0),
+    reused: Number(payload.reused ?? 0),
+    avoided: Number(payload.avoided ?? 0),
     cappedAt: Number(payload.cappedAt ?? 150),
   };
 }

@@ -31,3 +31,15 @@ export function clientKey(request: Request): string {
   const first = forwarded.split(",")[0]?.trim();
   return first || request.headers.get("x-real-ip") || "unknown";
 }
+
+/**
+ * What the limits are counted against.
+ *
+ * Counting by IP alone punishes a whole classroom: thirty students behind one
+ * college address share a single hourly allowance and the last of them is
+ * refused for something a classmate did. Signed-in readers are counted as
+ * themselves; guests still fall back to their address, which is all we have.
+ */
+export function limitKey(request: Request, userId: string | null): string {
+  return userId ? `user:${userId}` : `ip:${clientKey(request)}`;
+}

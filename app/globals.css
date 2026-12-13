@@ -669,15 +669,55 @@ html.wm-off .pdf-watermark {
   .print-break-avoid {
     break-inside: avoid;
   }
-  /* Marks are text, so they print even without background graphics. */
+  /* Marks are text, so they print even without background graphics.
+   *
+   * The printed document is one long flow that the printer cuts into sheets,
+   * so an absolutely positioned mark is painted once — on the first sheet —
+   * and the rest came out clean. Two anchors keep every sheet marked:
+   *
+   *   1. `fixed` — the browser repaints a fixed layer on each sheet;
+   *   2. a mark on every block, which cannot be paginated away at all.
+   *
+   * The second is the one that carries the guarantee; the first is the quiet
+   * full-page wash behind it. */
   .pdf-watermark {
     display: grid !important;
-    opacity: 0.07 !important;
+    position: fixed !important;
+    inset: 0 !important;
+    opacity: 0.06 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
   html.wm-off .pdf-watermark {
     display: none !important;
+  }
+
+  [data-pdf-block] {
+    position: relative;
+  }
+  [data-pdf-block]::after {
+    content: "Fux your JEE · " var(--wm-label, "fuxjee.vercel.app");
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    transform: rotate(-30deg);
+    white-space: nowrap;
+    color: #4f46e5;
+    opacity: 0.06;
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+    font-size: 9pt;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+    user-select: none;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  html.wm-off [data-pdf-block]::after {
+    content: none !important;
   }
 }
 
