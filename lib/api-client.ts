@@ -49,29 +49,136 @@ function emptyResult(): PublishResult {
   };
 }
 
+export interface PublishProgress {
+  done: number;
+  total: number;
+  /** Checking reads the file and writes nothing; publishing is the write. */
+  phase: "checking" | "publishing";
+}
+
+interface BatchOutcome {
+  result: PublishResult;
+  errors: PublishError[];
+  /** The server route could not be reached; the browser did the work. */
+  offline: boolean;
+}
+
 /**
- * Publishes through the validated server route, in batches. If the route is
- * unavailable (e.g. the server cannot reach Supabase), falls back to a direct
- * browser upsert — still protected by RLS, which only allows admin writes.
+ * One batch — validated, or written, depending on `dryRun`.
+ *
+ * If the server route is unreachable (it answers 503 when it cannot reach
+ * Supabase, or the fetch itself fails), the browser does the same job against
+ * the database directly; RLS still allows only admins to write. The offline
+ * path validates through the same rules, so a dry run there is still a dry run.
+ */
+async function postBatch(
+  questions: Array<Record<string, unknown>>,
+  dryRun: boolean,
+  offset: number,
+): Promise<BatchOutcome> {
+  const headers = await authHeader();
+
+  const viaBrowser = async (): Promise<BatchOutcome> => ({
+    ...(await clientPublish(questions, { dryRun, offset })),
+    offline: true,
+  });
+
+  let res: Response;
+  try {
+    res = await fetch("/api/admin/publish", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ questions, dryRun }),
+    });
+  } catch (e) {
+    if (e instanceof TypeError) return viaBrowser();
+    throw e;
+  }
+
+  if (res.status === 503) return viaBrowser();
+
+  if (res.status === 413) {
+    throw new Error(
+      "The server refused this batch as too large (413). That should not happen — report it with the file size.",
+    );
+  }
+
+  const json = await res.json().catch(() => ({}));
+
+  // Validation problems are the point of a dry run: report them, do not throw.
+  if (res.status === 422) {
+    const batchErrors: PublishError[] = Array.isArray(json.errors) ? json.errors : [];
+    const positioned = batchErrors.map((item) => ({ ...item, index: item.index + offset }));
+    if (dryRun) return { result: emptyResult(), errors: positioned, offline: false };
+    const error = new Error(`${positioned.length} question(s) failed validation.`);
+    (error as Error & { errors?: PublishError[] }).errors = positioned;
+    throw error;
+  }
+
+  if (!res.ok) {
+    const positioned = (Array.isArray(json.errors) ? json.errors : []).map(
+      (item: PublishError) => ({ ...item, index: item.index + offset }),
+    );
+    const error = new Error(typeof json.error === "string" ? json.error : `Publish failed (${res.status})`);
+    (error as Error & { errors?: PublishError[] }).errors = positioned;
+    throw error;
+  }
+
+  return { result: json as PublishResult, errors: [], offline: false };
+}
+
+/**
+ * Publishes an import in two passes.
+ *
+ * **Check.** Every batch is validated and nothing is written — so a file with
+ * three bad rows out of three hundred is reported as three problems and the
+ * bank is untouched, instead of the first forty rows landing and the import
+ * dying on row 41.
+ *
+ * **Publish.** Only once the whole file has passed are the batches written, in
+ * order, and their answers added back up into one result.
+ *
+ * The split is invisible in the numbers the admin sees: one import, one summary.
  */
 export async function publishQuestions(
   questions: Array<Record<string, unknown>>,
-  options: { onProgress?: (done: number, total: number) => void } = {},
+  options: { onProgress?: (progress: PublishProgress) => void } = {},
 ): Promise<{ result: PublishResult; errors: PublishError[]; viaFallback?: boolean }> {
   const batches = planBatches(questions);
   const total = questions.length;
+
+  // ---- pass 1: check ------------------------------------------------------
+  const problems: PublishError[] = [];
+  let done = 0;
+  options.onProgress?.({ done: 0, total, phase: "checking" });
+
+  for (const batch of batches) {
+    const outcome = await postBatch(batch.rows, true, batch.offset);
+    problems.push(...outcome.errors);
+    done += batch.rows.length;
+    options.onProgress?.({ done, total, phase: "checking" });
+  }
+
+  if (problems.length) {
+    const error = new Error(
+      `${problems.length} problem${problems.length === 1 ? "" : "s"} found — nothing was imported.`,
+    ) as Error & { errors?: PublishError[] };
+    error.errors = problems;
+    throw error;
+  }
+
+  // ---- pass 2: write ------------------------------------------------------
   const combined = emptyResult();
   const errors: PublishError[] = [];
   const unrecognised = new Set<string>();
   let viaFallback = false;
-  let done = 0;
-
-  options.onProgress?.(0, total);
+  done = 0;
+  options.onProgress?.({ done: 0, total, phase: "publishing" });
 
   for (const batch of batches) {
-    let outcome: { result: PublishResult; errors: PublishError[]; viaFallback?: boolean };
+    let outcome: BatchOutcome;
     try {
-      outcome = await publishBatch(batch.rows);
+      outcome = await postBatch(batch.rows, false, batch.offset);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Publish failed.";
       const already = done > 0 ? ` ${done} of ${total} questions were published before this batch failed;` : "";
@@ -79,18 +186,12 @@ export async function publishQuestions(
         errors?: PublishError[];
         partial?: number;
       };
-      error.errors = [
-        ...errors,
-        ...(((e as Error & { errors?: PublishError[] }).errors) ?? []).map((item) => ({
-          ...item,
-          index: item.index + batch.offset,
-        })),
-      ];
+      error.errors = [...errors, ...(((e as Error & { errors?: PublishError[] }).errors) ?? [])];
       error.partial = done;
       throw error;
     }
 
-    viaFallback = viaFallback || Boolean(outcome.viaFallback);
+    viaFallback = viaFallback || outcome.offline;
     combined.inserted += outcome.result.inserted;
     combined.updated += outcome.result.updated;
     combined.total += outcome.result.total;
@@ -101,53 +202,14 @@ export async function publishQuestions(
       combined.difficultyMix.Hard += mix.Hard;
     }
     for (const value of outcome.result.unrecognisedDifficulties ?? []) unrecognised.add(value);
-    errors.push(...outcome.errors.map((item) => ({ ...item, index: item.index + batch.offset })));
+    errors.push(...outcome.errors);
 
     done += batch.rows.length;
-    options.onProgress?.(done, total);
+    options.onProgress?.({ done, total, phase: "publishing" });
   }
 
   combined.unrecognisedDifficulties = [...unrecognised].slice(0, 8);
   return { result: combined, errors, viaFallback };
-}
-
-/** One batch, through the server route with a direct-upsert fallback. */
-async function publishBatch(
-  questions: Array<Record<string, unknown>>,
-): Promise<{ result: PublishResult; errors: PublishError[]; viaFallback?: boolean }> {
-  const headers = await authHeader();
-
-  try {
-    const res = await fetch("/api/admin/publish", {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ questions }),
-    });
-
-    if (res.status === 503) {
-      return { ...(await clientPublish(questions)), viaFallback: true };
-    }
-
-    if (res.status === 413) {
-      throw new Error(
-        "The server refused this batch as too large (413). That should not happen — report it with the file size.",
-      );
-    }
-
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const batchErrors: PublishError[] = Array.isArray(json.errors) ? json.errors : [];
-      const error = new Error(typeof json.error === "string" ? json.error : `Publish failed (${res.status})`);
-      (error as Error & { errors?: PublishError[] }).errors = batchErrors;
-      throw error;
-    }
-    return { result: json as PublishResult, errors: [] };
-  } catch (e) {
-    if (e instanceof TypeError) {
-      return { ...(await clientPublish(questions)), viaFallback: true };
-    }
-    throw e;
-  }
 }
 
 const SOLUTION_STATUS_SET: SolutionStatus[] = ["none", "official", "ai_verified", "ai_unverified", "ai_mismatch"];
@@ -160,31 +222,53 @@ function normalizeSolutionStatus(value: unknown, solution: string): SolutionStat
       : "none";
 }
 
+/**
+ * The same import, done from the browser, for when the server route cannot be
+ * reached. RLS still allows only admins to write, so this is not a loosening.
+ *
+ * It collects problems rather than throwing on the first one, so the check pass
+ * behaves the same whether the server or the browser did it.
+ */
 async function clientPublish(
   questions: Array<Record<string, unknown>>,
+  options: { dryRun?: boolean; offset?: number } = {},
 ): Promise<{ result: PublishResult; errors: PublishError[] }> {
+  const offset = options.offset ?? 0;
   const difficultyMix = { Easy: 0, Moderate: 0, Hard: 0 };
   const unrecognised = new Set<string>();
+  const problems: PublishError[] = [];
+  const rows: Array<Record<string, unknown>> = [];
 
-  const rows = questions.map((q, index) => {
+  questions.forEach((q, index) => {
     const subject = String(q.subject ?? "");
     if (!SUBJECTS.includes(subject as Subject)) {
-      throw new Error(`#${index + 1}: invalid subject "${subject}"`);
+      problems.push({ index: offset + index, message: `Invalid subject "${subject}"` });
+      return;
     }
     const chapter = canonicalChapter(subject as Subject, String(q.chapter ?? ""));
     if (!chapter) {
-      throw new Error(`#${index + 1}: ${chapterError(subject as Subject, String(q.chapter ?? ""))}`);
+      problems.push({ index: offset + index, message: chapterError(subject as Subject, String(q.chapter ?? "")) });
+      return;
     }
     const statement = String(q.statement_latex ?? "").trim();
-    if (statement.length < 5) throw new Error(`#${index + 1}: statement is empty`);
+    if (statement.length < 5) {
+      problems.push({ index: offset + index, message: "statement is empty" });
+      return;
+    }
     const answer = String(q.correct_answer ?? "").trim();
-    if (!answer) throw new Error(`#${index + 1}: official answer is required`);
+    if (!answer) {
+      problems.push({ index: offset + index, message: "official answer is required" });
+      return;
+    }
     const year = Number(q.year);
-    if (!Number.isFinite(year)) throw new Error(`#${index + 1}: invalid year`);
+    if (!Number.isFinite(year)) {
+      problems.push({ index: offset + index, message: "invalid year" });
+      return;
+    }
 
     const rawOptions = (q.options_json ?? {}) as Record<string, string>;
     const type = normalizeQuestionType(q.type, rawOptions);
-    const options = type === "MCQ" ? rawOptions : {};
+    const optionsJson = type === "MCQ" ? rawOptions : {};
     const session: Session = q.session === "Session 2" ? "Session 2" : "Session 1";
     const reading = readQuestionDifficulty(q);
     difficultyMix[reading.value] += 1;
@@ -197,7 +281,7 @@ async function clientPublish(
           ? "missing_original"
           : "none";
 
-    return {
+    rows.push({
       id: String(q.id || "").trim() || makeQuestionId(subject as Subject, year, session, statement),
       year,
       session,
@@ -210,36 +294,39 @@ async function clientPublish(
       type,
       difficulty: reading.value,
       statement_latex: statement,
-      options_json: options,
+      options_json: optionsJson,
       correct_answer: answer,
       solution_latex: String(q.solution_latex ?? ""),
       solution_status: normalizeSolutionStatus(q.solution_status, String(q.solution_latex ?? "")),
       diagram_urls: diagramUrls,
       diagram_status: diagramStatus,
       source_ref: String(q.source_ref ?? ""),
-    };
+    });
   });
 
+  if (problems.length) return { result: emptyResult(), errors: problems };
+
   const sb = supabaseBrowser();
-  const ids = rows.map((r) => r.id);
+  const ids = rows.map((r) => r.id as string);
   const { data: existing, error: existingError } = await sb.from("questions").select("id").in("id", ids);
   if (existingError) throw new Error(existingError.message);
   const existingIds = new Set((existing ?? []).map((r) => r.id as string));
 
+  const result: PublishResult = {
+    ok: true,
+    inserted: ids.filter((id) => !existingIds.has(id)).length,
+    updated: ids.filter((id) => existingIds.has(id)).length,
+    total: rows.length,
+    difficultyMix,
+    unrecognisedDifficulties: [...unrecognised].slice(0, 8),
+  };
+
+  if (options.dryRun) return { result, errors: [] };
+
   const { error } = await sb.from("questions").upsert(rows, { onConflict: "id", ignoreDuplicates: false });
   if (error) throw new Error(error.message);
 
-  return {
-    result: {
-      ok: true,
-      inserted: ids.filter((id) => !existingIds.has(id)).length,
-      updated: ids.filter((id) => existingIds.has(id)).length,
-      total: rows.length,
-      difficultyMix,
-      unrecognisedDifficulties: [...unrecognised].slice(0, 8),
-    },
-    errors: [],
-  };
+  return { result, errors: [] };
 }
 
 export async function uploadDiagram(blob: Blob, path: string): Promise<string> {
