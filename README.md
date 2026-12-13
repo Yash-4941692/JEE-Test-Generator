@@ -82,6 +82,24 @@ providers, asks them in turn, and only gives up when all of them are busy:
   panel's **AI providers** card shows what is configured, what answered last and
   who is resting.
 
+Where the providers sit, and whose models they serve by default:
+
+| Provider | Company / base | Default models |
+| --- | --- | --- |
+| Gemini | Google (US) | Gemini 3.5 Flash family |
+| Groq | Groq (US, Mountain View) | Meta Llama 3.3 70B, 3.1 8B |
+| Cerebras | Cerebras (US, Sunnyvale) | Meta Llama 3.3 70B, 3.1 8B |
+| OpenRouter | OpenRouter (US, NYC) | Meta Llama 3.3, Google Gemma 3, Mistral Small |
+| Mistral | Mistral (France) | Mistral Medium, Nemo |
+| Together | Together (US) | Llama 3.3 Turbo Free |
+| DeepSeek | DeepSeek (China) | deepseek-chat — **off unless you add the key** |
+| GitHub Models | GitHub/Microsoft (US) | GPT-4o mini, Llama 3.3 |
+
+OpenRouter is a marketplace rather than a model maker: the models above are what
+the app asks it for by default. Chinese-hosted models (DeepSeek, Qwen) are not in
+any default chain; `OPENROUTER_MODEL` can add them, and the DeepSeek provider is
+labelled "(China)" wherever it shows up.
+
 Production build:
 
 ```bash
