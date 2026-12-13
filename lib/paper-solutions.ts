@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { requestSolutions } from "./api-client";
 import type { Question } from "./types";
 
@@ -64,28 +64,23 @@ export function storedSolution(question: Question): PaperSolution | null {
  * they are never re-written, and they are what the paper prints as verified.
  */
 export function usePaperSolutions(questions: Question[], canWrite: boolean) {
-  const [entries, setEntries] = useState<Record<string, PaperSolution>>({});
+  /** Only what this run wrote; the bank's own text is merged in below. */
+  const [written, setWritten] = useState<Record<string, PaperSolution>>({});
   const [run, setRun] = useState<SolutionsRun>(IDLE_RUN);
   const cancelRef = useRef(false);
   const runningRef = useRef(false);
 
-  // Seed from whatever the bank already holds, and pick up questions that load
-  // after the first render.
-  useEffect(() => {
-    setEntries((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const question of questions) {
-        if (next[question.id]) continue;
-        const stored = storedSolution(question);
-        if (stored) {
-          next[question.id] = stored;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [questions]);
+  // Derived during render, never seeded by an effect: for one frame an effect
+  // would report every question as missing and paint "25 to write" over a paper
+  // whose solutions are all stored.
+  const entries = useMemo(() => {
+    const merged: Record<string, PaperSolution> = {};
+    for (const question of questions) {
+      const solution = written[question.id] ?? storedSolution(question);
+      if (solution) merged[question.id] = solution;
+    }
+    return merged;
+  }, [questions, written]);
 
   const missing = useMemo(
     () => questions.filter((question) => !entries[question.id]).map((question) => question.id),
@@ -189,7 +184,7 @@ export function usePaperSolutions(questions: Question[], canWrite: boolean) {
         }
 
         done += batch.length;
-        if (Object.keys(fresh).length) setEntries((prev) => ({ ...prev, ...fresh }));
+        if (Object.keys(fresh).length) setWritten((prev) => ({ ...prev, ...fresh }));
         setRun((prev) => ({ ...prev, done, written, failed, message }));
 
         if (cancelRef.current) break;
