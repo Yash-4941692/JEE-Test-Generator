@@ -265,7 +265,7 @@ export default function GeneratePage() {
   if (authLoading || chapters.loading) {
     return (
       <div className="flex items-center gap-2 py-20 text-sm muted">
-        <Spinner size={16} /> Loading question pool…
+        <Spinner size={16} /> Loading your chapters…
       </div>
     );
   }
@@ -419,7 +419,7 @@ export default function GeneratePage() {
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] muted">
                 <span>
                   Total {totalWanted} questions · {totalWanted * 4} marks
-                  {pattern === "custom" && ` · pool ${typePool.all.mcq.toLocaleString("en-IN")} MCQ + ${typePool.all.numerical.toLocaleString("en-IN")} integer`}
+                  {pattern === "custom" && ` · ${typePool.all.mcq.toLocaleString("en-IN")} MCQ + ${typePool.all.numerical.toLocaleString("en-IN")} integer in your chapters`}
                   {overCap && ` · capped at ${MAX_PAPER_QUESTIONS} questions`}
                 </span>
                 {anyShortage && (

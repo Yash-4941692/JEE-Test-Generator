@@ -489,7 +489,7 @@ export default function DashboardPage() {
         <EmptyState
           icon="sparkles"
           title="Ready when you are"
-          description="Your chapters are selected and the question pool is loaded. Start with a 20-question revision paper."
+          description="Your chapters are selected and every question in them is ready. Start with a 20-question revision paper."
           action={
             <Link href="/generate" className="btn btn-primary btn-sm">
               Build my first paper <Icon name="arrowRight" size={14} />
