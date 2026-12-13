@@ -32,10 +32,12 @@ function readKeys(value: unknown): string[] {
 }
 
 export async function POST(request: Request) {
-  // A paper is one request; this only stops a script from drawing the bank in a
-  // loop.
-  if (!allowRequest(`select:${clientKey(request)}`, 20, 60_000)) {
-    return NextResponse.json({ error: "Too many requests. Wait a minute." }, { status: 429 });
+  // A student asks for a handful of papers an hour. A script that wants the
+  // whole bank has to draw it 150 random questions at a time, so slowing the
+  // draw is what makes that pointless rather than instant.
+  const ip = clientKey(request);
+  if (!allowRequest(`select:${ip}`, 20, 60_000) || !allowRequest(`select-hour:${ip}`, 60, 3_600_000)) {
+    return NextResponse.json({ error: "Too many requests. Try again in a little while." }, { status: 429 });
   }
 
   let body: Record<string, unknown>;
