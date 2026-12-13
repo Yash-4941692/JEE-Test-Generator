@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { GeminiBusyError } from "@/lib/gemini";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { buildSolution, type GeneratedSolution, type SourceQuestion } from "@/lib/solution-writer";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: `Ask for at most ${MAX_PER_CALL} solutions at a time.` }, { status: 400 });
   }
 
-  const { data, error } = await auth.client.from("questions").select(QUESTION_COLUMNS).in("id", ids);
+  const { data, error } = await createAdminClient().from("questions").select(QUESTION_COLUMNS).in("id", ids);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   const rows = (data ?? []) as SourceQuestion[];

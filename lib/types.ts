@@ -120,6 +120,8 @@ export interface MockAttempt {
   time_spent_sec: number;
   subject_scores: Partial<Record<Subject, SubjectScore>>;
   question_results: QuestionResult[];
+  /** Signature the server issued with this attempt's questions. */
+  question_sig?: string | null;
   created_at: string;
 }
 
@@ -130,6 +132,8 @@ export interface GeneratedPaper {
   mode: string;
   subject_scope: string;
   question_ids: string[];
+  /** Signature the server issued with these ids; required to load them again. */
+  question_sig?: string | null;
   created_at: string;
 }
 
@@ -142,6 +146,8 @@ export interface MockState {
   marking_pattern: MarkingPattern;
   is_partial: boolean;
   questions: Question[];
+  /** Signature the server issued with these questions. */
+  question_sig?: string | null;
   answers: Record<string, string | null>;
   marked: Record<string, boolean>;
   visited: Record<string, boolean>;

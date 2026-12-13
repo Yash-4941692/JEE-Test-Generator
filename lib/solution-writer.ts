@@ -5,6 +5,7 @@ import { answerMatches, normalizeAnswer } from "./scoring";
 import { cleanSolutionText, digitSequence, solutionMarkupProblem } from "./solution-latex";
 import { signSolution } from "./solution-signature";
 import type { QuestionType } from "./types";
+import { createAdminClient } from "./supabase/admin";
 
 /**
  * Writing one worked solution.
@@ -352,7 +353,7 @@ export async function buildSolution(
   if (!storeError && outcome === "conflict") {
     // Another writer stored a different solution while this one was being
     // written. Show theirs so two students never read two different texts.
-    const { data: current } = await client
+    const { data: current } = await createAdminClient()
       .from("questions")
       .select("solution_latex,solution_status")
       .eq("id", q.id)

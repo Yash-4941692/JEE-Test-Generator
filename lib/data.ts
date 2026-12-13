@@ -95,6 +95,8 @@ export function countMap(counts: ChapterCount[]): Map<string, ChapterCount> {
  */
 export interface PaperSelection {
   ids: string[];
+  /** Proves these ids came from us; stored with the paper, sent back to load it. */
+  sig: string;
   requested: number;
   delivered: number;
   shortfall: number;
@@ -105,6 +107,7 @@ export interface PaperSelection {
 
 export interface MockSelectionResult {
   ids: string[];
+  sig: string;
   isPartial: boolean;
   canLaunchFull: boolean;
   availability: MockSetupSubjectAvailability[];
@@ -133,6 +136,7 @@ export async function selectPaperQuestions(input: {
   const payload = await postSelect({ ...input, target: "paper" });
   return {
     ids: (payload.ids as string[]) ?? [],
+    sig: typeof payload.sig === "string" ? payload.sig : "",
     requested: Number(payload.requested ?? 0),
     delivered: Number(payload.delivered ?? 0),
     shortfall: Number(payload.shortfall ?? 0),
@@ -150,6 +154,7 @@ export async function selectMockQuestions(input: {
   const payload = await postSelect({ ...input, target: "mock" });
   return {
     ids: (payload.ids as string[]) ?? [],
+    sig: typeof payload.sig === "string" ? payload.sig : "",
     isPartial: Boolean(payload.isPartial),
     canLaunchFull: Boolean(payload.canLaunchFull),
     availability: (payload.availability as MockSetupSubjectAvailability[]) ?? [],
@@ -197,25 +202,48 @@ export async function countPoolByType(selectedKeys: string[]): Promise<Record<Su
   return empty;
 }
 
-export async function fetchQuestionsByIds(ids: string[]): Promise<Question[]> {
+/**
+ * The questions of a paper the server issued.
+ *
+ * `sig` is the signature that came with the ids when they were chosen. Without
+ * it the server refuses — which is what stops anyone from turning a guessed id
+ * into a statement now that the `questions` table is closed to browsers.
+ */
+export async function fetchQuestionsByIds(ids: string[], sig?: string | null): Promise<Question[]> {
   if (!ids.length) return [];
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += 80) chunks.push(ids.slice(i, i + 80));
 
-  const results = await Promise.all(
-    chunks.map((chunk) =>
-      client()
-        .from("questions")
-        .select(QUESTION_COLUMNS)
-        .in("id", chunk)
-        .then(({ data, error }) => {
-          if (error) throw new Error(error.message);
-          return (data ?? []).map((row) => mapQuestionRow(row as Record<string, unknown>));
-        }),
-    ),
-  );
+  // Signed in admins may reload papers that predate signatures; the route
+  // checks the token itself.
+  const token = await supabaseBrowser()
+    .auth.getSession()
+    .then(({ data }) => data.session?.access_token ?? null)
+    .catch(() => null);
 
-  const byId = new Map(results.flat().map((q) => [q.id, q]));
+  const response = await fetch("/api/questions/by-ids", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ ids, sig: sig ?? undefined }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    questions?: Record<string, unknown>[];
+    error?: string;
+    code?: string;
+  };
+
+  if (!response.ok) {
+    const error = new Error(payload.error ?? "Could not load this paper's questions.");
+    (error as Error & { code?: string }).code = payload.code;
+    throw error;
+  }
+
+  const byId = new Map((payload.questions ?? []).map((row) => {
+    const q = mapQuestionRow(row);
+    return [q.id, q] as const;
+  }));
   return ids.map((id) => byId.get(id)).filter((q): q is Question => Boolean(q));
 }
 
@@ -246,10 +274,15 @@ export interface CoverageRow {
 }
 
 /** Light-weight metadata for the coverage matrix. */
+/**
+ * Year/session/subject/chapter for every question, from the server: the table
+ * itself is no longer readable from a browser.
+ */
 export async function fetchCoverageMeta(): Promise<CoverageRow[]> {
-  const rows = await pageAll<Record<string, unknown>>((from, to) =>
-    client().from("questions").select("year,session,subject,chapter").range(from, to),
-  );
+  const response = await fetch("/api/questions/coverage-map");
+  if (!response.ok) throw new Error("Could not load the coverage matrix.");
+  const payload = (await response.json().catch(() => ({}))) as { rows?: Record<string, unknown>[] };
+  const rows = payload.rows ?? [];
   return rows.map((r) => ({
     year: Number(r.year),
     session: String(r.session),

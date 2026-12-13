@@ -38,6 +38,7 @@ export function createMockState(input: {
   markingPattern: MarkingPattern;
   isPartial: boolean;
   durationSec?: number;
+  questionSig?: string | null;
 }): MockState {
   const now = new Date().toISOString();
   return {
@@ -48,6 +49,7 @@ export function createMockState(input: {
     marking_pattern: input.markingPattern,
     is_partial: input.isPartial,
     questions: input.questions,
+    question_sig: input.questionSig ?? null,
     answers: {},
     marked: {},
     visited: {},

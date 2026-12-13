@@ -103,7 +103,7 @@ export default function MockPage() {
         setError("There are no eligible questions in your selected chapters yet.");
         return;
       }
-      const full = await fetchQuestionsByIds(built.ids);
+      const full = await fetchQuestionsByIds(built.ids, built.sig);
       // Preserve NTA subject order.
       const ordered = built.ids
         .map((id) => full.find((f) => f.id === id))
@@ -116,6 +116,7 @@ export default function MockPage() {
         questions: ordered,
         markingPattern: marking,
         isPartial: built.isPartial,
+        questionSig: built.sig,
       });
       await store.saveActiveMock(state);
       router.push("/mock/run");

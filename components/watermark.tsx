@@ -1,30 +1,34 @@
 /**
- * The site's watermark.
+ * The site's watermark, in two forms.
  *
- * Two reasons it exists: a screenshot of a question should say where it came
- * from, and a PDF that ends up in a Telegram group should name the site it was
- * taken from. It is deliberately faint enough to read straight through — the
- * text is the product, the mark is a label on it.
+ * It appears only where a question appears — the paper, the mock, the report,
+ * the answer key and the printed sheets — never on the dashboard, the syllabus
+ * or the setup screens. A mark on a settings page protects nothing and just
+ * makes the site look cheap.
  *
- * Both forms cost no storage at all: the screen version is a repeating inline
- * SVG drawn by CSS (a few hundred bytes, in the stylesheet), and the print
- * version is real text, so it survives printing even when the browser has
- * "background graphics" switched off — which a background image would not.
+ * Storage cost is zero: the on-screen mark is a repeating inline SVG painted by
+ * a CSS pseudo-element (a few hundred bytes of stylesheet), and the printed one
+ * is ordinary text.
+ *
+ * The on-screen mark is deliberately *not* a DOM node. A `<div>` can be found in
+ * the inspector and deleted in one keystroke; a `::after` on the question
+ * container cannot — removing it means removing the question it sits on, or
+ * rewriting the site's CSS. That is as far as "unremovable" honestly goes in a
+ * browser: anyone who owns the machine can photograph the screen. The printed
+ * copy carries the reader's name so a leaked file still points at its source.
  */
 
-/** Shown wherever the app is: every page, every question, every diagram. */
-export function SiteWatermark() {
-  return <div className="site-watermark" aria-hidden="true" />;
-}
+export const WATERMARK_TEXT = "Fux your JEE · fuxjee.vercel.app";
 
 const TILES = 24;
 
 /**
- * Laid over each printed sheet. Real characters, rotated, at 6% opacity.
- * `label` is the reader's handle when we know it, so a leaked sheet is traceable.
+ * Laid over each printed sheet as real rotated characters, so it survives
+ * printing with "Background graphics" switched off — a background image does
+ * not. `label` is the reader's handle, so a leaked sheet is traceable.
  */
 export function PrintWatermark({ label }: { label?: string | null }) {
-  const text = label ? `FuxWithJEE · ${label}` : "FuxWithJEE · fuxjee.vercel.app";
+  const text = label ? `Fux your JEE · ${label}` : WATERMARK_TEXT;
   return (
     <div className="pdf-watermark" aria-hidden="true">
       {Array.from({ length: TILES }, (_, i) => (
@@ -33,3 +37,12 @@ export function PrintWatermark({ label }: { label?: string | null }) {
     </div>
   );
 }
+
+/**
+ * Owners read their own site: when this class is on `<html>`, every mark
+ * disappears, including on the printed sheets.
+ */
+export const OWNER_CLASS = "wm-off";
+
+/** The class that paints a mark over a block. */
+export const WATERMARK_CLASS = "wm";

@@ -77,7 +77,7 @@ export default function PaperPage() {
           return;
         }
         setPaper(found);
-        const qs = await fetchQuestionsByIds(found.question_ids);
+        const qs = await fetchQuestionsByIds(found.question_ids, found.question_sig);
         if (!cancelled) setQuestions(qs);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Could not load the paper.");

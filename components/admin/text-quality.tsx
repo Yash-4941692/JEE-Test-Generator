@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { issueLabel, type TextIssue } from "@/lib/text-quality";
 import { Icon } from "@/components/icons";
 import { Notice, SectionHeader, Spinner } from "@/components/ui";
+import { supabaseBrowser } from "@/lib/supabase/client";
 
 interface AuditItem {
   id: string;
@@ -45,8 +46,11 @@ export function TextQualityCard() {
     setLoading(true);
     setError(null);
     try {
+      // The audit shows statement excerpts, so it is an admin route now.
+      const token = (await supabaseBrowser().auth.getSession()).data.session?.access_token;
       const response = await fetch(`/api/questions/audit${refresh ? "?refresh=1" : ""}`, {
         cache: "no-store",
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
       const payload = (await response.json()) as AuditPayload & { error?: string };
       if (!response.ok) throw new Error(payload.error ?? "Could not scan the bank.");

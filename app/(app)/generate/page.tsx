@@ -250,6 +250,7 @@ export default function GeneratePage() {
         mode,
         subject_scope: scopeLabel,
         question_ids: ids,
+        question_sig: selection.sig,
         created_at: new Date().toISOString(),
       });
 

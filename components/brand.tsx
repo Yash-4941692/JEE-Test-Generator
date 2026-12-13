@@ -1,6 +1,6 @@
 import type { SVGProps } from "react";
 
-export const BRAND_NAME = "FuxWithJEE";
+export const BRAND_NAME = "Fux your JEE";
 
 /** The one drawing of the mark. Kept as plain path data so the favicon and the
  *  in-page lockup can never drift apart. */

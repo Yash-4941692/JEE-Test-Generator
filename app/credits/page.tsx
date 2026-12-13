@@ -6,7 +6,7 @@ import { BrandLockup } from "@/components/brand";
 export const metadata: Metadata = {
   title: "Credits",
   description:
-    "Who built FuxWithJEE, what it is built on, and the terms under which third-party material is used.",
+    "Who built Fux your JEE, what it is built on, and the terms under which third-party material is used.",
 };
 
 function Person({
@@ -237,7 +237,7 @@ export default function CreditsPage() {
       </main>
 
       <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t pt-5 text-xs muted" style={{ borderColor: "var(--border)" }}>
-        <p>FuxWithJEE · JEE Main · Physics, Chemistry, Mathematics</p>
+        <p>Fux your JEE · JEE Main · Physics, Chemistry, Mathematics</p>
         <nav className="flex items-center gap-4">
           <Link href="/" className="link">Home</Link>
           <Link href="/feedback" className="link">Feedback</Link>

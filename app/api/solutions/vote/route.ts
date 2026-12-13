@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { latexProblem } from "@/lib/solution-latex";
 import { solutionSignatureValid } from "@/lib/solution-signature";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -47,7 +48,7 @@ export async function POST(request: Request) {
   const answer = (outcome: VoteOutcome, extra: Record<string, unknown> = {}) =>
     NextResponse.json({ outcome, id, verdict, correct: 0, wrong: 0, ...extra });
 
-  const { data: row, error: readError } = await auth.client
+  const { data: row, error: readError } = await createAdminClient()
     .from("questions")
     .select("id,solution_latex")
     .eq("id", id)
