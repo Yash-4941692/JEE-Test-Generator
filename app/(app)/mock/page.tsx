@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useChapterData } from "@/lib/use-chapters";
-import { fetchQuestionsByIds, fetchQuestionPool } from "@/lib/data";
-import { yearOptionsFromPool } from "@/lib/years";
+import { fetchQuestionsByIds, fetchYearCounts, selectMockQuestions } from "@/lib/data";
+import { yearOptions, type YearCount } from "@/lib/years";
 import { YearFilter } from "@/components/year-filter";
-import { MOCK_STRUCTURE, buildMockSelection, type PoolQuestion } from "@/lib/generator";
+import { MOCK_STRUCTURE, mockAvailabilityFromCounts, mockPartialSize } from "@/lib/generator";
 import { createMockState, remainingSeconds } from "@/lib/mock";
 import { MARKING, type MarkingPattern, type MockAttempt, type MockSetupSubjectAvailability, type MockState, type Subject } from "@/lib/types";
 import { SUBJECT_ORDER } from "@/lib/syllabus";
@@ -24,8 +24,7 @@ export default function MockPage() {
 
   const [activeMock, setActiveMock] = useState<MockState | null>(null);
   const [attempts, setAttempts] = useState<MockAttempt[]>([]);
-  const [pool, setPool] = useState<PoolQuestion[] | null>(null);
-  const [loadingPool, setLoadingPool] = useState(true);
+  const [yearCounts, setYearCounts] = useState<YearCount[] | null>(null);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmPartial, setConfirmPartial] = useState(false);
@@ -53,19 +52,18 @@ export default function MockPage() {
     };
   }, [store, authLoading, user?.id]);
 
+  // Availability comes from the pre-aggregated chapter/year counts, not from the
+  // questions: the setup screen must never download the pool to draw a number on
+  // a card. The questions themselves are chosen on the server at launch.
   useEffect(() => {
     if (chapters.loading) return;
     let cancelled = false;
-    setLoadingPool(true);
-    fetchQuestionPool(chapters.effectiveSelected)
-      .then((p) => {
-        if (!cancelled) setPool(p);
+    fetchYearCounts()
+      .then((rows) => {
+        if (!cancelled) setYearCounts(rows);
       })
-      .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Could not load the question pool.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingPool(false);
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Could not read what is available.");
       });
     return () => {
       cancelled = true;
@@ -73,25 +71,21 @@ export default function MockPage() {
   }, [chapters.loading, chapters.effectiveSelected.join("|")]);
 
   /** Years present in the selected chapters, newest first. */
-  const mockYears = useMemo(() => yearOptionsFromPool(pool ?? []), [pool]);
+  const mockYears = useMemo(
+    () => yearOptions(yearCounts ?? [], chapters.effectiveSelected),
+    [yearCounts, chapters.effectiveSelected],
+  );
 
-  const selection = useMemo(() => {
-    if (!pool) return null;
-    return buildMockSelection(pool, SUBJECT_ORDER, { allowPartial: true, years: years ?? undefined });
-  }, [pool, years]);
-
-  const availability: MockSetupSubjectAvailability[] = selection?.availability ?? [];
-  const canFull = selection?.canLaunchFull ?? false;
-  const partialCount = selection && !canFull ? SUBJECT_ORDER.reduce((acc, s) => {
-    const a = availability.find((x) => x.subject === s);
-    if (!a) return acc;
-    return acc + Math.min(a.mcqAvailable, a.mcqRequired) + Math.min(a.numericalAvailable, a.numericalRequired);
-  }, 0) : MOCK_STRUCTURE.questionsTotal;
+  const availability: MockSetupSubjectAvailability[] = useMemo(
+    () => mockAvailabilityFromCounts(yearCounts ?? [], chapters.effectiveSelected, SUBJECT_ORDER, years),
+    [yearCounts, chapters.effectiveSelected, years],
+  );
+  const canFull = availability.length > 0 && availability.every((a) => a.enough);
+  const partialCount = canFull ? MOCK_STRUCTURE.questionsTotal : mockPartialSize(availability);
 
   const activeRemaining = activeMock ? remainingSeconds(activeMock) : 0;
 
   async function launch(allowPartial: boolean) {
-    if (!selection) return;
     if (!allowPartial && !canFull) {
       setConfirmPartial(true);
       return;
@@ -99,18 +93,20 @@ export default function MockPage() {
     setLaunching(true);
     setError(null);
     try {
-      const built = buildMockSelection(pool ?? [], SUBJECT_ORDER, {
+      // The server picks the 75 and sends back only their ids.
+      const built = await selectMockQuestions({
+        keys: chapters.effectiveSelected,
+        years: years ?? null,
         allowPartial,
-        years: years ?? undefined,
       });
-      if (!built.questions.length) {
+      if (!built.ids.length) {
         setError("There are no eligible questions in your selected chapters yet.");
         return;
       }
-      const full = await fetchQuestionsByIds(built.questions.map((q) => q.id));
+      const full = await fetchQuestionsByIds(built.ids);
       // Preserve NTA subject order.
-      const ordered = built.questions
-        .map((q) => full.find((f) => f.id === q.id))
+      const ordered = built.ids
+        .map((id) => full.find((f) => f.id === id))
         .filter((q): q is NonNullable<typeof q> => Boolean(q));
 
       const state = createMockState({
@@ -137,7 +133,7 @@ export default function MockPage() {
     setConfirmAbandon(false);
   }
 
-  if (authLoading || chapters.loading || loadingPool) {
+  if (authLoading || chapters.loading || !yearCounts) {
     return (
       <div className="flex items-center gap-2 py-20 text-sm muted">
         <Spinner size={16} /> Checking your Sunday readiness…
@@ -257,7 +253,7 @@ export default function MockPage() {
           <div className="mt-5 flex flex-wrap items-center gap-2 border-t pt-4" style={{ borderColor: "var(--border)" }}>
             <button
               className="btn btn-primary"
-              disabled={launching || (pool?.length ?? 0) === 0}
+              disabled={launching || partialCount === 0}
               onClick={() => launch(canFull)}
             >
               {launching ? <Spinner size={15} /> : <Icon name="play" size={15} />}
@@ -269,7 +265,7 @@ export default function MockPage() {
               </span>
             )}
           </div>
-          {!canFull && (pool?.length ?? 0) > 0 && (
+          {!canFull && partialCount > 0 && (
             <p className="mt-2 text-[11px] muted">
               Partial CBT will contain about {partialCount} questions ({partialCount * 4} marks) taken
               strictly from the chapters you selected.

@@ -1,0 +1,85 @@
+import { NextResponse } from "next/server";
+import { MAX_QUESTIONS, selectForMock, selectForPaper, type SelectRequest } from "@/lib/pool-select";
+
+/**
+ * The only way a paper or a mock gets its questions.
+ *
+ * The request describes the scope (chapters, years, mix). The answer contains
+ * exactly the chosen question ids — never the pool they came from. The hard
+ * ceiling is enforced here, before any row is read, so a crafted request cannot
+ * ask for more than a paper's worth of the bank.
+ */
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+function readYears(value: unknown): number[] | null {
+  if (!Array.isArray(value)) return null;
+  const years = value
+    .map((year) => Number(year))
+    .filter((year) => Number.isInteger(year) && year >= 1990 && year <= 2100);
+  return years.length ? [...new Set(years)] : null;
+}
+
+function readKeys(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((key): key is string => typeof key === "string")
+    .map((key) => key.trim())
+    .filter((key) => key.includes("::"))
+    .slice(0, 400);
+}
+
+export async function POST(request: Request) {
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "Expected JSON body." }, { status: 400 });
+  }
+
+  const target = body.target === "mock" ? "mock" : "paper";
+  const keys = readKeys(body.keys);
+  if (!keys.length) {
+    return NextResponse.json({ error: "Select at least one chapter first." }, { status: 400 });
+  }
+
+  const payload: SelectRequest = {
+    keys,
+    years: readYears(body.years),
+    target,
+    mode: typeof body.mode === "string" ? (body.mode as SelectRequest["mode"]) : "practice",
+    count: Number(body.count) || 0,
+    mcq: body.mcq === undefined ? undefined : Number(body.mcq) || 0,
+    numerical: body.numerical === undefined ? undefined : Number(body.numerical) || 0,
+    chapterAccuracy:
+      body.chapterAccuracy && typeof body.chapterAccuracy === "object"
+        ? (body.chapterAccuracy as SelectRequest["chapterAccuracy"])
+        : undefined,
+    allowPartial: Boolean(body.allowPartial),
+    seed: Number.isFinite(Number(body.seed)) ? Number(body.seed) : undefined,
+  };
+
+  const wanted = (payload.mcq ?? 0) + (payload.numerical ?? 0) || (payload.count ?? 0);
+  if (target === "paper" && wanted > MAX_QUESTIONS) {
+    return NextResponse.json(
+      {
+        error: `A paper can hold at most ${MAX_QUESTIONS} questions.`,
+        cap: MAX_QUESTIONS,
+      },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const result = target === "mock" ? await selectForMock(payload) : await selectForPaper(payload);
+    return NextResponse.json(result, { headers: { "cache-control": "no-store" } });
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return NextResponse.json({ error: error.message, cap: MAX_QUESTIONS }, { status: 400 });
+    }
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Could not choose questions." },
+      { status: 500 },
+    );
+  }
+}

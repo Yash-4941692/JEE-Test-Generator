@@ -111,7 +111,7 @@ const single = generatePaper({ pool, subjects: ["Chemistry"], count: 25, mode: "
 check("single-subject delivers 25", single.questions.length === 25 && single.questions.every(q => q.subject === "Chemistry"));
 
 const tooMany = generatePaper({ pool, subjects, count: 400, mode: "practice", seed: 3 });
-check("oversized request caps at pool size", tooMany.questions.length === 360, tooMany.questions.length);
+check("oversized request stops at the 150 ceiling, not at the pool size", tooMany.questions.length === 150, tooMany.questions.length);
 
 // --- mock ---
 const availability = computeMockAvailability(pool, subjects);
@@ -491,11 +491,24 @@ check("a paper still fills when the years allow it", latePaper.delivered === 30,
 // Three years × 24 questions per subject (120 / 5 years worth in this fixture) is
 // not enough for 75, so the shortfall has to be reported rather than papered over.
 const thinYears = generatePaper({ pool: yearsPool, subjects, count: 400, mode: "practice", years: [2019], seed: 4 });
-check("a narrow year filter shortens the paper", thinYears.delivered < 400 && thinYears.delivered > 0, thinYears.delivered);
+check("a narrow year filter shortens the paper", thinYears.delivered < 150 && thinYears.delivered > 0, thinYears.delivered);
 check(
   "the shortfall is reported, not hidden",
-  thinYears.shortfall === 400 - thinYears.delivered,
-  { delivered: thinYears.delivered, shortfall: thinYears.shortfall },
+  thinYears.shortfall === thinYears.requested - thinYears.delivered,
+  { requested: thinYears.requested, delivered: thinYears.delivered, shortfall: thinYears.shortfall },
+);
+// Nobody can walk away with the bank: 400 asked for, 150 is the ceiling.
+check("a huge request is capped at 150", thinYears.requested === 150, thinYears.requested);
+const fatPool = makePool(4000);
+const greedy = generatePaper({ pool: fatPool, subjects, count: 4000, mode: "practice", seed: 11 });
+check("the cap holds even when the pool is deep", greedy.delivered === 150 && greedy.questions.length === 150, greedy.delivered);
+const greedyTyped = generatePaper({ pool: fatPool, subjects, count: 600, mcq: 300, numerical: 300, mode: "practice", seed: 12 });
+check(
+  "a typed request is capped too, without losing its sections",
+  greedyTyped.questions.length === 150 &&
+    greedyTyped.questions.some((q) => q.type === "MCQ") &&
+    greedyTyped.questions.some((q) => q.type === "NUMERICAL"),
+  greedyTyped.questions.length,
 );
 check("a year nobody wrote questions in yields nothing", generatePaper({ pool: yearsPool, subjects, count: 10, mode: "practice", years: [1999] }).delivered === 0);
 

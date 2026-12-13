@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useChapterData } from "@/lib/use-chapters";
-import { fetchQuestionPool, fetchQuestionsByIds, fetchYearCounts } from "@/lib/data";
+import { fetchYearCounts, selectPaperQuestions } from "@/lib/data";
 import { totalsForYears, yearOptions, yearsLabel, type YearCount } from "@/lib/years";
 import { YearFilter } from "@/components/year-filter";
-import { generatePaper } from "@/lib/generator";
+import { MAX_PAPER_QUESTIONS } from "@/lib/generator";
 import { chapterAccuracy } from "@/lib/scoring";
 import { MARKING, type MarkingPattern, type MockAttempt, type PaperMode, type Subject } from "@/lib/types";
 import { chapterKey } from "@/lib/types";
@@ -157,13 +157,22 @@ export default function GeneratePage() {
     numerical: JEE_PER_SECTION.numerical * subjectsInScope.length,
   };
 
-  const wanted =
+  const rawWanted =
     pattern === "jee"
       ? jeeTotals
       : {
           mcq: Math.min(mcqCount, typePool.all.mcq),
           numerical: Math.min(numericalCount, typePool.all.numerical),
         };
+  // No paper on this site may hold more than 150 questions, and the server
+  // refuses anything larger even if this clamp is bypassed.
+  const overCap = rawWanted.mcq + rawWanted.numerical > MAX_PAPER_QUESTIONS;
+  const wanted = overCap
+    ? {
+        mcq: Math.floor((rawWanted.mcq * MAX_PAPER_QUESTIONS) / (rawWanted.mcq + rawWanted.numerical)),
+        numerical: Math.floor((rawWanted.numerical * MAX_PAPER_QUESTIONS) / (rawWanted.mcq + rawWanted.numerical)),
+      }
+    : rawWanted;
   const totalWanted = wanted.mcq + wanted.numerical;
 
   /** Section-by-section feasibility, shown before the student generates. */
@@ -202,29 +211,24 @@ export default function GeneratePage() {
     }
     setGenerating(true);
     try {
-      setStage("Loading eligible questions…");
-      const pool = await fetchQuestionPool(scopeKeys);
-
-      const subjects: Subject[] = subjectsInScope;
-
       const accMap: Record<string, { accuracy: number; attempts: number }> = {};
       for (const row of chapterAccuracy(attempts)) {
         accMap[chapterKey(row.subject, row.chapter)] = { accuracy: row.accuracy, attempts: row.attempts };
       }
 
-      setStage("Balancing your paper…");
-      const selection = generatePaper({
-        pool,
-        subjects,
-        count: totalWanted,
+      // The server holds the bank; this ask describes the scope and comes back
+      // with the chosen questions only — never the pool they were drawn from.
+      setStage("Choosing questions…");
+      const selection = await selectPaperQuestions({
+        keys: scopeKeys,
+        years: years ?? null,
+        mode,
         mcq: wanted.mcq,
         numerical: wanted.numerical,
-        mode,
         chapterAccuracy: accMap,
-        years: years ?? undefined,
       });
 
-      if (!selection.questions.length) {
+      if (!selection.ids.length) {
         setError(
           "No questions matched this configuration. Try widening your chapters, years or mode.",
         );
@@ -232,9 +236,7 @@ export default function GeneratePage() {
       }
 
       setStage("Saving paper…");
-      const ids = selection.questions.map((q) => q.id);
-      // Warm the browser cache with the full question set.
-      await fetchQuestionsByIds(ids);
+      const ids = selection.ids;
 
       const modeLabel = MODES.find((m) => m.id === mode)!.label;
       const scopeLabel = scope === "combined" ? "Combined PCM" : scope;
@@ -251,7 +253,7 @@ export default function GeneratePage() {
         created_at: new Date().toISOString(),
       });
 
-      router.push(`/paper/${paper.id}${selection.delivered < totalWanted ? "?short=1" : ""}`);
+      router.push(`/paper/${paper.id}${selection.delivered < selection.requested ? "?short=1" : ""}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not generate the paper.");
     } finally {
@@ -382,14 +384,14 @@ export default function GeneratePage() {
                     id="mcq"
                     label="MCQs"
                     value={wanted.mcq}
-                    max={typePool.all.mcq}
+                    max={Math.min(typePool.all.mcq, MAX_PAPER_QUESTIONS)}
                     onChange={setMcqCount}
                   />
                   <CountField
                     id="numerical"
                     label="Integer type"
                     value={wanted.numerical}
-                    max={typePool.all.numerical}
+                    max={Math.min(typePool.all.numerical, MAX_PAPER_QUESTIONS)}
                     onChange={setNumericalCount}
                   />
                 </div>
@@ -418,6 +420,7 @@ export default function GeneratePage() {
                 <span>
                   Total {totalWanted} questions · {totalWanted * 4} marks
                   {pattern === "custom" && ` · pool ${typePool.all.mcq.toLocaleString("en-IN")} MCQ + ${typePool.all.numerical.toLocaleString("en-IN")} integer`}
+                  {overCap && ` · capped at ${MAX_PAPER_QUESTIONS} questions`}
                 </span>
                 {anyShortage && (
                   <span style={{ color: "var(--warn)" }}>
