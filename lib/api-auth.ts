@@ -33,3 +33,16 @@ export async function isAdminRequest(request: Request): Promise<boolean> {
     return false;
   }
 }
+
+/** The signed-in user, or null for a guest. Cookie first, header as backup. */
+export async function currentUserId(request: Request): Promise<string | null> {
+  const auth = await authenticateRequest(request).catch(() => null);
+  if (auth && auth.ok) return auth.userId;
+  try {
+    const client = await createSupabaseServerClient();
+    const { data } = await client.auth.getUser();
+    return data.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}

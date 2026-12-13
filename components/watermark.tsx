@@ -10,6 +10,12 @@
  * a CSS pseudo-element (a few hundred bytes of stylesheet), and the printed one
  * is ordinary text.
  *
+ * The printed sheet needs two anchors, because the printer cuts one long DOM
+ * flow into pages and an absolutely positioned mark only lands on the first of
+ * them: a fixed layer the browser repaints on each sheet (`PrintWatermark`,
+ * below), and a CSS mark on every printed block (`[data-pdf-block]::after` in
+ * globals.css), which cannot be paginated away at all.
+ *
  * The on-screen mark is deliberately *not* a DOM node. A `<div>` can be found in
  * the inspector and deleted in one keystroke; a `::after` on the question
  * container cannot — removing it means removing the question it sits on, or
@@ -25,7 +31,8 @@ const TILES = 24;
 /**
  * Laid over each printed sheet as real rotated characters, so it survives
  * printing with "Background graphics" switched off — a background image does
- * not. `label` is the reader's handle, so a leaked sheet is traceable.
+ * not. `label` is the reader's handle, so a leaked sheet is traceable. The
+ * per-block mark in globals.css reads the same label from a CSS variable.
  */
 export function PrintWatermark({ label }: { label?: string | null }) {
   const text = label ? `Fux your JEE · ${label}` : WATERMARK_TEXT;

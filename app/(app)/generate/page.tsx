@@ -258,7 +258,12 @@ export default function GeneratePage() {
         created_at: new Date().toISOString(),
       });
 
-      router.push(`/paper/${paper.id}${selection.delivered < selection.requested ? "?short=1" : ""}`);
+      const params = new URLSearchParams();
+      if (selection.delivered < selection.requested) params.set("short", "1");
+      // Said on the paper itself: how much of it the reader has seen before.
+      if (selection.reused !== undefined) params.set("reused", String(selection.reused));
+      const qs = params.toString();
+      router.push(`/paper/${paper.id}${qs ? `?${qs}` : ""}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not generate the paper.");
     } finally {

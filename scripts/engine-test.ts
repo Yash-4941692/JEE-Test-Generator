@@ -8,7 +8,8 @@ import {
 } from "../lib/generator";
 import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections";
 import { questionIdsSignatureValid, signQuestionIds } from "../lib/question-signature";
-import { allowRequest } from "../lib/rate-limit";
+import { allowRequest, limitKey } from "../lib/rate-limit";
+import { drawPreferringFresh } from "../lib/pool-select";
 import { isReadable, issueLabel, issueSummary, stripExamHeader, textIssues } from "../lib/text-quality";
 import { activityCounts, filterActivity, mergeActivity, paperEntry, attemptEntry } from "../lib/activity";
 import {
@@ -508,6 +509,26 @@ check(
   "and without it the same request stops at 150",
   generatePaper({ pool: makePool(4000), subjects, count: 400, mode: "practice", seed: 13 }).delivered === 150,
 );
+
+// A second paper on the same chapters must not be the first paper again.
+{
+  const scope = makePool(15).slice(0, 40).map((q) => ({ id: q.id }));
+  const seen = new Set(scope.slice(0, 10).map((q) => q.id));
+  const fakeDraw = (pool: { id: string }[]) => ({
+    questions: pool.slice(0, 20),
+    delivered: Math.min(20, pool.length),
+  });
+
+  const fresh = drawPreferringFresh(scope, seen, 20, fakeDraw);
+  check("a repeat draw prefers unseen questions", fresh.reused === 0 && fresh.avoided === 10, fresh.reused);
+  check("and it still fills the paper", fresh.selection.delivered === 20, fresh.selection.delivered);
+
+  // A tiny scope cannot fill 20 without touching what was already used.
+  const tiny = makePool(15).slice(0, 10).map((q) => ({ id: q.id }));
+  const tight = drawPreferringFresh(tiny, new Set(tiny.slice(0, 8).map((q) => q.id)), 10, fakeDraw);
+  check("a starved scope repeats rather than shortchanging", tight.selection.delivered === 10, tight.selection.delivered);
+  check("and it admits how many were repeats", tight.reused === 8, tight.reused);
+}
 
 const fatPool = makePool(4000);
 const greedy = generatePaper({ pool: fatPool, subjects, count: 4000, mode: "practice", seed: 11 });
@@ -1065,6 +1086,18 @@ check(
 check("a burst is allowed up to the limit", allowRequest("unit-test-key", 2, 60_000) && allowRequest("unit-test-key", 2, 60_000));
 check("the request after the limit is refused", !allowRequest("unit-test-key", 2, 60_000));
 check("another caller is unaffected", allowRequest("another-key", 2, 60_000));
+
+// Thirty students behind one college address must not share one allowance.
+{
+  const shared = new Request("https://fuxjee.vercel.app/api/questions/select", {
+    headers: { "x-forwarded-for": "203.0.113.9" },
+  });
+  const a = limitKey(shared, "user-a");
+  const b = limitKey(shared, "user-b");
+  check("one IP, two signed-in readers, two buckets", a !== b && a === "user:user-a", `${a} / ${b}`);
+  check("a guest falls back to the address", limitKey(shared, null) === "ip:203.0.113.9", limitKey(shared, null));
+}
+
 
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { MAX_QUESTIONS, selectForMock, selectForPaper, type SelectRequest } from "@/lib/pool-select";
 import { signQuestionIds } from "@/lib/question-signature";
-import { allowRequest, clientKey } from "@/lib/rate-limit";
-import { isAdminRequest } from "@/lib/api-auth";
+import { allowRequest, limitKey } from "@/lib/rate-limit";
+import { currentUserId, isAdminRequest } from "@/lib/api-auth";
+import { recentlyUsedQuestionIds } from "@/lib/paper-history";
 
 /**
  * The only way a paper or a mock gets its questions.
@@ -39,8 +40,9 @@ export async function POST(request: Request) {
   // Limits are for strangers. The owner runs this site and can draw as much as
   // they like, as often as they like.
   const owner = await isAdminRequest(request);
-  const ip = clientKey(request);
-  if (!owner && (!allowRequest(`select:${ip}`, 20, 60_000) || !allowRequest(`select-hour:${ip}`, 60, 3_600_000))) {
+  const userId = await currentUserId(request);
+  const who = limitKey(request, userId);
+  if (!owner && (!allowRequest(`select:${who}`, 20, 60_000) || !allowRequest(`select-hour:${who}`, 60, 3_600_000))) {
     return NextResponse.json({ error: "Too many requests. Try again in a little while." }, { status: 429 });
   }
 
@@ -73,8 +75,9 @@ export async function POST(request: Request) {
     seed: Number.isFinite(Number(body.seed)) ? Number(body.seed) : undefined,
   };
 
-  // Server-side flag: the body can never ask for this.
+  // Server-side flags: the body can never ask for either.
   payload.unlimited = owner;
+  if (target === "paper") payload.avoid = await recentlyUsedQuestionIds(userId);
 
   const wanted = (payload.mcq ?? 0) + (payload.numerical ?? 0) || (payload.count ?? 0);
   if (target === "paper" && !owner && wanted > MAX_QUESTIONS) {

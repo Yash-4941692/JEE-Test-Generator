@@ -1,5 +1,6 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import type { PaperSolution } from "@/lib/paper-solutions";
 import type { Question } from "@/lib/types";
 import { MathText } from "../math-text";
@@ -193,6 +194,11 @@ export function PaperPdfDocs({
   /** Whose copy this is, stamped into the printed watermark. */
   viewerLabel?: string | null;
 }) {
+  // Quoted into the printed stylesheet, so it must not be able to break out of
+  // a CSS string. A name is a name; quotes and backslashes are not.
+  const markLabel = String(viewerLabel ?? "fuxjee.vercel.app").replace(/["\\]/g, "").slice(0, 60);
+  const docStyle = { "--wm-label": `"${markLabel}"` } as CSSProperties;
+
   const solutionFor = (question: Question) => solutions?.[question.id];
   const solutionText = (question: Question) =>
     (solutionFor(question)?.latex ?? question.solution_latex ?? "").trim();
@@ -216,7 +222,7 @@ export function PaperPdfDocs({
   return (
     <>
       <div id="pdf-doc-questions" className="pdf-doc" aria-hidden="true">
-        <div className="pdf-page">
+        <div className="pdf-page" style={docStyle}>
           <PrintWatermark label={viewerLabel} />
           <DocHeader
             title={paperTitle}
@@ -245,7 +251,7 @@ export function PaperPdfDocs({
       </div>
 
       <div id="pdf-doc-key" className="pdf-doc" aria-hidden="true">
-        <div className="pdf-page">
+        <div className="pdf-page" style={docStyle}>
           <PrintWatermark label={viewerLabel} />
           <DocHeader
             title={paperTitle}
@@ -278,7 +284,7 @@ export function PaperPdfDocs({
       </div>
 
       <div id="pdf-doc-solutions" className="pdf-doc" aria-hidden="true">
-        <div className="pdf-page">
+        <div className="pdf-page" style={docStyle}>
           <PrintWatermark label={viewerLabel} />
           <DocHeader
             title={paperTitle}
