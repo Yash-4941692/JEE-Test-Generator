@@ -622,6 +622,19 @@ check(
   const staleBeatsNever = orderProviders(list, now, () => 0, (id) => (id === "a" ? 5 : id === "c" ? 9 : 0)).map((p) => p.id);
   check("the most recent success wins, not the first in the list", staleBeatsNever.join(",") === "c,a,b", staleBeatsNever.join(","));
 
+  // The owner's rule: ten errors in a row and it goes to the back of the queue.
+  const nineStrikes = orderProviders(list, now, () => 0, (id) => (id === "a" ? 100 : 1), (id) => (id === "a" ? 9 : 0)).map((p) => p.id);
+  check("nine errors do not demote a provider", nineStrikes[0] === "a", nineStrikes.join(","));
+  const tenStrikes = orderProviders(list, now, () => 0, (id) => (id === "a" ? 100 : 1), (id) => (id === "a" ? 10 : 0)).map((p) => p.id);
+  check("ten errors in a row put it last, even with the freshest success", tenStrikes[2] === "a", tenStrikes.join(","));
+  check("a demoted provider is still in the chain, not dropped", tenStrikes.length === 3, String(tenStrikes.length));
+  const twoDemoted = orderProviders(list, now, () => 0, () => 0, (id) => (id === "a" ? 40 : id === "b" ? 12 : 0)).map((p) => p.id);
+  check("fewer strikes is reached sooner among demoted ones", twoDemoted.join(",") === "c,b,a", twoDemoted.join(","));
+  // Resting is a known state for the next minute; demoted is a suspicion. The
+  // suspicion is worth one attempt before the certainty, so resting goes last.
+  const restingLast = orderProviders(list, now, (id) => (id === "c" ? now + 1 : 0), () => 0, (id) => (id === "b" ? 20 : 0)).map((p) => p.id);
+  check("a resting provider is tried after a demoted one", restingLast.join(",") === "a,b,c", restingLast.join(","));
+
   // Configuration: only providers with a key exist, order comes from env.
   const env = { GEMINI_API_KEY: "g", GROQ_API_KEY: "q", AI_PROVIDER_ORDER: "groq,gemini" } as unknown as NodeJS.ProcessEnv;
   const configured = providerConfigs(env);
@@ -642,6 +655,50 @@ check(
   const natural = providerConfigs({ GEMINI_API_KEY: "g", GROQ_API_KEY: "q", OPENROUTER_API_KEY: "o" } as unknown as NodeJS.ProcessEnv);
   check("the default order starts with Groq", natural[0].id === "groq", natural.map((p) => p.id).join(","));
   check("Groq's default models are the ones it still serves", natural[0].models[0] === "openai/gpt-oss-120b", natural[0].models.join("|"));
+  // Mistral and Cerebras are out while the owner stays on free tiers: their free
+  // API access is gone, so they are not "one more fallback", they are a wasted
+  // call per request. Both come back with <ID>_ENABLED=1.
+  const paidKeys = {
+    GEMINI_API_KEY: "g",
+    GROQ_API_KEY: "q",
+    OPENROUTER_API_KEY: "o",
+    MISTRAL_API_KEY: "m",
+    CEREBRAS_API_KEY: "c",
+  } as unknown as NodeJS.ProcessEnv;
+  check(
+    "Mistral and Cerebras stay out of the chain by default",
+    providerConfigs(paidKeys).every((provider) => provider.id !== "mistral" && provider.id !== "cerebras"),
+    providerConfigs(paidKeys).map((provider) => provider.id).join(","),
+  );
+  check(
+    "Mistral comes back when asked for by name",
+    providerConfigs({ ...paidKeys, MISTRAL_ENABLED: "1" } as unknown as NodeJS.ProcessEnv).some(
+      (provider) => provider.id === "mistral",
+    ),
+  );
+  check(
+    "Cerebras comes back when asked for by name",
+    providerConfigs({ ...paidKeys, AI_PROVIDER_ORDER: "groq,cerebras" } as unknown as NodeJS.ProcessEnv).some(
+      (provider) => provider.id === "cerebras",
+    ),
+  );
+  // Cloudflare puts the account id inside the URL; without it there is no provider.
+  check(
+    "a templated base url needs its variable",
+    providerConfigs({ CLOUDFLARE_API_TOKEN: "t" } as unknown as NodeJS.ProcessEnv).every(
+      (provider) => provider.id !== "cloudflare",
+    ),
+  );
+  const cloudflare = providerConfigs({
+    CLOUDFLARE_API_TOKEN: "t",
+    CLOUDFLARE_ACCOUNT_ID: "acc123",
+  } as unknown as NodeJS.ProcessEnv).find((provider) => provider.id === "cloudflare");
+  check(
+    "a templated base url is filled in, and its trailing slash dropped",
+    cloudflare?.baseUrl === "https://api.cloudflare.com/client/v4/accounts/acc123/ai/v1",
+    cloudflare?.baseUrl,
+  );
+
   const openrouter = natural.find((provider) => provider.id === "openrouter");
   check(
     "OpenRouter defaults are pinned free ids, not the random router",

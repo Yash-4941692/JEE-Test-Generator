@@ -85,6 +85,18 @@ interface Health {
 const health = new Map<string, Health>();
 const workingModel = new Map<string, string>();
 
+/**
+ * Ten errors in a row and a provider goes to the back of the queue.
+ *
+ * This is not the same as a cool-down: a cool-down is "it said 429, it is busy
+ * right now". This is "it has failed ten times while its neighbours were
+ * answering" — a wrong model id, a plan that will not serve, an account that is
+ * throttled at a level we cannot see. It stays in the chain, because the others
+ * may go down too, but it stops being tried first between Groq, Gemini and
+ * OpenRouter. One success puts it straight back.
+ */
+export const DEMOTE_AFTER = 10;
+
 /** How long a provider sits out after a given kind of failure. */
 export const COOLDOWNS = {
   quota: 60_000,
@@ -116,6 +128,18 @@ function cool(id: string, ms: number, reason: string): void {
   rememberHealth(id, { coolingUntil: state.cooldownUntil, lastError: state.lastError });
 }
 
+/**
+ * The provider finished its whole model list without answering. Counted once per
+ * provider attempt, not once per model, so a provider with three dead model ids
+ * is one error, not three.
+ */
+function noteProviderFailure(id: string, reason: string): void {
+  const state = entry(id);
+  state.failures += 1;
+  if (reason) state.lastError = reason.slice(0, 300);
+  rememberHealth(id, { strikes: state.failures, lastError: state.lastError ?? null });
+}
+
 function noteSuccess(id: string, model: string): void {
   const state = entry(id);
   state.failures = 0;
@@ -123,7 +147,7 @@ function noteSuccess(id: string, model: string): void {
   state.lastError = undefined;
   state.lastOkAt = Date.now();
   workingModel.set(id, model);
-  rememberHealth(id, { coolingUntil: 0, lastOkAt: state.lastOkAt, lastError: null });
+  rememberHealth(id, { coolingUntil: 0, lastOkAt: state.lastOkAt, lastError: null, strikes: 0 });
 }
 
 /** Test hook. Nothing in the app calls this. */
@@ -221,35 +245,46 @@ export function isDailyQuota(error: unknown): boolean {
 /**
  * Providers in the order they should be tried *now*.
  *
- * Three rules, in this order:
+ * Three tiers, and within a tier:
  *
- *  1. Never-cooling before cooling, and among the cooling ones the soonest to
- *     come back first.
- *  2. Among providers that are ready, **the one that answered most recently
- *     goes first**. This is the whole point of "use the one that works": a run
- *     that Groq has already answered stays on Groq instead of paying for a
+ *  0. **Working.** The one that answered most recently goes first, so a run that
+ *     Groq has already answered stays on Groq instead of paying for a
  *     quota-exhausted Gemini on every single question.
- *  3. Otherwise the configured order, so a cold start is predictable.
+ *  1. **Demoted.** Ten errors in a row while its neighbours were answering: still
+ *     in the chain, but behind every working provider, and the fewer strikes the
+ *     sooner it is reached.
+ *  2. **Resting.** Cooling down; the one that comes back soonest is tried first.
  *
- * Pure, so it can be tested.
+ * With no history at all the configured order is kept, so a cold start is
+ * predictable. Pure, so it can be tested.
  */
 export function orderProviders(
   configs: ProviderConfig[],
   now: number = Date.now(),
   getCooldown: (id: string) => number = (id) => health.get(id)?.cooldownUntil ?? 0,
   getLastOk: (id: string) => number = (id) => health.get(id)?.lastOkAt ?? 0,
+  getStrikes: (id: string) => number = (id) => health.get(id)?.failures ?? 0,
 ): ProviderConfig[] {
+  const tier = (id: string): number => {
+    if (getCooldown(id) > now) return 2;
+    return getStrikes(id) >= DEMOTE_AFTER ? 1 : 0;
+  };
+
   return [...configs].sort((a, b) => {
-    const aReady = getCooldown(a.id) <= now ? 0 : 1;
-    const bReady = getCooldown(b.id) <= now ? 0 : 1;
-    if (aReady !== bReady) return aReady - bReady;
-    if (aReady === 1) {
+    const tierA = tier(a.id);
+    const tierB = tier(b.id);
+    if (tierA !== tierB) return tierA - tierB;
+
+    if (tierA === 2) {
       const delta = getCooldown(a.id) - getCooldown(b.id);
       if (delta !== 0) return delta;
-      return configs.indexOf(a) - configs.indexOf(b);
+    } else if (tierA === 1) {
+      const strikes = getStrikes(a.id) - getStrikes(b.id);
+      if (strikes !== 0) return strikes;
+    } else {
+      const recency = getLastOk(b.id) - getLastOk(a.id);
+      if (recency !== 0) return recency;
     }
-    const recency = getLastOk(b.id) - getLastOk(a.id);
-    if (recency !== 0) return recency;
     return configs.indexOf(a) - configs.indexOf(b);
   });
 }
@@ -329,15 +364,18 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
   }
   const sharedCooldown = (id: string) => shared.get(id)?.coolingUntil ?? 0;
   const sharedLastOk = (id: string) => shared.get(id)?.lastOkAt ?? 0;
+  const sharedStrikes = (id: string) => shared.get(id)?.strikes ?? 0;
 
   const ordered = orderProviders(
     configs,
     Date.now(),
     (id) => Math.max(health.get(id)?.cooldownUntil ?? 0, sharedCooldown(id)),
     (id) => Math.max(health.get(id)?.lastOkAt ?? 0, sharedLastOk(id)),
+    (id) => Math.max(health.get(id)?.failures ?? 0, sharedStrikes(id)),
   );
 
   for (const config of ordered) {
+    let answered = false;
     for (const model of modelsFor(config)) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
@@ -347,6 +385,7 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
           if (problem) throw new ProviderError(`${config.label} answered out of contract: ${problem}`);
 
           noteSuccess(config.id, model);
+          answered = true;
           return { data, provider: config.id, providerLabel: config.label, model };
         } catch (error) {
           lastError = error;
@@ -387,6 +426,9 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
         }
       }
     }
+    // Reached only when every model on this provider failed. One strike for the
+    // provider, not one per model, and ten of them demote it behind the others.
+    if (!answered && lastError) noteProviderFailure(config.id, text(lastError));
   }
 
   // The provider's own sentence is the only thing that says *what to do*, so it
@@ -428,6 +470,9 @@ export interface ProviderStatus {
   model: string | null;
   lastOkAt: number | null;
   lastError: string | null;
+  /** Consecutive failures; at DEMOTE_AFTER the provider goes behind the others. */
+  strikes: number;
+  demoted: boolean;
 }
 
 export function providerStatus(): { providers: ProviderStatus[]; order: string[] } {
@@ -445,6 +490,8 @@ export function providerStatus(): { providers: ProviderStatus[]; order: string[]
       model: workingModel.get(config.id) ?? config.models[0] ?? null,
       lastOkAt: state?.lastOkAt ?? null,
       lastError: state?.lastError ?? null,
+      strikes: state?.failures ?? 0,
+      demoted: (state?.failures ?? 0) >= DEMOTE_AFTER,
     };
   });
   return { providers, order: orderProviders(configs).map((config) => config.id) };

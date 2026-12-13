@@ -171,6 +171,15 @@ export function WrittenSolutions() {
                   <p className="mb-2 text-xs muted">
                     <strong style={{ color: "var(--fg)" }}>{row.question}</strong>
                   </p>
+                  {Object.keys(row.options ?? {}).length ? (
+                    <ul className="mb-2 space-y-0.5 text-xs muted">
+                      {Object.entries(row.options).map(([key, value]) => (
+                        <li key={key}>
+                          <strong style={{ color: "var(--fg)" }}>{key}</strong> — <MathText text={value} />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                   <p className="mb-2 text-xs">
                     Printed answer: <strong style={{ color: "var(--success)" }}>{row.correct_answer}</strong>
                   </p>

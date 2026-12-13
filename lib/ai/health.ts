@@ -23,6 +23,8 @@ export interface SharedHealth {
   coolingUntil: number;
   lastOkAt: number;
   lastError: string | null;
+  /** Consecutive failures. At DEMOTE_AFTER the router tries this one last. */
+  strikes: number;
 }
 
 const TTL_MS = 10_000;
@@ -53,12 +55,13 @@ export async function loadSharedHealth(): Promise<Map<string, SharedHealth>> {
     try {
       const { data } = await supabase
         .from("ai_provider_health")
-        .select("provider,cooling_until,last_ok_at,last_error");
+        .select("provider,cooling_until,last_ok_at,last_error,consecutive_failures");
       for (const row of data ?? []) {
         rows.set(String(row.provider), {
           coolingUntil: toMs(row.cooling_until),
           lastOkAt: toMs(row.last_ok_at),
           lastError: row.last_error ? String(row.last_error).slice(0, 300) : null,
+          strikes: Number(row.consecutive_failures ?? 0),
         });
       }
     } catch {
@@ -79,12 +82,13 @@ export async function loadSharedHealth(): Promise<Map<string, SharedHealth>> {
  */
 export function rememberHealth(
   provider: string,
-  patch: { coolingUntil?: number; lastOkAt?: number; lastError?: string | null },
+  patch: { coolingUntil?: number; lastOkAt?: number; lastError?: string | null; strikes?: number },
 ): void {
   const next: SharedHealth = {
     coolingUntil: patch.coolingUntil ?? cache?.rows.get(provider)?.coolingUntil ?? 0,
     lastOkAt: patch.lastOkAt ?? cache?.rows.get(provider)?.lastOkAt ?? 0,
     lastError: patch.lastError !== undefined ? patch.lastError : (cache?.rows.get(provider)?.lastError ?? null),
+    strikes: patch.strikes ?? cache?.rows.get(provider)?.strikes ?? 0,
   };
   cache?.rows.set(provider, next);
 
@@ -99,6 +103,7 @@ export function rememberHealth(
         cooling_until: next.coolingUntil > Date.now() ? new Date(next.coolingUntil).toISOString() : null,
         last_ok_at: next.lastOkAt ? new Date(next.lastOkAt).toISOString() : null,
         last_error: next.lastError ? next.lastError.slice(0, 300) : null,
+        consecutive_failures: next.strikes,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "provider" },

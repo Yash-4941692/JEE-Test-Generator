@@ -84,16 +84,24 @@ providers, asks them in turn, and only gives up when all of them are busy:
 
 Where the providers sit, and whose models they serve by default:
 
-| Provider | Company / base | Default models |
-| --- | --- | --- |
-| Gemini | Google (US) | Gemini 3.5 Flash family |
-| Groq | Groq (US, Mountain View) | Meta Llama 3.3 70B, 3.1 8B |
-| Cerebras | Cerebras (US, Sunnyvale) | Meta Llama 3.3 70B, 3.1 8B |
-| OpenRouter | OpenRouter (US, NYC) | Meta Llama 3.3, Google Gemma 3, Mistral Small |
-| Mistral | Mistral (France) | Mistral Medium, Nemo |
-| Together | Together (US) | Llama 3.3 Turbo Free |
-| DeepSeek | DeepSeek (China) | deepseek-chat — **off unless you add the key** |
-| GitHub Models | GitHub/Microsoft (US) | GPT-4o mini, Llama 3.3 |
+| Provider | Company | Default models | Free tier in Dec 2026 |
+| --- | --- | --- | --- |
+| Groq | Groq (US, Mountain View) | `openai/gpt-oss-120b`, `gpt-oss-20b` | standing, ~30 req/min · 8k tok/min |
+| Gemini | Google (US) | Gemini 3.5 Flash family | standing, needs no card |
+| OpenRouter | OpenRouter (US, NYC) | current non-Chinese `:free` ids | 20 req/min · 50/day (1,000 after $10 once) |
+| NVIDIA NIM | NVIDIA (US) | Llama 3.3 70B, Nemotron Super 49B | free developer program, no card |
+| Cloudflare Workers AI | Cloudflare (US) | Llama 3.3 70B fp8, 3.1 8B | 10,000 Neurons/day, resets 00:00 UTC |
+| Together | Together (US) | Llama 3.3 Turbo Free | limited free models |
+| Cerebras | Cerebras (US) | — | **sidelined**: one-off trial credit, needs a card |
+| Mistral | Mistral (France) | — | **sidelined**: API needs a subscription (402) |
+| DeepSeek | DeepSeek (China) | — | opt-in only, and labelled "(China)" |
+
+GitHub Models is gone: GitHub retired the playground, catalogue and inference API
+on 30 July 2026, so the provider has been removed rather than left to fail.
+
+A *sidelined* provider is skipped even when its key is present — it is not a
+fallback if it cannot answer. `<ID>_ENABLED=1` (or naming it in
+`AI_PROVIDER_ORDER`) brings it back.
 
 OpenRouter is a marketplace rather than a model maker: the models above are what
 the app asks it for by default. Chinese-hosted models (DeepSeek, Qwen) are not in
@@ -102,12 +110,29 @@ labelled "(China)" wherever it shows up.
 
 #### Free tiers are a budget, not a promise
 
-Every provider here runs on a free plan, and the daily ceilings differ by an order
-of magnitude — a few hundred requests a day on Gemini's flash models, around a
-thousand on Groq's 70B, a few dozen on OpenRouter's `:free` models, a generous
-tokens-per-minute allowance on Mistral. A large backfill is therefore a multi-day
-job by design, not a bug: `solution_jobs` records every attempt, and a question
-that could not be answered goes back to `pending` instead of being lost.
+Every provider here runs on a free plan, and the ceilings differ by an order of
+magnitude — a few hundred requests a day on Gemini's flash models, about a
+thousand on Groq, fifty on OpenRouter without credits. A large backfill is
+therefore a multi-day job by design, not a bug: `solution_jobs` records every
+attempt, and a question that could not be answered goes back to `pending`
+instead of being lost.
+
+#### Which provider is tried first
+
+Not a fixed list. Three tiers, re-evaluated on every call:
+
+1. **Working** — the one that answered *most recently* goes first, so a run that
+   Groq has already answered stays on Groq rather than paying for a
+   quota-exhausted Gemini on every question.
+2. **Demoted** — ten provider-level failures in a row (`DEMOTE_AFTER`) and it
+   goes behind every working provider; fewer strikes is reached sooner. It stays
+   in the chain, because the others may fail too. One success resets it.
+3. **Resting** — cooling down after a 429/402/5xx; the soonest to return is tried
+   first. Resting is a certainty, demotion is a suspicion, so resting goes last.
+
+The streak and the cool-down live in `ai_provider_health`, not in memory, because
+Vercel hands out a new instance whenever it likes and an in-memory map would
+start every provider at zero strikes each time.
 
 The two failure notes that show up in that table mean different things:
 
