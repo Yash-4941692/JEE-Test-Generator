@@ -12,6 +12,7 @@ import { FeedbackInbox } from "@/components/admin/feedback-inbox";
 import { TextQualityCard } from "@/components/admin/text-quality";
 import { ManageQuestions } from "@/components/admin/manage-questions";
 import { SolutionPipeline } from "@/components/admin/solution-pipeline";
+import { AiProvidersCard } from "@/components/admin/ai-providers";
 
 export default function AdminPage() {
   const { user, profile, isAdmin, loading, signOut } = useAuth();
@@ -125,6 +126,8 @@ export default function AdminPage() {
       <SolutionStorageCard health={health} error={healthError} />
 
       <SolutionPipeline />
+
+      <AiProvidersCard />
 
       <TextQualityCard />
 

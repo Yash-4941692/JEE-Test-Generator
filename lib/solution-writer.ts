@@ -1,6 +1,6 @@
 import { Type } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { generateJson } from "./gemini";
+import { generateJson } from "./ai";
 import { answerMatches, normalizeAnswer } from "./scoring";
 import { cleanSolutionText, digitSequence, solutionMarkupProblem } from "./solution-latex";
 import { signSolution } from "./solution-signature";
@@ -161,16 +161,12 @@ function answerAgrees(q: SourceQuestion, finalAnswer: string): boolean {
 async function judgeEquivalence(q: SourceQuestion, generated: string): Promise<boolean> {
   try {
     const result = await generateJson<{ same_answer: boolean }>({
-      parts: [
-        {
-          text: `Two answers to the same ${q.type === "MCQ" ? "multiple-choice" : "numerical"} JEE Main question.
+      prompt: `Two answers to the same ${q.type === "MCQ" ? "multiple-choice" : "numerical"} JEE Main question.
 
 Official answer key: ${q.correct_answer}
 Answer produced by a model: ${generated}
 
 Are these the same answer, allowing for equivalent written forms (0.5 vs 1/2, 2√3 vs 3.464, "B" vs "option B", -2 vs −2, scientific notation, trailing zeros)? Ignore units and formatting. Answer true only if a student giving the second would be marked correct.`,
-        },
-      ],
       schema: JUDGE_SCHEMA,
       temperature: 0,
       topP: 0.8,
@@ -188,7 +184,7 @@ async function writeDraft(
   previous?: { answer: string; wanted: string },
 ): Promise<{ latex: string; finalAnswer: string } | null> {
   const first = await generateJson<{ solution_latex: string; final_answer: string }>({
-    parts: [{ text: solvePrompt(q, previous) }],
+    prompt: solvePrompt(q, previous),
     schema: SOLUTION_SCHEMA,
     temperature: 0.15,
     topP: 0.95,
@@ -204,7 +200,7 @@ async function writeDraft(
     if (!problem) break;
     try {
       const repaired = await generateJson<{ solution_latex: string; final_answer: string }>({
-        parts: [{ text: repairPrompt(q, latex, problem) }],
+        prompt: repairPrompt(q, latex, problem),
         schema: SOLUTION_SCHEMA,
         temperature: 0,
         topP: 0.8,

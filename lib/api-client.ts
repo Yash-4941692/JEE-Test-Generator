@@ -329,6 +329,38 @@ async function clientPublish(
   return { result, errors: [] };
 }
 
+export interface AiProviderStatus {
+  id: string;
+  label: string;
+  configured: boolean;
+  cooling: boolean;
+  cooldownSeconds: number;
+  model: string | null;
+  lastOkAt: number | null;
+  lastError: string | null;
+}
+
+export interface AiStatus {
+  providers: AiProviderStatus[];
+  order: string[];
+  available: Array<{ id: string; configured: boolean }>;
+  configured: number;
+}
+
+/** Which models are wired up and which one is currently resting. */
+export async function fetchAiStatus(): Promise<AiStatus> {
+  const headers = await authHeader();
+  const res = await fetch("/api/admin/ai-status", { headers, cache: "no-store" });
+  const json = (await res.json().catch(() => ({}))) as Partial<AiStatus> & { error?: string };
+  if (!res.ok) throw new Error(json.error ?? `Could not read AI status (${res.status})`);
+  return {
+    providers: json.providers ?? [],
+    order: json.order ?? [],
+    available: json.available ?? [],
+    configured: json.configured ?? 0,
+  };
+}
+
 export async function uploadDiagram(blob: Blob, path: string): Promise<string> {
   const sb = supabaseBrowser();
   const { error } = await sb.storage.from("question-diagrams").upload(path, blob, {

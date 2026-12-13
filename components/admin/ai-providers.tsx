@@ -1,0 +1,104 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { fetchAiStatus, type AiStatus } from "@/lib/api-client";
+import { Icon } from "@/components/icons";
+import { Spinner } from "@/components/ui";
+
+/**
+ * Which model writes the solutions right now.
+ *
+ * The site is not built around one vendor: when Gemini is rate-limited the
+ * writer moves to the next key on the list. That is only reassuring if the
+ * admin can *see* it, so this card names every provider, which one answered
+ * last, and who is resting and why.
+ */
+export function AiProvidersCard() {
+  const [status, setStatus] = useState<AiStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setStatus(await fetchAiStatus());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not read AI status.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (error) {
+    return (
+      <div className="card p-4 text-xs" style={{ color: "var(--danger)" }}>
+        {error}
+      </div>
+    );
+  }
+
+  if (!status) {
+    return (
+      <div className="card flex items-center gap-2 p-4 text-xs muted">
+        <Spinner size={14} /> Reading AI providers…
+      </div>
+    );
+  }
+
+  if (!status.configured) {
+    return (
+      <div className="card p-4 text-xs" style={{ color: "var(--warn)" }}>
+        No AI provider is configured. Add <code>GEMINI_API_KEY</code> — or a free key for Groq, Cerebras or
+        OpenRouter — in Vercel, then redeploy.
+      </div>
+    );
+  }
+
+  const missing = status.available.filter((item) => !item.configured).map((item) => item.id);
+
+  return (
+    <div className="card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-sm font-semibold">
+          <Icon name="sparkles" size={14} /> AI providers
+          <span className="badge">{status.configured} configured</span>
+        </p>
+        <button className="btn btn-sm" onClick={() => void load()}>
+          <Icon name="refresh" size={13} /> Refresh
+        </button>
+      </div>
+
+      <ul className="mt-2 space-y-1.5">
+        {status.providers.map((provider, index) => {
+          const tone = provider.cooling ? "var(--warn)" : "var(--success)";
+          return (
+            <li key={provider.id} className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="badge" style={{ minWidth: 18, justifyContent: "center" }}>{index + 1}</span>
+              <strong>{provider.label}</strong>
+              <span className="muted">{provider.model}</span>
+              <span className="flex items-center gap-1" style={{ color: tone }}>
+                <span
+                  aria-hidden="true"
+                  style={{ width: 6, height: 6, borderRadius: 999, background: tone, display: "inline-block" }}
+                />
+                {provider.cooling ? `resting ${provider.cooldownSeconds}s` : "ready"}
+              </span>
+              {provider.lastError ? (
+                <span className="muted truncate" style={{ maxWidth: 320 }} title={provider.lastError}>
+                  · {provider.lastError}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+
+      <p className="mt-2 text-[11px] leading-relaxed muted">
+        Tried in this order; a provider that rate-limits is rested and skipped. Add another free key
+        ({missing.slice(0, 3).map((id) => `${id.toUpperCase()}_API_KEY`).join(", ")}
+        {missing.length > 3 ? "…" : ""}) in Vercel to widen the list — no code change needed.
+      </p>
+    </div>
+  );
+}

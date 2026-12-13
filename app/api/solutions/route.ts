@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { GeminiBusyError } from "@/lib/gemini";
+import { AiBusyError } from "@/lib/ai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { buildSolution, type GeneratedSolution, type SourceQuestion } from "@/lib/solution-writer";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
   } catch (error) {
     const message = error instanceof Error ? error.message : "The solution service failed.";
     const status =
-      error instanceof GeminiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
+      error instanceof AiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
     // Partial results are still useful: hand back whatever was written before the failure.
     return NextResponse.json({ items, error: message, retryable: status === 503 }, { status });
   }
