@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { fetchQuestionsByIds } from "@/lib/data";
 import { printDocAsPdf } from "@/lib/pdf/export";
@@ -14,6 +14,8 @@ import { QuestionCard } from "@/components/question-card";
 import { PaperSectionHeader, SectionNav } from "@/components/paper-section";
 import { paperSections, SUBJECT_ACCENT } from "@/lib/sections";
 import { PaperPdfDocs } from "@/components/pdf/pdf-docs";
+import { ReportQuestionModal } from "@/components/report-question";
+import { usePaperSolutions } from "@/lib/paper-solutions";
 
 type ExportKind = "questions" | "key" | "solutions";
 
@@ -33,7 +35,7 @@ const MODE_LABEL: Record<string, string> = {
 export default function PaperPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { store, profile, loading: authLoading } = useAuth();
+  const { store, profile, loading: authLoading, user } = useAuth();
   const [paper, setPaper] = useState<GeneratedPaper | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,8 +46,20 @@ export default function PaperPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const [reportFor, setReportFor] = useState<Question | null>(null);
+  const solutionsCardRef = useRef<HTMLDivElement>(null);
   const [guestMarking, setGuestMarking] = useState<MarkingPattern | null>(null);
   const marking: MarkingPattern = profile?.marking_pattern ?? guestMarking ?? "2025_2026";
+
+  // Solutions are written for the paper as a whole, not question by question:
+  // the export must be complete before it is printed.
+  const canWriteSolutions = Boolean(user);
+  const { entries: solutions, missing, run, writeMissing, cancel } = usePaperSolutions(
+    questions,
+    canWriteSolutions,
+  );
+  const writtenCount = Object.values(solutions).filter((solution) => solution.source === "written").length;
+  const verifiedCount = Object.values(solutions).filter((solution) => solution.verified).length;
 
   useEffect(() => {
     if (authLoading) return;
@@ -91,13 +105,36 @@ export default function PaperPage() {
 
   const marks = questions.length * 4;
   const sections = paperSections(questions);
+  // Starting a run from the header button must not look like nothing happened:
+  // bring the progress card into view while the dialog is still closed.
+  useEffect(() => {
+    if (run.phase === "running") solutionsCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [run.phase]);
+
+  /** The print engine snapshots real DOM, so state has to be painted first. */
+  const nextPaint = () =>
+    new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
   async function handleExport(kind: ExportKind) {
+    if (exporting || !questions.length) return;
     setExportError(null);
     setExporting(kind);
     try {
+      if (kind === "solutions" && missing.length > 0) {
+        // A solutions document full of "no solution here" is the bug being fixed:
+        // write every missing one before the dialog opens.
+        const result = await writeMissing();
+        if (!result.allDone) {
+          setExportError(
+            canWriteSolutions
+              ? `${result.failed} solution(s) could not be written just now. The document prints the rest — press "Detailed Solutions" again to retry.`
+              : "Sign in to have the missing solutions written. Right now the document prints only the ones already stored in the bank.",
+          );
+        }
+        await nextPaint();
+      }
       const doc = EXPORTS.find((e) => e.kind === kind)!;
       await printDocAsPdf({ docId: doc.docId });
-      setExportError(null);
     } catch (e) {
       setExportError(e instanceof Error ? e.message : "Export failed.");
     } finally {
@@ -201,6 +238,121 @@ export default function PaperPage() {
         </ul>
       </div>
 
+      <div className="card p-4" ref={solutionsCardRef}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="font-semibold">Detailed solutions</p>
+            <p className="mt-1 text-xs muted">
+              {questions.length === 0
+                ? "This paper has no questions loaded yet."
+                : missing.length === 0
+                  ? writtenCount > 0
+                    ? `All ${questions.length} questions now carry a worked solution — ${verifiedCount} from the bank (printed as verified) and ${writtenCount} written for this paper.`
+                    : `All ${questions.length} questions already carry a worked solution in the bank; the document prints them marked verified.`
+                  : `${verifiedCount} of ${questions.length} questions already carry a worked solution in the bank; the other ${missing.length} are written the first time you export the solutions.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => void writeMissing()}
+              disabled={missing.length === 0 || run.phase === "running" || exporting !== null}
+              title={canWriteSolutions ? undefined : "Sign in to have solutions written"}
+            >
+              <Icon name="sparkles" size={14} />
+              {missing.length > 0 ? `Write ${missing.length} missing` : "All solutions written"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void handleExport("solutions")}
+              disabled={exporting !== null || run.phase === "running" || questions.length === 0}
+            >
+              {exporting === "solutions" ? <Spinner size={13} /> : <Icon name="book" size={14} />} Print solutions
+            </button>
+          </div>
+        </div>
+
+        {run.phase === "running" && (
+          <div className="mt-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex min-w-0 items-center gap-1.5" role="status" aria-live="polite">
+                <Spinner size={12} />
+                <span className="truncate">
+                  Writing solution {Math.min(run.done + 1, run.total)} of {run.total}
+                  {run.current.length > 0 ? ` · ${run.current.join(", ")}` : ""}
+                </span>
+              </span>
+              <button type="button" className="btn btn-ghost btn-sm shrink-0" onClick={cancel}>
+                Stop
+              </button>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: "var(--surface-3)" }}>
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${run.total ? Math.max(4, Math.round((run.done / run.total) * 100)) : 4}%`,
+                  backgroundColor: "var(--primary)",
+                }}
+              />
+            </div>
+            <p className="text-[11px] muted">
+              Each one is written, then checked against the official answer key. Keep this tab open — the document
+              prints as soon as the last solution lands.
+            </p>
+          </div>
+        )}
+
+        {run.phase !== "running" && run.message && (
+          <p
+            className="mt-3 rounded-lg px-2.5 py-2 text-xs"
+            style={{ backgroundColor: "var(--warn-soft)", color: "var(--fg-soft)" }}
+          >
+            {run.message}
+          </p>
+        )}
+
+        {questions.length > 0 && (
+          <details className="mt-3">
+            <summary className="cursor-pointer text-xs font-semibold" style={{ color: "var(--fg-soft)" }}>
+              Every question — which solutions are verified, and a link to report a wrong one
+            </summary>
+            <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+              {sections.flatMap((section) =>
+                section.items.map((question, i) => {
+                  const solution = solutions[question.id];
+                  return (
+                    <li
+                      key={question.id}
+                      className="flex items-center gap-2 rounded-lg border px-2 py-1 text-[11px]"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      <span className="font-semibold">Q{section.firstNumber + i}</span>
+                      <span className="min-w-0 flex-1 truncate muted">
+                        {question.id} · {question.chapter}
+                      </span>
+                      {solution ? (
+                        solution.verified ? (
+                          <span className="badge badge-success">Verified</span>
+                        ) : (
+                          <span className="badge">Written</span>
+                        )
+                      ) : (
+                        <span className="badge badge-warn">Not written</span>
+                      )}
+                      <button type="button" className="link shrink-0 text-[11px]" onClick={() => setReportFor(question)}>
+                        Report
+                      </button>
+                    </li>
+                  );
+                }),
+              )}
+            </ul>
+          </details>
+        )}
+      </div>
+
       <SectionNav sections={sections} />
 
       <div className="space-y-7">
@@ -208,13 +360,24 @@ export default function PaperPage() {
           <section key={section.letter} className="space-y-3">
             <PaperSectionHeader section={section} />
             {section.items.map((q, i) => (
-              <QuestionCard
-                key={q.id}
-                question={q}
-                index={section.firstNumber + i}
-                showAnswer={false}
-                accent={SUBJECT_ACCENT[section.subject]?.color}
-              />
+              <div key={q.id}>
+                <QuestionCard
+                  question={q}
+                  index={section.firstNumber + i}
+                  showAnswer={false}
+                  accent={SUBJECT_ACCENT[section.subject]?.color}
+                />
+                <div className="mt-1 flex justify-end">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm px-0 text-[11px]"
+                    style={{ color: "var(--fg-soft)" }}
+                    onClick={() => setReportFor(q)}
+                  >
+                    <Icon name="alert" size={12} /> Wrong answer or solution? Report this question
+                  </button>
+                </div>
+              </div>
             ))}
           </section>
         ))}
@@ -252,6 +415,8 @@ export default function PaperPage() {
         ) : null}
       </ConfirmModal>
 
+      <ReportQuestionModal question={reportFor} paperTitle={paper.title} onClose={() => setReportFor(null)} />
+
       <div className="pdf-host">
         <PaperPdfDocs
           paperTitle={paper.title}
@@ -260,6 +425,7 @@ export default function PaperPage() {
           questions={questions}
           generatedAt={formatDate(paper.created_at)}
           markingLabel={MARKING[marking].description}
+          solutions={solutions}
         />
       </div>
     </div>

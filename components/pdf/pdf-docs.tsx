@@ -1,5 +1,6 @@
 "use client";
 
+import type { PaperSolution } from "@/lib/paper-solutions";
 import type { Question } from "@/lib/types";
 import { MathText } from "../math-text";
 import { paperSections, sectionRangeLabel, SUBJECT_ACCENT, type PaperSection } from "@/lib/sections";
@@ -111,12 +112,21 @@ function QuestionBlock({
   index,
   withSolution,
   withAnswer,
+  solution,
 }: {
   question: Question;
   index: number;
   withSolution: boolean;
   withAnswer: boolean;
+  /** Text written for this paper, when it differs from what the bank stores. */
+  solution?: PaperSolution;
 }) {
+  // The bank's own text always wins: it is what the paper calls verified. A
+  // written solution is printed without a label — nothing has checked it yet,
+  // and the word "unverified" never belongs on a student's page.
+  const solutionText = solution?.latex ?? question.solution_latex;
+  const verified = solution ? solution.verified : Boolean(question.solution_latex?.trim());
+
   return (
     <section className="pdf-q" data-pdf-block>
       <div className="pdf-q-head">
@@ -134,13 +144,7 @@ function QuestionBlock({
 
       <Diagrams question={question} />
 
-      {withSolution && withAnswer && question.solution_status?.startsWith("ai_") && (
-        <div className="pdf-badge">
-          {question.solution_status === "ai_confirmed"
-            ? "AI-written solution · confirmed by a student, checked against the official answer key"
-            : "AI-written solution · verified against the official answer key"}
-        </div>
-      )}
+      {withSolution && withAnswer && verified && <div className="pdf-badge">Verified solution</div>}
 
       {!withSolution && <Options question={question} />}
 
@@ -153,10 +157,13 @@ function QuestionBlock({
 
       {withSolution && (
         <div className="pdf-solution">
-          {question.solution_latex ? (
-            <MathText text={question.solution_latex} />
+          {solutionText ? (
+            <MathText text={solutionText} />
           ) : (
-            <span className="pdf-muted">No worked solution available in the source.</span>
+            <span className="pdf-muted">
+              No worked solution stored for this question yet — open the paper and press “Detailed Solutions” to write
+              it.
+            </span>
           )}
         </div>
       )}
@@ -171,6 +178,7 @@ export function PaperPdfDocs({
   questions,
   generatedAt,
   markingLabel,
+  solutions,
 }: {
   paperTitle: string;
   modeLabel: string;
@@ -178,7 +186,15 @@ export function PaperPdfDocs({
   questions: Question[];
   generatedAt: string;
   markingLabel: string;
+  /** Solutions written on the paper page, keyed by question id. */
+  solutions?: Record<string, PaperSolution>;
 }) {
+  const solutionFor = (question: Question) => solutions?.[question.id];
+  const solutionText = (question: Question) =>
+    (solutionFor(question)?.latex ?? question.solution_latex ?? "").trim();
+  const withSolutionCount = questions.filter((q) => solutionText(q)).length;
+  const writtenCount = questions.filter((q) => solutionFor(q) && !solutionFor(q)!.verified).length;
+  const missingCount = questions.length - withSolutionCount;
   const totalMarks = questions.length * 4;
   const sections = paperSections(questions);
   const meta = [`${questions.length} questions`, `${totalMarks} marks`, subjectScope, `Generated ${generatedAt}`];
@@ -262,18 +278,28 @@ export function PaperPdfDocs({
             subtitle="Detailed Solutions"
             meta={[`${questions.length} solutions`, subjectScope, `Generated ${generatedAt}`]}
           />
-          {questions.some((q) => q.solution_status?.startsWith("ai_")) && (
-            <div className="pdf-note">
-              Some solutions were written by AI and cross-checked against the official answer key; those labelled
-              “confirmed by a student” were also read and approved by a student before being kept.
-            </div>
-          )}
+          <div className="pdf-note">
+            {missingCount === 0
+              ? `All ${questions.length} questions carry a worked solution. `
+              : `${withSolutionCount} of ${questions.length} questions carry a worked solution; the rest show the answer key only. `}
+            {writtenCount > 0 &&
+              `${writtenCount} were written for this paper and checked against the official answer key. `}
+            Solutions marked “verified” were already in the question bank. Found an error? Report it at
+            fuxjee.vercel.app/feedback with the question number — every report is read.
+          </div>
           <div className="pdf-q-list">
             {sections.map((section) => (
               <div key={section.letter}>
                 <PdfSectionHead section={section} />
                 {section.items.map((q, i) => (
-                  <QuestionBlock key={q.id} question={q} index={section.firstNumber + i} withSolution withAnswer />
+                  <QuestionBlock
+                    key={q.id}
+                    question={q}
+                    index={section.firstNumber + i}
+                    withSolution
+                    withAnswer
+                    solution={solutionFor(q)}
+                  />
                 ))}
               </div>
             ))}

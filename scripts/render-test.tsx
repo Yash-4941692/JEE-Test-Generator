@@ -25,6 +25,8 @@ import { YearFilter } from "../components/year-filter";
 import { PaperSectionHeader, SectionNav } from "../components/paper-section";
 import { FeedbackStatusChips, FeedbackStatusBadge } from "../components/feedback-status";
 import { paperSections } from "../lib/sections";
+import { PaperPdfDocs } from "../components/pdf/pdf-docs";
+import type { Question } from "../lib/types";
 
 type Case = {
   name: string;
@@ -296,6 +298,84 @@ check("the anchor target exists for jumping", physicsHead.includes('id="section-
 const nav = renderToStaticMarkup(React.createElement(SectionNav, { sections: sectioned }));
 check("the jump bar links every section", ["#section-A", "#section-B", "#section-C"].every((href) => nav.includes(href)), nav);
 check("a one-section paper has no jump bar", renderToStaticMarkup(React.createElement(SectionNav, { sections: sectioned.slice(0, 1) })) === "");
+
+
+// ---------------------------------------------------------------------------
+// Detailed solutions: the export is only worth printing if every question has
+// a worked solution, bank solutions are marked verified, and written ones carry
+// no label at all. "unverified" is a word a student must never read.
+// ---------------------------------------------------------------------------
+function testQuestion(overrides: Partial<Question> & Pick<Question, "id">): Question {
+  return {
+    year: 2025,
+    session: "Session 1",
+    exam_date: "2025-01-24",
+    shift: "Shift 1",
+    subject: "Physics",
+    chapter: "Work, Energy and Power",
+    concept: "",
+    concept_cluster: "",
+    type: "NUMERICAL",
+    difficulty: "Moderate",
+    statement_latex: "A body of mass $2\\,\\mathrm{kg}$ moves at $3\\,\\mathrm{m/s}$.",
+    options_json: {},
+    correct_answer: "12",
+    solution_latex: "",
+    solution_status: "none",
+    diagram_urls: [],
+    diagram_status: "none",
+    source_ref: "",
+    ...overrides,
+  };
+}
+
+const bankQuestion = testQuestion({
+  id: "PHY-T-001",
+  solution_latex: "Kinetic energy is $\\tfrac{1}{2}mv^2 = 9\\,\\mathrm{J}$.",
+  solution_status: "official",
+});
+const writtenQuestion = testQuestion({ id: "PHY-T-002", correct_answer: "C", type: "MCQ", options_json: { A: "$3$", B: "$6$", C: "$9$", D: "$12$" } });
+const emptyQuestion = testQuestion({ id: "PHY-T-003" });
+
+const solutionsDoc = renderToStaticMarkup(
+  React.createElement(PaperPdfDocs, {
+    paperTitle: "Render test paper",
+    modeLabel: "Revision",
+    subjectScope: "Physics",
+    questions: [bankQuestion, writtenQuestion, emptyQuestion],
+    generatedAt: "10 Dec 2026",
+    markingLabel: "2025–2026 pattern",
+    solutions: {
+      // Written on the paper page for a question the bank had nothing for.
+      "PHY-T-002": { latex: "The $\\tfrac{1}{2}mv^2$ value is $9\\,\\mathrm{J}$, so option C.", verified: false, source: "written" as const },
+    },
+  }),
+);
+
+check("the solutions export prints a stored solution", solutionsDoc.includes("Kinetic energy is"), "");
+check("the solutions export prints a freshly written solution", solutionsDoc.includes("so option C"), "");
+check(
+  "exactly the bank solution is marked verified",
+  (solutionsDoc.match(/Verified solution/g) ?? []).length === 1,
+  String((solutionsDoc.match(/Verified solution/g) ?? []).length),
+);
+check(
+  "a written solution is never labelled unverified",
+  !/unverified/i.test(solutionsDoc),
+  (solutionsDoc.match(/.{40}unverified.{40}/i) ?? [""])[0],
+);
+check("an AI-written solution is not called AI on a student's page", !/AI-written/i.test(solutionsDoc), "");
+check(
+  "the old dead-end fallback is gone",
+  !solutionsDoc.includes("No worked solution available in the source"),
+  "",
+);
+check(
+  "a question still without a solution points at the export button",
+  solutionsDoc.includes("Detailed Solutions"),
+  "",
+);
+check("the solutions export says where to report a wrong solution", solutionsDoc.includes("fuxjee.vercel.app/feedback"), "");
 
 if (failures) {
   console.log(`\n${failures} RENDER TEST(S) FAILED`);
