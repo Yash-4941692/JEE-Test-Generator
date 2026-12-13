@@ -47,7 +47,7 @@ npm run dev                  # http://localhost:3000
 NEXT_PUBLIC_SUPABASE_URL=https://vrjelxrbuvynpbcjwmcn.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon / publishable key>
 GEMINI_API_KEY=<your key>          # server only — never NEXT_PUBLIC_
-GEMINI_MODEL=gemini-3.5-flash      # optional; auto-falls back if your key cannot use it
+# GEMINI_MODEL=gemini-3.5-flash    # optional pin: tried first, built-in list still backs it up
 SOLUTION_TOKEN_SECRET=<random hex>  # must match public.app_config.solution_token
 
 # Optional: more models to fall back to. Any one of these is enough to survive
@@ -99,6 +99,23 @@ OpenRouter is a marketplace rather than a model maker: the models above are what
 the app asks it for by default. Chinese-hosted models (DeepSeek, Qwen) are not in
 any default chain; `OPENROUTER_MODEL` can add them, and the DeepSeek provider is
 labelled "(China)" wherever it shows up.
+
+#### Free tiers are a budget, not a promise
+
+Every provider here runs on a free plan, and the daily ceilings differ by an order
+of magnitude — a few hundred requests a day on Gemini's flash models, around a
+thousand on Groq's 70B, a few dozen on OpenRouter's `:free` models, a generous
+tokens-per-minute allowance on Mistral. A large backfill is therefore a multi-day
+job by design, not a bug: `solution_jobs` records every attempt, and a question
+that could not be answered goes back to `pending` instead of being lost.
+
+The two failure notes that show up in that table mean different things:
+
+- **"Every AI provider is busy or rate-limited right now"** — every key is spent.
+  Wait for the cooldown, or add one more free key; nothing is wrong with the code.
+- **"The written solution would not render"** — a model answered and agreed with
+  the printed answer key, but wrote KaTeX the renderer rejects. The solution is
+  withheld rather than shown broken, and retried later with the repair prompt.
 
 Production build:
 
@@ -442,7 +459,7 @@ middleware.ts
 **Live:** https://fuxjee.vercel.app — Vercel project `fuxjee` (team `yash4941692-9255's projects`), region `iad1`, production target.
 
 1. Push this repo, import it into Vercel (or any Node 20+ host).
-2. Set env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `SOLUTION_TOKEN_SECRET` (must equal `public.app_config.solution_token`), optional `GEMINI_MODEL`.
+2. Set env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `SOLUTION_TOKEN_SECRET` (must equal `public.app_config.solution_token`); `GEMINI_MODEL` and the other `${ID}_MODEL` vars are optional pins and replace nothing.
 3. Add your production URL to Supabase → Authentication → URL Configuration (site URL + redirect allow list).
 4. Enable the Google provider (§4) and grant admin (§5).
 

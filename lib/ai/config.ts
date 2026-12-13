@@ -128,11 +128,16 @@ function readKey(id: string, keyVars: string[] | undefined, env: NodeJS.ProcessE
 function readModels(id: string, fallback: string[], env: NodeJS.ProcessEnv): string[] {
   const raw = (env[`${id.toUpperCase()}_MODEL`] ?? "").trim();
   if (!raw) return fallback;
-  const list = raw
+  const preferred = raw
     .split(",")
     .map((model) => model.trim())
     .filter(Boolean);
-  return list.length ? list : fallback;
+  if (!preferred.length) return fallback;
+  // `${ID}_MODEL` names the models to try *first*; it does not delete the rest.
+  // Pinning one model used to replace the whole list, which quietly turned a
+  // four-model provider into a single point of failure — exactly what this
+  // module exists to avoid. Duplicates are dropped so the first pick stays first.
+  return [...preferred, ...fallback.filter((model) => !preferred.includes(model))];
 }
 
 /**
