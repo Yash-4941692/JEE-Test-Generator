@@ -10,6 +10,8 @@ const QUESTION_COLUMNS =
   "id,year,session,exam_date,shift,subject,chapter,concept,concept_cluster,type,difficulty,statement_latex,options_json,correct_answer,solution_latex,solution_status,diagram_urls,diagram_status,source_ref,created_at";
 
 const PAGE_SIZE = 1000;
+/** One hydration request; big papers are fetched in slices of this. */
+const MAX_HYDRATE = 150;
 
 type PageResult<T> = { data: T[] | null; error: { message: string } | null };
 
@@ -114,10 +116,25 @@ export interface MockSelectionResult {
   excluded: number;
 }
 
+async function sessionToken(): Promise<string | null> {
+  try {
+    const { data } = await supabaseBrowser().auth.getSession();
+    return data.session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function postSelect(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  // The token is how the server knows this is the owner asking: they are not
+  // held to the student ceiling.
+  const token = await sessionToken();
   const response = await fetch("/api/questions/select", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify(body),
   });
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
@@ -214,33 +231,45 @@ export async function fetchQuestionsByIds(ids: string[], sig?: string | null): P
 
   // Signed in admins may reload papers that predate signatures; the route
   // checks the token itself.
-  const token = await supabaseBrowser()
-    .auth.getSession()
-    .then(({ data }) => data.session?.access_token ?? null)
-    .catch(() => null);
+  const token = await sessionToken();
 
-  const response = await fetch("/api/questions/by-ids", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ ids, sig: sig ?? undefined }),
-  });
-
-  const payload = (await response.json().catch(() => ({}))) as {
-    questions?: Record<string, unknown>[];
-    error?: string;
-    code?: string;
-  };
-
-  if (!response.ok) {
-    const error = new Error(payload.error ?? "Could not load this paper's questions.");
-    (error as Error & { code?: string }).code = payload.code;
-    throw error;
+  async function load(chunk: string[], chunkSig?: string | null): Promise<Record<string, unknown>[]> {
+    const response = await fetch("/api/questions/by-ids", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ ids: chunk, sig: chunkSig ?? undefined }),
+    });
+    const payload = (await response.json().catch(() => ({}))) as {
+      questions?: Record<string, unknown>[];
+      error?: string;
+      code?: string;
+    };
+    if (!response.ok) {
+      const error = new Error(payload.error ?? "Could not load this paper's questions.");
+      (error as Error & { code?: string }).code = payload.code;
+      throw error;
+    }
+    return payload.questions ?? [];
   }
 
-  const byId = new Map((payload.questions ?? []).map((row) => {
+  const rows =
+    ids.length <= MAX_HYDRATE
+      ? await load(ids, sig)
+      : // Only an owner's paper is this long. Chunks keep every response well
+        // inside the platform limit; a signature covers the whole set, so a
+        // chunked load is authorised by the token instead.
+        (
+          await Promise.all(
+            Array.from({ length: Math.ceil(ids.length / MAX_HYDRATE) }, (_, i) =>
+              load(ids.slice(i * MAX_HYDRATE, (i + 1) * MAX_HYDRATE)),
+            ),
+          )
+        ).flat();
+
+  const byId = new Map(rows.map((row) => {
     const q = mapQuestionRow(row);
     return [q.id, q] as const;
   }));

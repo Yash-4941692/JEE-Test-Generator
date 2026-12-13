@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { allowRequest, clientKey } from "@/lib/rate-limit";
+import { isAdminRequest } from "@/lib/api-auth";
 
 /**
  * (`coverage/` is a test-report directory in .gitignore, so this route is
@@ -17,7 +18,7 @@ const PAGE = 1000;
 const MAX_ROWS = 60_000;
 
 export async function GET(request: Request) {
-  if (!allowRequest(`coverage:${clientKey(request)}`, 30, 60_000)) {
+  if (!(await isAdminRequest(request)) && !allowRequest(`coverage:${clientKey(request)}`, 30, 60_000)) {
     return NextResponse.json({ error: "Too many requests." }, { status: 429 });
   }
 

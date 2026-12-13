@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authenticateRequest } from "@/lib/supabase/server";
+import { isAdminRequest } from "@/lib/api-auth";
 import { questionIdsSignatureValid } from "@/lib/question-signature";
 import { allowRequest, clientKey } from "@/lib/rate-limit";
 
@@ -26,8 +26,12 @@ const QUESTION_COLUMNS =
   "id,year,session,exam_date,shift,subject,chapter,concept,concept_cluster,type,difficulty,statement_latex,options_json,correct_answer,solution_latex,solution_status,diagram_urls,diagram_status,source_ref,created_at";
 
 export async function POST(request: Request) {
+  const admin = await isAdminRequest(request);
   const ip = clientKey(request);
-  if (!allowRequest(`by-ids:${ip}`, 40, 60_000) || !allowRequest(`by-ids-hour:${ip}`, 400, 3_600_000)) {
+  if (
+    !admin &&
+    (!allowRequest(`by-ids:${ip}`, 40, 60_000) || !allowRequest(`by-ids-hour:${ip}`, 400, 3_600_000))
+  ) {
     return NextResponse.json({ error: "Too many requests. Wait a minute and reload the paper." }, { status: 429 });
   }
 
@@ -55,12 +59,9 @@ export async function POST(request: Request) {
   }
 
   const signature = typeof body.sig === "string" ? body.sig : null;
-  let allowed = questionIdsSignatureValid(ids, signature);
-
-  if (!allowed && request.headers.get("authorization")) {
-    const auth = await authenticateRequest(request).catch(() => null);
-    allowed = Boolean(auth && auth.ok && auth.isAdmin);
-  }
+  // An administrator never needs a signature: they may open any paper, including
+  // the ones made before signatures existed.
+  const allowed = admin || questionIdsSignatureValid(ids, signature);
 
   if (!allowed) {
     return NextResponse.json(

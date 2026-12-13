@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { authenticateRequest } from "@/lib/supabase/server";
+import { isAdminRequest } from "@/lib/api-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { assessStatement } from "@/lib/question-quality";
 import { stripExamHeader, type TextIssue } from "@/lib/text-quality";
@@ -53,9 +53,9 @@ function json(payload: AuditPayload) {
 export async function GET(request: Request) {
   // The audit shows excerpts of flagged statements. That is question text, so it
   // is for administrators only — the same reason the table is closed.
-  const auth = await authenticateRequest(request);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
-  if (!auth.isAdmin) return NextResponse.json({ error: "Administrators only." }, { status: 403 });
+  if (!(await isAdminRequest(request))) {
+    return NextResponse.json({ error: "Administrators only." }, { status: 403 });
+  }
 
   const refresh = new URL(request.url).searchParams.get("refresh") === "1";
   if (!refresh && cache && Date.now() - cache.at < TTL_MS) {
