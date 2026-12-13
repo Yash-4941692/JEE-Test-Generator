@@ -13,11 +13,11 @@ export function supabaseBrowser(): SupabaseClient {
     client = createBrowserClient(url, anonKey, {
       auth: {
         // PKCE on every browser, but *no* automatic detection of `?code=` in the URL.
-        // /auth/callback performs the exchange exactly once, explicitly. With
-        // detectSessionInUrl left on (the default), supabase-js exchanges the code
-        // during client initialisation and the PKCE verifier is consumed before the
-        // callback page can use it — which surfaces as
-        // "PKCE code verifier not found in storage" even though the sign-in succeeded.
+        // The exchange now happens in the `/auth/callback` route handler, on the
+        // server, exactly once. Leaving detection on would have supabase-js redeem
+        // the code during client initialisation and consume the verifier first —
+        // which surfaces as "PKCE code verifier not found in storage" even though
+        // the sign-in had succeeded.
         flowType: "pkce",
         detectSessionInUrl: false,
         persistSession: true,
