@@ -68,10 +68,14 @@ const SPECS: ProviderSpec[] = [
     label: "OpenRouter",
     kind: "openai",
     baseUrl: "https://openrouter.ai/api/v1",
+    // OpenRouter is a marketplace, so the *models* are the choice that matters,
+    // not the company. Defaults are Meta (US), Google (US) and Mistral (France);
+    // the popular Chinese models (DeepSeek, Qwen) are deliberately not in the
+    // default chain. Add them with OPENROUTER_MODEL="deepseek/…,qwen/…" if wanted.
     models: [
       "meta-llama/llama-3.3-70b-instruct:free",
-      "deepseek/deepseek-chat-v3-0324:free",
-      "qwen/qwen3-235b-a22b:free",
+      "google/gemma-3-27b-it:free",
+      "mistralai/mistral-small-3.2-24b-instruct:free",
     ],
     headers: { "HTTP-Referer": "https://fuxjee.vercel.app", "X-Title": "Fux your JEE" },
   },
@@ -91,7 +95,9 @@ const SPECS: ProviderSpec[] = [
   },
   {
     id: "deepseek",
-    label: "DeepSeek",
+    // Chinese vendor (Hangzhou). Off by default and only ever switched on by the
+    // owner's own key, but the label says so plainly wherever it appears.
+    label: "DeepSeek (China)",
     kind: "openai",
     baseUrl: "https://api.deepseek.com",
     models: ["deepseek-chat"],
