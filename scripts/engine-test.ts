@@ -10,6 +10,7 @@ import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections
 import { questionIdsSignatureValid, signQuestionIds } from "../lib/question-signature";
 import { allowRequest, limitKey } from "../lib/rate-limit";
 import { drawPreferringFresh } from "../lib/pool-select";
+import { MAX_BATCH_BYTES, MAX_BATCH_ROWS, planBatches } from "../lib/publish-batches";
 import { isReadable, issueLabel, issueSummary, stripExamHeader, textIssues } from "../lib/text-quality";
 import { activityCounts, filterActivity, mergeActivity, paperEntry, attemptEntry } from "../lib/activity";
 import {
@@ -528,6 +529,32 @@ check(
   const tight = drawPreferringFresh(tiny, new Set(tiny.slice(0, 8).map((q) => q.id)), 10, fakeDraw);
   check("a starved scope repeats rather than shortchanging", tight.selection.delivered === 10, tight.selection.delivered);
   check("and it admits how many were repeats", tight.reused === 8, tight.reused);
+}
+
+// A 300-question chapter file is 5 MB; one request of 5 MB is refused by the
+// platform (413) before the route ever runs. It has to go up in batches.
+{
+  const filler = "x".repeat(900);
+  const big = Array.from({ length: 303 }, (_, i) => ({ id: `Q-${i}`, statement_latex: `${i}-${filler}` }));
+  const batches = planBatches(big);
+  const flattened = batches.flatMap((b) => b.rows.map((r) => r.id));
+
+  check("a 5 MB file is cut into several batches", batches.length > 1, batches.length);
+  check("no row is lost or reordered", flattened.join(",") === big.map((r) => r.id).join(","));
+  check("every batch stays under the row ceiling", batches.every((b) => b.rows.length <= MAX_BATCH_ROWS));
+  check(
+    "every batch stays under the byte ceiling",
+    batches.every((b) => JSON.stringify(b.rows).length <= MAX_BATCH_BYTES),
+    Math.max(...batches.map((b) => JSON.stringify(b.rows).length)),
+  );
+  check(
+    "offsets point at each batch's first row",
+    batches.every((b) => b.offset === big.findIndex((r) => r.id === b.rows[0].id)),
+  );
+
+  // One absurd row still has to travel, alone, rather than split.
+  const huge = planBatches([{ id: "a" }, { id: "b", blob: "y".repeat(MAX_BATCH_BYTES * 2) }, { id: "c" }]);
+  check("an oversized row gets a batch to itself", huge.length === 3 && huge[1].rows.length === 1, huge.length);
 }
 
 const fatPool = makePool(4000);
