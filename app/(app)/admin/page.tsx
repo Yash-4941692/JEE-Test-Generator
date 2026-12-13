@@ -11,6 +11,7 @@ import { Notice, SectionHeader, Spinner, Stat } from "@/components/ui";
 import { FeedbackInbox } from "@/components/admin/feedback-inbox";
 import { TextQualityCard } from "@/components/admin/text-quality";
 import { ManageQuestions } from "@/components/admin/manage-questions";
+import { SolutionPipeline } from "@/components/admin/solution-pipeline";
 
 export default function AdminPage() {
   const { user, profile, isAdmin, loading, claimAdmin, refreshProfile } = useAuth();
@@ -151,6 +152,8 @@ export default function AdminPage() {
       </div>
 
       <SolutionStorageCard health={health} error={healthError} />
+
+      <SolutionPipeline />
 
       <TextQualityCard />
 

@@ -12,6 +12,7 @@ import { Icon, type IconName } from "./icons";
 import { BrandLockup } from "./brand";
 import { ThemeToggle } from "./theme-provider";
 import { Modal, Notice, Spinner } from "./ui";
+import { SolutionPipelineDriver } from "./solution-pipeline-driver";
 
 interface NavItem {
   href: string;
@@ -336,6 +337,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+
+        {/* Invisible: drains the solution backlog while the admin uses the site. */}
+        <SolutionPipelineDriver />
 
         {/* Mobile bottom nav */}
         <nav

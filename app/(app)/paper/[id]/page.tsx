@@ -14,8 +14,8 @@ import { QuestionCard } from "@/components/question-card";
 import { PaperSectionHeader, SectionNav } from "@/components/paper-section";
 import { paperSections, SUBJECT_ACCENT } from "@/lib/sections";
 import { PaperPdfDocs } from "@/components/pdf/pdf-docs";
-import { ReportQuestionModal } from "@/components/report-question";
 import { usePaperSolutions } from "@/lib/paper-solutions";
+import { SolutionVote } from "@/components/solution-vote";
 
 type ExportKind = "questions" | "key" | "solutions";
 
@@ -46,7 +46,6 @@ export default function PaperPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const [reportFor, setReportFor] = useState<Question | null>(null);
   const solutionsCardRef = useRef<HTMLDivElement>(null);
   const [guestMarking, setGuestMarking] = useState<MarkingPattern | null>(null);
   const marking: MarkingPattern = profile?.marking_pattern ?? guestMarking ?? "2025_2026";
@@ -316,7 +315,7 @@ export default function PaperPage() {
         {questions.length > 0 && (
           <details className="mt-3">
             <summary className="cursor-pointer text-xs font-semibold" style={{ color: "var(--fg-soft)" }}>
-              Every question — which solutions are verified, and a link to report a wrong one
+              Every question — verified, written, and a verdict on each solution
             </summary>
             <ul className="mt-2 grid gap-1 sm:grid-cols-2">
               {sections.flatMap((section) =>
@@ -341,9 +340,13 @@ export default function PaperPage() {
                       ) : (
                         <span className="badge badge-warn">Not written</span>
                       )}
-                      <button type="button" className="link shrink-0 text-[11px]" onClick={() => setReportFor(question)}>
-                        Report
-                      </button>
+                      {solution ? (
+                        <SolutionVote
+                          questionId={question.id}
+                          solution={solution.latex}
+                          signature={solution.signature}
+                        />
+                      ) : null}
                     </li>
                   );
                 }),
@@ -360,24 +363,13 @@ export default function PaperPage() {
           <section key={section.letter} className="space-y-3">
             <PaperSectionHeader section={section} />
             {section.items.map((q, i) => (
-              <div key={q.id}>
-                <QuestionCard
-                  question={q}
-                  index={section.firstNumber + i}
-                  showAnswer={false}
-                  accent={SUBJECT_ACCENT[section.subject]?.color}
-                />
-                <div className="mt-1 flex justify-end">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm px-0 text-[11px]"
-                    style={{ color: "var(--fg-soft)" }}
-                    onClick={() => setReportFor(q)}
-                  >
-                    <Icon name="alert" size={12} /> Wrong answer or solution? Report this question
-                  </button>
-                </div>
-              </div>
+              <QuestionCard
+                key={q.id}
+                question={q}
+                index={section.firstNumber + i}
+                showAnswer={false}
+                accent={SUBJECT_ACCENT[section.subject]?.color}
+              />
             ))}
           </section>
         ))}
@@ -414,8 +406,6 @@ export default function PaperPage() {
           </p>
         ) : null}
       </ConfirmModal>
-
-      <ReportQuestionModal question={reportFor} paperTitle={paper.title} onClose={() => setReportFor(null)} />
 
       <div className="pdf-host">
         <PaperPdfDocs

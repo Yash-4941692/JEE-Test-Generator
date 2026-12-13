@@ -1,0 +1,144 @@
+import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { authenticateRequest } from "@/lib/supabase/server";
+import { buildSolution, type SourceQuestion } from "@/lib/solution-writer";
+
+/**
+ * The background half of the solution writer.
+ *
+ * One call claims a small batch of questions that have no worked solution,
+ * writes them, and records the outcome. It is deliberately short-lived: a
+ * serverless function cannot hold a job open for hours, so the *queue* is the
+ * long-lived thing and whoever is allowed to trigger it keeps calling.
+ *
+ * Who triggers it: the admin's browser (silently, while the site is open) and
+ * the admin panel's "work now" button. Students never see it.
+ *
+ * Authorization is the admin's session, or the server-held solution token. The
+ * token path exists so a cron or a script can drive it without a user.
+ */
+export const runtime = "nodejs";
+export const maxDuration = 120;
+
+const QUESTION_COLUMNS =
+  "id,type,subject,chapter,statement_latex,options_json,correct_answer,solution_latex,solution_status";
+
+/** Two writers at a time: fast enough, and gentle with the model's per-minute quota. */
+const CONCURRENCY = 2;
+
+type Action = "run" | "stats" | "retry_failed" | "pause" | "resume";
+
+export async function POST(request: Request) {
+  const token = process.env.SOLUTION_TOKEN_SECRET;
+
+  const provided = (request.headers.get("x-worker-token") ?? "").trim();
+  let allowed = Boolean(token && provided && provided === token);
+  if (!allowed) {
+    const auth = await authenticateRequest(request);
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+    if (!auth.isAdmin) {
+      return NextResponse.json({ error: "Only the admin can run the solution pipeline." }, { status: 403 });
+    }
+    allowed = true;
+  }
+  if (!allowed) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
+
+  let body: { action?: Action; batch?: number } = {};
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    /* an empty body means "run" */
+  }
+
+  const action: Action = body.action ?? "run";
+  const batch = Math.min(Math.max(Number(body.batch) || 6, 1), 12);
+
+  const client = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
+
+  const statsOf = async () => {
+    const { data, error } = await client.rpc("solution_worker_stats", { p_token: token });
+    if (error) throw new Error(error.message);
+    return data as Record<string, unknown> | null;
+  };
+
+  try {
+    if (action === "stats") {
+      const { data: recent } = await client.rpc("recent_solution_jobs", { p_token: token, p_limit: 20 });
+      return NextResponse.json({ stats: await statsOf(), recent: recent ?? [] });
+    }
+
+    if (action === "pause" || action === "resume") {
+      await client.rpc("set_solution_worker", { p_token: token, p_on: action === "resume" });
+      return NextResponse.json({ stats: await statsOf() });
+    }
+
+    if (action === "retry_failed") {
+      const { data, error } = await client.rpc("retry_failed_solution_jobs", { p_token: token });
+      if (error) throw new Error(error.message);
+      return NextResponse.json({ retried: Number(data ?? 0), stats: await statsOf() });
+    }
+
+    // --- run -----------------------------------------------------------------
+    // New questions (an import, a manual entry) join the queue here, so nothing
+    // has to remember to enqueue them.
+    await client.rpc("enqueue_missing_solutions", { p_token: token, p_limit: 500 });
+
+    const { data: claimed, error: claimError } = await client.rpc("claim_solution_jobs", {
+      p_token: token,
+      p_limit: batch,
+    });
+    if (claimError) throw new Error(claimError.message);
+
+    const ids = ((claimed ?? []) as { question_id: string }[]).map((row) => row.question_id);
+    if (!ids.length) {
+      return NextResponse.json({ processed: [], stats: await statsOf() });
+    }
+
+    const { data: rows, error: readError } = await client.from("questions").select(QUESTION_COLUMNS).in("id", ids);
+    if (readError) throw new Error(readError.message);
+
+    const byId = new Map(((rows ?? []) as SourceQuestion[]).map((row) => [row.id, row]));
+    const processed: { id: string; status: string; note?: string }[] = [];
+
+    for (let index = 0; index < ids.length; index += CONCURRENCY) {
+      const slice = ids.slice(index, index + CONCURRENCY);
+      const results = await Promise.all(
+        slice.map(async (id) => {
+          const question = byId.get(id);
+          if (!question) {
+            await client.rpc("finish_solution_job", {
+              p_token: token,
+              p_id: id,
+              p_ok: false,
+              p_note: "The question is no longer in the bank.",
+            });
+            return { id, status: "missing" };
+          }
+          try {
+            const result = await buildSolution(client, question, token);
+            return { id, status: result.status, note: result.note || undefined };
+          } catch (error) {
+            const note = error instanceof Error ? error.message : "The solution writer failed.";
+            await client.rpc("finish_solution_job", { p_token: token, p_id: id, p_ok: false, p_note: note });
+            return { id, status: "unavailable", note };
+          }
+        }),
+      );
+      processed.push(...results);
+    }
+
+    return NextResponse.json({ processed, stats: await statsOf() });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: error instanceof Error ? error.message : "The solution pipeline could not run.",
+        retryable: true,
+      },
+      { status: 503 },
+    );
+  }
+}

@@ -53,7 +53,12 @@ import {
   suggestChapters,
 } from "../lib/syllabus";
 import { normalizeMarkup } from "../lib/question-markup";
-import { latexProblem } from "../lib/solution-latex";
+import {
+  cleanSolutionText,
+  katexProblem,
+  latexProblem,
+  solutionMarkupProblem,
+} from "../lib/solution-latex";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
 import type { MockAttempt, Question, QuestionResult, Subject } from "../lib/types";
 
@@ -811,6 +816,44 @@ check("plain numbers keep their full stop", normalizeMarkup("the answer is 42.")
 
 const goodSolution =
   "Use $v = u + at$ with $u = 0$, $a = 2\\ \\mathrm{m\\,s^{-2}}$ and $t = 3\\ \\mathrm{s}$.\n\n$$v = 0 + 2 \\times 3 = 6\\ \\mathrm{m\\,s^{-1}}$$\n\nTherefore the speed is $6\\ \\mathrm{m\\,s^{-1}}$.";
+
+// ---------------------------------------------------------------------------
+// The formatting gate students actually feel.
+//
+// `latexProblem` only recognises shapes; a solution could pass it and still
+// reach the page as a red KaTeX error box. These cases are exactly that kind of
+// text: no pattern says "wrong", but KaTeX refuses it.
+// ---------------------------------------------------------------------------
+const structurallyFineButBroken = "Using $\\left( a + b$ we get the value.";
+check(
+  "a formula KaTeX refuses is caught even though no pattern matches",
+  latexProblem(structurallyFineButBroken) === null && katexProblem(structurallyFineButBroken) !== null,
+  String(katexProblem(structurallyFineButBroken)),
+);
+check(
+  "a well-formed solution passes the KaTeX gate",
+  katexProblem("Using $v = u + at$ we get $v = 12\\,\\mathrm{m/s}$, so the answer is 12.") === null,
+  String(katexProblem("Using $v = u + at$ we get $v = 12\\,\\mathrm{m/s}$, so the answer is 12.")),
+);
+check(
+  "an unsupported environment fails the combined check",
+  solutionMarkupProblem("$$\\begin{align} a &= b \\\\ c &= d \\end{align}$$ and more text here.") !== null,
+  String(solutionMarkupProblem("$$\\begin{align} a &= b \\\\ c &= d \\end{align}$$ and more text here.")),
+);
+check(
+  "repairing the markup is cheaper than repairing the model",
+  solutionMarkupProblem(cleanSolutionText("**Step 1** \\(x = 3\\)\n\\begin{align} a &= b \\end{align}")) === null,
+  String(solutionMarkupProblem(cleanSolutionText("**Step 1** \\(x = 3\\)\n\\begin{align} a &= b \\end{align}"))),
+);
+check(
+  "cleaning keeps every digit",
+  (cleanSolutionText("\\begin{align} 2x &= 14 \\end{align}").match(/\d/g) ?? []).join("") === "214",
+);
+check(
+  "cleaning never strips a minus sign from a formula",
+  cleanSolutionText("$$\n- x = 3\n$$").includes("- x = 3"),
+);
+
 check("clean solution passes the render check", latexProblem(goodSolution) === null, latexProblem(goodSolution));
 check("markdown image is refused", latexProblem(goodSolution + "\n![figure](http://x/y.png)") === "markdown image");
 check(

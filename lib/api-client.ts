@@ -292,3 +292,72 @@ export async function requestSolutions(
   }
   return { items };
 }
+
+// ---------------------------------------------------------------------------
+// The background solution pipeline (admin only)
+// ---------------------------------------------------------------------------
+
+export type SolutionWorkerStats = {
+  questions: number;
+  solved: number;
+  official: number;
+  pending: number;
+  running: number;
+  done: number;
+  failed: number;
+  done_24h: number;
+  failed_24h: number;
+  paused: boolean;
+};
+
+export type SolutionJobRow = {
+  question_id: string;
+  status: "done" | "failed";
+  attempts: number;
+  note: string | null;
+  finished_at: string | null;
+  subject: string | null;
+  chapter: string | null;
+};
+
+export type SolutionWorkerResult = {
+  stats: SolutionWorkerStats | null;
+  recent?: SolutionJobRow[];
+  processed?: { id: string; status: string; note?: string }[];
+  retried?: number;
+  error?: string;
+};
+
+/**
+ * One tick of the background pipeline.
+ *
+ * A tick writes at most `batch` solutions, so a browser can drive the whole
+ * backlog without ever holding a request open long enough to time out.
+ */
+export async function runSolutionWorker(input: {
+  action?: "run" | "stats" | "retry_failed" | "pause" | "resume";
+  batch?: number;
+}): Promise<SolutionWorkerResult> {
+  const headers = await authHeader();
+  const res = await fetch("/api/solutions/worker", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const json = (await res.json().catch(() => ({}))) as Partial<SolutionWorkerResult> & { error?: string };
+  if (!res.ok) throw new Error(json.error ?? `The solution pipeline could not run (${res.status}).`);
+  return {
+    stats: (json.stats ?? null) as SolutionWorkerStats | null,
+    recent: json.recent,
+    processed: json.processed,
+    retried: json.retried,
+  };
+}
+
+export async function fetchSolutionPipeline(): Promise<{
+  stats: SolutionWorkerStats | null;
+  recent: SolutionJobRow[];
+}> {
+  const result = await runSolutionWorker({ action: "stats" });
+  return { stats: result.stats, recent: result.recent ?? [] };
+}
