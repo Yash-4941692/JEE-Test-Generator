@@ -357,6 +357,8 @@ export interface AiStatus {
   providers: AiProviderStatus[];
   order: string[];
   available: Array<{ id: string; configured: boolean }>;
+  /** Providers that have a key but are skipped on purpose, and why. */
+  sidelined: Record<string, string>;
   configured: number;
   probes?: AiProbe[];
 }
@@ -377,6 +379,7 @@ export async function fetchAiStatus(probe = false): Promise<AiStatus> {
     providers: json.providers ?? [],
     order: json.order ?? [],
     available: json.available ?? [],
+    sidelined: json.sidelined ?? {},
     configured: json.configured ?? 0,
     ...(json.probes ? { probes: json.probes } : {}),
   };

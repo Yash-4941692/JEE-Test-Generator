@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAdminRequest } from "@/lib/api-auth";
-import { knownProviderIds } from "@/lib/ai/config";
+import { knownProviderIds, sidelinedReasons } from "@/lib/ai/config";
 import { probeProviders, providerStatus } from "@/lib/ai";
 import { loadSharedHealth } from "@/lib/ai/health";
 
@@ -58,6 +58,9 @@ export async function GET(request: Request) {
       order,
       // Named so the admin knows what else they could add, without guessing ids.
       available: knownProviderIds().map((id) => ({ id, configured: configured.has(id) })),
+      // And why a provider with a key still is not being tried: "I paid for that,
+      // why is it silent" is a fair question, and the answer belongs here.
+      sidelined: sidelinedReasons(),
       configured: providers.length,
       ...(wantsProbe ? { probes: await probeProviders() } : {}),
     },
