@@ -13,6 +13,7 @@ import { TextQualityCard } from "@/components/admin/text-quality";
 import { ManageQuestions } from "@/components/admin/manage-questions";
 import { SolutionPipeline } from "@/components/admin/solution-pipeline";
 import { AiProvidersCard } from "@/components/admin/ai-providers";
+import { WrittenSolutions } from "@/components/admin/written-solutions";
 
 export default function AdminPage() {
   const { user, profile, isAdmin, loading, signOut } = useAuth();
@@ -126,6 +127,10 @@ export default function AdminPage() {
       <SolutionStorageCard health={health} error={healthError} />
 
       <SolutionPipeline />
+
+      {/* What the pipeline actually wrote, readable, newest first, with the
+          model that wrote each one — the owner's view of the new providers. */}
+      <WrittenSolutions />
 
       <AiProvidersCard />
 

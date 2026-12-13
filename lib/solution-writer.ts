@@ -178,11 +178,18 @@ Are these the same answer, allowing for equivalent written forms (0.5 vs 1/2, 2â
   }
 }
 
-/** One generation attempt, then up to two model repairs of anything KaTeX refuses. */
+/**
+ * One generation attempt, then up to two model repairs of anything KaTeX refuses.
+ *
+ * The provider and model travel back with the text: the owner reads the bank to
+ * see how each vendor writes, and "which model wrote this one" is the whole
+ * question. A repair may be answered by a different model, so the pair follows
+ * the text that is actually kept.
+ */
 async function writeDraft(
   q: SourceQuestion,
   previous?: { answer: string; wanted: string },
-): Promise<{ latex: string; finalAnswer: string } | null> {
+): Promise<{ latex: string; finalAnswer: string; provider: string; model: string } | null> {
   const first = await generateJson<{ solution_latex: string; final_answer: string }>({
     prompt: solvePrompt(q, previous),
     schema: SOLUTION_SCHEMA,
@@ -193,6 +200,7 @@ async function writeDraft(
 
   let latex = cleanSolutionText(first.data?.solution_latex ?? "");
   const finalAnswer = (first.data?.final_answer ?? "").trim();
+  let writer = { provider: first.provider, model: first.model };
   if (!latex) return null;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -211,12 +219,13 @@ async function writeDraft(
       // proof-reader that "fixes" a sign has answered a different question.
       if (!candidate || digitSequence(candidate) !== digitSequence(latex)) break;
       latex = candidate;
+      writer = { provider: repaired.provider, model: repaired.model };
     } catch {
       break;
     }
   }
 
-  return { latex, finalAnswer };
+  return { latex, finalAnswer, provider: writer.provider, model: writer.model };
 }
 
 // ---------------------------------------------------------------------------
@@ -338,6 +347,8 @@ export async function buildSolution(
     p_id: q.id,
     p_solution: draft.latex,
     p_token: token,
+    p_provider: draft.provider,
+    p_model: draft.model,
   });
   const outcome = String(storeOutcome ?? "");
 

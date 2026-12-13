@@ -24,6 +24,7 @@ import { MathText } from "../components/math-text";
 import { YearFilter } from "../components/year-filter";
 import { PaperSectionHeader, SectionNav } from "../components/paper-section";
 import { FeedbackStatusChips, FeedbackStatusBadge } from "../components/feedback-status";
+import { WrittenSolutions } from "../components/admin/written-solutions";
 import { paperSections } from "../lib/sections";
 import { PaperPdfDocs } from "../components/pdf/pdf-docs";
 import type { Question } from "../lib/types";
@@ -404,4 +405,18 @@ check(
 check(
   "not-required is said plainly, not as an internal code",
   renderToStaticMarkup(React.createElement(FeedbackStatusBadge, { status: "not_required" })).includes("Not required"),
+);
+
+// --- the owner reading the written bank -----------------------------------
+//
+// Students meet a solution only after answering its question. The owner has to
+// be able to read what the models wrote without creating a paper for every one,
+// so the admin panel carries the list itself. Rendered here as the empty first
+// state, which is also the state to check for a crash: hooks, fetch, no data.
+const writtenHtml = renderToStaticMarkup(React.createElement(WrittenSolutions));
+check("the written bank is readable from the admin panel", writtenHtml.includes("Written solutions"));
+check("it says what it is doing before the first page arrives", writtenHtml.includes("Reading the bank"));
+check(
+  "the model that wrote a solution is part of the promise",
+  writtenHtml.includes("the model that wrote each one") || writtenHtml.includes("Every model"),
 );
