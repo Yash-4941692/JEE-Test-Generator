@@ -150,9 +150,16 @@ characters. `wrapStrayMath` (in `lib/math-segments.ts`) supplies the missing
 delimiters on the way in *and* on the way out, so stored text and the 6,000
 solutions written before this existed both read correctly.
 
+Two shapes cover almost all of it, and both are repaired before the text is
+stored *and* before it is displayed: the missing dollars above, and a command
+escaped twice (`\\Delta` instead of `\Delta`, which KaTeX reads as a line break
+followed by the word "Delta" — 407 stored solutions had that). Real row breaks
+inside an `aligned` block are left alone.
+
 For the cases no regular expression fixes, every row in **Admin → Written
 solutions** carries **Improve formatting** with a box for the owner's own
-instruction ("show every algebra step"). That calls `POST
+instruction ("show every algebra step"), and the owner sees the same button next
+to the solution on the question itself, so it is wherever he is reading. That calls `POST
 /api/admin/solutions/rewrite`, which re-sets the text and writes it back to
 `questions` — same numbers, same conclusion. The server compares the digit
 sequence before and after and stores the result as **unverified** if a digit
