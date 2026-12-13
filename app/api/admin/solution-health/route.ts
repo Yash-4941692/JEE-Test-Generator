@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { authenticateRequest } from "@/lib/supabase/server";
+import { isAdminRequest } from "@/lib/api-auth";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -29,13 +30,14 @@ export type SolutionStorageHealth = {
  * regenerate" bug, so it is worth one admin-only check.
  */
 export async function GET(request: Request) {
-  const auth = await authenticateRequest(request);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
-  if (!auth.isAdmin) return NextResponse.json({ error: "Administrators only." }, { status: 403 });
+  if (!(await isAdminRequest(request))) {
+    return NextResponse.json({ error: "Administrators only." }, { status: 403 });
+  }
+  const client = createAdminClient();
 
   const empty = { official: 0, confirmed: 0, unconfirmed: 0 };
   const countBy = async (status: string) => {
-    const { count, error } = await auth.client
+    const { count, error } = await client
       .from("questions")
       .select("id", { count: "exact", head: true })
       .eq("solution_status", status);
@@ -59,7 +61,7 @@ export async function GET(request: Request) {
       } satisfies SolutionStorageHealth);
     }
 
-    const { data: rows, error: readError } = await auth.client
+    const { data: rows, error: readError } = await client
       .from("questions")
       .select("id,solution_latex,solution_status")
       .not("solution_latex", "is", null)
@@ -73,7 +75,7 @@ export async function GET(request: Request) {
     }
 
     const text = String(sample.solution_latex).trim();
-    const { data: probe, error: probeError } = await auth.client.rpc("store_solution_draft", {
+    const { data: probe, error: probeError } = await client.rpc("store_solution_draft", {
       p_id: String(sample.id),
       p_solution: text,
       p_token: secret,

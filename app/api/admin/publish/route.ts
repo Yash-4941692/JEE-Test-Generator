@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { authenticateRequest } from "@/lib/supabase/server";
+import { isAdminRequest } from "@/lib/api-auth";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { canonicalChapter, chapterError } from "@/lib/syllabus";
 import { assessStatement } from "@/lib/question-quality";
 import { issueSummary } from "@/lib/text-quality";
@@ -45,9 +46,10 @@ function normalizeSolutionStatus(value: string | undefined, solution: string): s
 }
 
 export async function POST(request: Request) {
-  const auth = await authenticateRequest(request);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
-  if (!auth.isAdmin) return NextResponse.json({ error: "Admin privileges required." }, { status: 403 });
+  if (!(await isAdminRequest(request))) {
+    return NextResponse.json({ error: "Admin privileges required." }, { status: 403 });
+  }
+  const client = createAdminClient();
 
   let body: { questions?: IncomingQuestion[] };
   try {
@@ -161,14 +163,14 @@ export async function POST(request: Request) {
   }
 
   const ids = rows.map((r) => r.id as string);
-  const { data: existing, error: existingError } = await auth.client
+  const { data: existing, error: existingError } = await client
     .from("questions")
     .select("id")
     .in("id", ids);
   if (existingError) return NextResponse.json({ error: existingError.message }, { status: 500 });
   const existingIds = new Set((existing ?? []).map((r) => r.id as string));
 
-  const { error: upsertError } = await auth.client
+  const { error: upsertError } = await client
     .from("questions")
     .upsert(rows, { onConflict: "id", ignoreDuplicates: false });
 
