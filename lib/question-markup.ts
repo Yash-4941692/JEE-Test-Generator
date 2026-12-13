@@ -1,4 +1,4 @@
-import { wrapStrayMath } from "./math-segments";
+import { collapseOverEscaped, wrapStrayMath } from "./math-segments";
 
 /**
  * Cleans up the way imported questions are actually written before they reach
@@ -321,5 +321,5 @@ export function normalizeMarkup(input: string): string {
   const text = input ?? "";
   if (!text) return "";
 
-  return normalizeInline(text);
+  return normalizeInline(collapseOverEscaped(text));
 }

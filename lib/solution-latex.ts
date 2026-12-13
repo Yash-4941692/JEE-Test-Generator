@@ -1,5 +1,5 @@
 import katex from "katex";
-import { KATEX_MACROS, splitMath, wrapStrayMath } from "./math-segments";
+import { KATEX_MACROS, collapseOverEscaped, splitMath, wrapStrayMath } from "./math-segments";
 
 /**
  * Structural checks on solution LaTeX.
@@ -97,6 +97,10 @@ export function cleanSolutionText(input: string): string {
   // \ce{...} is mhchem, which this build of KaTeX does not carry: keep the
   // chemical formula itself and drop the command.
   text = text.replace(/\\ce\{([^{}]*)\}/g, "$1");
+
+  // `\\Delta` (escaped twice by the model) is a line break followed by the word
+  // "Delta": collapse it before anything else looks at the text.
+  text = collapseOverEscaped(text);
 
   // Maths written without delimiters gets them here, before the text is stored:
   // otherwise the renderer prints "\Delta U_{YX}" as those characters, which is

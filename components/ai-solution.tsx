@@ -6,6 +6,7 @@ import { Icon } from "./icons";
 import { Spinner } from "./ui";
 import {
   requestSolutions,
+  rewriteWrittenSolution,
   voteSolution,
   type AiSolutionItem,
   type SolutionVoteOutcome,
@@ -89,7 +90,7 @@ export function AiSolution({
   initialSolution?: string;
   initialOfficial?: boolean;
 }) {
-  const { user, loading: authLoading } = useAuth();
+  const { user, isAdmin, loading: authLoading } = useAuth();
   const remembered = sessionSolutions.get(questionId) ?? null;
   const seed: AiSolutionItem | null = remembered
     ? remembered
@@ -109,6 +110,10 @@ export function AiSolution({
   const [feedback, setFeedback] = useState<{ outcome: SolutionVoteOutcome | "error"; verdict: Verdict } | null>(null);
   const [removed, setRemoved] = useState(false);
   const [tally, setTally] = useState<{ correct: number; wrong: number } | null>(null);
+  /** Owner-only: send this solution back for a formatting pass. */
+  const [rewriting, setRewriting] = useState(false);
+  const [note, setNote] = useState("");
+  const [rewriteMessage, setRewriteMessage] = useState<string | null>(null);
   const alive = useRef(true);
 
   const run = useCallback(async () => {
@@ -183,6 +188,38 @@ export function AiSolution({
       alive.current = false;
     };
   }, [run, attempt]);
+
+  /**
+   * The owner reading a solution and asking for better typesetting, from the
+   * question itself — the same call the admin bank offers, so "improve
+   * formatting" is wherever the solution is, not only on one page.
+   */
+  const reformat = useCallback(async () => {
+    if (rewriting) return;
+    setRewriting(true);
+    setRewriteMessage(null);
+    try {
+      const result = await rewriteWrittenSolution(questionId, note);
+      setItem((current) => {
+        if (!current) return current;
+        const next: AiSolutionItem = {
+          ...current,
+          status: "cached",
+          solution_latex: result.row.solution,
+          signature: undefined,
+          confirmed: result.row.status === "ai_confirmed",
+        };
+        sessionSolutions.set(questionId, next);
+        return next;
+      });
+      setNote("");
+      setRewriteMessage(result.note);
+    } catch (error) {
+      setRewriteMessage(error instanceof Error ? error.message : "Could not rewrite this solution.");
+    } finally {
+      setRewriting(false);
+    }
+  }, [note, questionId, rewriting]);
 
   const retry = () => {
     setOpeningForAWhile(false);
@@ -300,6 +337,28 @@ export function AiSolution({
   return (
     <div className="space-y-1.5">
       <MathText text={text} as="div" />
+
+      {isAdmin && stored && !official ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            className="input w-56"
+            placeholder="What should change? (optional)"
+            value={note}
+            disabled={rewriting}
+            onChange={(event) => setNote(event.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={rewriting}
+            title="Ask a provider to re-set this solution: same numbers, same answer, better typesetting"
+            onClick={() => void reformat()}
+          >
+            {rewriting ? <Spinner size={12} /> : <Icon name="sparkles" size={12} />} Improve formatting
+          </button>
+          {rewriteMessage ? <span className="text-[10px] muted">{rewriteMessage}</span> : null}
+        </div>
+      ) : null}
 
       {official ? (
         <p className="flex items-center gap-1 text-[10px] muted">

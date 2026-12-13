@@ -64,6 +64,21 @@ export function splitMath(input: string): MathSegment[] {
  * around it. Ordinary words end the run, which is what keeps prose prose.
  * ------------------------------------------------------------------------- */
 
+/**
+ * A word that may continue a formula the run has already started: `U` after
+ * `\Delta`, `=`, `+10`, `n_{\text{gas}}RT`. Without this, "change \Delta U, which"
+ * wrapped only the command and printed `Δ` followed by a stray `U`.
+ */
+function continuesFormula(word: string): boolean {
+  const core = word.replace(/^[([]+/, "").replace(/[.,;:!?)\]}]+$/, "");
+  if (!core) return false;
+  if (core.length === 1 && /[A-Za-z]/.test(core)) return true;
+  if (/[0-9]/.test(core)) return true;
+  if (/[=<>+\-*/|_^]/.test(core)) return true;
+  if (/\\[A-Za-z]/.test(core)) return true;
+  return false;
+}
+
 /** A word that is part of a formula rather than a sentence. */
 function isFormulaWord(word: string): boolean {
   const core = word.replace(/^[([]+/, "").replace(/[.,;:!?)\]]+$/, "");
@@ -116,6 +131,13 @@ function wrapProseChunk(chunk: string): string {
     }
     const first = index;
     while (index + 1 < words.length && words[index + 1].formula) index += 1;
+    // A command pulls its argument in with it: "\Delta U", "\Delta H = 5".
+    const started = /\\[A-Za-z]|[_^]\{/.test(chunk.slice(words[first].start, words[index].end));
+    if (started) {
+      while (index + 1 < words.length && index - first < 11 && continuesFormula(words[index + 1].text)) {
+        index += 1;
+      }
+    }
     const last = index;
     const group = chunk.slice(words[first].start, words[last].end);
     const hasCommand = /\\[A-Za-z]|[_^]\{/.test(group);
@@ -172,5 +194,36 @@ export function wrapStrayMath(input: string): string {
     last = index + match[0].length;
   }
   if (last < text.length) out += wrapEnvironmentsIn(text.slice(last));
+  return out;
+}
+
+/* ---------------------------------------------------------------------------
+ * Over-escaped LaTeX.
+ *
+ * A model that has been asked for JSON sometimes escapes its answer twice, so
+ * the text that reaches the database contains `\\Delta` where `\Delta` was
+ * meant. KaTeX reads `\\` as a line break, so the student sees
+
+ *   Delta G = Delta H - T Delta S
+ *
+ * on two lines instead of one formula — and it looks like the site, not the
+ * model, is broken. Inside an alignment block `\\` is a legitimate row break, so
+ * those blocks are copied through untouched.
+ * ------------------------------------------------------------------------- */
+
+const ANY_ENVIRONMENT = new RegExp(ENVIRONMENT_BLOCK.source, "g");
+
+export function collapseOverEscaped(input: string): string {
+  const text = input ?? "";
+  if (!text.includes("\\\\")) return text;
+  let out = "";
+  let last = 0;
+  for (const match of text.matchAll(ANY_ENVIRONMENT)) {
+    const index = match.index ?? 0;
+    if (index > last) out += text.slice(last, index).replace(/\\{2,}/g, "\\");
+    out += match[0];
+    last = index + match[0].length;
+  }
+  out += text.slice(last).replace(/\\{2,}/g, "\\");
   return out;
 }

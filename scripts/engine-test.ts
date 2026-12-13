@@ -60,7 +60,7 @@ import {
   suggestChapters,
 } from "../lib/syllabus";
 import { normalizeMarkup } from "../lib/question-markup";
-import { splitMath, wrapStrayMath } from "../lib/math-segments";
+import { collapseOverEscaped, splitMath, wrapStrayMath } from "../lib/math-segments";
 import {
   cleanSolutionText,
   katexProblem,
@@ -1168,9 +1168,48 @@ check(
 );
 check(
   "wrapping never loses a digit",
-  (wrapStrayMath(bareFirstLaw).match(/\\d/g) ?? []).join("") ===
-    (bareFirstLaw.match(/\\d/g) ?? []).join(""),
+  (wrapStrayMath(bareFirstLaw).match(/[0-9]/g) ?? []).join("") ===
+    (bareFirstLaw.match(/[0-9]/g) ?? []).join(""),
 );
+// The variable follows its command: CHE-THM-047 (Groq) wrote "the internal
+// energy change \Delta U, which … change \Delta H by …" and wrapping only the
+// command left a stray "U" outside the maths.
+const deltaRun =
+  "Concept: Bomb calorimetry gives the internal energy change \\Delta U, which is related to the enthalpy change \\Delta H by \\Delta H = \\Delta U + \\Delta n_{\\text{gas}}RT.";
+check(
+  "the variable after a command stays inside the formula",
+  wrapStrayMath(deltaRun).includes("$\\Delta U$"),
+  wrapStrayMath(deltaRun),
+);
+check(
+  "no bare U survives that sentence",
+  !/\$\\Delta\$ U/.test(wrapStrayMath(deltaRun)),
+  wrapStrayMath(deltaRun),
+);
+
+// Some providers escape the JSON twice, so the database holds `\\Delta` — a line
+// break followed by the word "Delta" (CHE-THM-056, Groq).
+check(
+  "a doubly escaped command is collapsed",
+  collapseOverEscaped("$$\\\\Delta G = \\\\Delta H$$") === "$$\\Delta G = \\Delta H$$",
+  collapseOverEscaped("$$\\\\Delta G = \\\\Delta H$$"),
+);
+check(
+  "a real row break inside an alignment block is kept",
+  collapseOverEscaped("$$\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}$$") ===
+    "$$\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}$$",
+  collapseOverEscaped("$$\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}$$"),
+);
+check(
+  "collapsing never changes a digit",
+  (collapseOverEscaped("$$\\\\frac{1}{2} = 0.5$$").match(/[0-9]/g) ?? []).join("") === "1205",
+);
+check(
+  "an over-escaped solution renders after display normalisation",
+  katexProblem(normalizeMarkup("Concept: Gibbs free energy. $$\\\\Delta G = \\\\Delta H - T\\\\Delta S$$")) === null,
+  String(katexProblem(normalizeMarkup("Concept: Gibbs free energy. $$\\\\Delta G = \\\\Delta H - T\\\\Delta S$$"))),
+);
+
 check(
   "the stored text of that solution is cleaned before it is saved",
   splitMath(cleanSolutionText(bareFirstLaw)).every(
