@@ -85,14 +85,16 @@ function weightedSample<T>(
   count: number,
   weightOf: (item: T) => number,
   rand: () => number,
+  onPick?: (item: T) => void,
 ): T[] {
   const pool = [...candidates];
   const out: T[] = [];
   const target = Math.min(count, pool.length);
 
   while (out.length < target) {
-    const weights = pool.map((item) => Math.max(0.0001, weightOf(item)));
+    const weights = pool.map((item) => Math.max(0, weightOf(item)));
     const total = sum(weights);
+    if (total <= 0) break;
     let r = rand() * total;
     let idx = pool.length - 1;
     for (let i = 0; i < pool.length; i++) {
@@ -102,7 +104,9 @@ function weightedSample<T>(
         break;
       }
     }
-    out.push(pool.splice(idx, 1)[0]);
+    const chosen = pool.splice(idx, 1)[0];
+    onPick?.(chosen);
+    out.push(chosen);
   }
   return out;
 }
@@ -114,6 +118,26 @@ function clusterCountsOf(items: PoolQuestion[]): Map<string, number> {
     map.set(key, (map.get(key) ?? 0) + 1);
   }
   return map;
+}
+
+/**
+ * Recent-trend score per chapter: the latest three exam years in scope carry
+ * full weight (1.0), the three years before them carry 0.25, and older years
+ * carry 0.05. That keeps a surge in recent shifts (e.g. Units & Measurements)
+ * proportional even when an older chapter happens to have lots of 2002–2015
+ * rows in the bank.
+ */
+function computeChapterTrend(pool: PoolQuestion[]): { trend: Map<string, number>; recentStart: number } {
+  const trend = new Map<string, number>();
+  if (!pool.length) return { trend, recentStart: 0 };
+  let maxYear = 0;
+  for (const q of pool) if (q.year > maxYear) maxYear = q.year;
+  const recentStart = maxYear - 2;
+  for (const q of pool) {
+    const recency = q.year >= recentStart ? 1 : q.year >= recentStart - 3 ? 0.25 : 0.05;
+    trend.set(q.chapter, (trend.get(q.chapter) ?? 0) + recency);
+  }
+  return { trend, recentStart };
 }
 
 function quotaFor(count: number, targets: Record<Difficulty, number>): Record<Difficulty, number> {
@@ -140,61 +164,135 @@ function quotaFor(count: number, targets: Record<Difficulty, number>): Record<Di
   return q;
 }
 
+export interface SelectQuestionsOptions {
+  chapterAccuracy?: GenerateRequest["chapterAccuracy"];
+  rand?: () => number;
+  /** Full subject pool (MCQ + Numerical combined) so trend shares stay accurate across typed blocks. */
+  trendPool?: PoolQuestion[];
+  /** Total questions drawn for this subject in the paper (e.g. 25 in Sunday mock). */
+  subjectTotal?: number;
+  /** Shared per-chapter counter across MCQ and Numerical blocks of the same subject. */
+  pickedByChapter?: Map<string, number>;
+}
+
 /**
  * Core selection engine. Filters strictly to the chapter allow-list encoded in
- * `pool` (the caller already restricts to selected chapters) and then applies
- * the mode-specific weighting.
+ * `pool` (the caller already restricts to selected chapters), weights chapters by
+ * recent exam trends, and enforces per-chapter caps so a low-weightage chapter
+ * cannot crowd out high-yield chapters inside a single paper.
  */
 export function selectQuestions(
   candidates: PoolQuestion[],
   count: number,
   mode: PaperMode,
-  options: { chapterAccuracy?: GenerateRequest["chapterAccuracy"]; rand?: () => number } = {},
+  options: SelectQuestionsOptions = {},
 ): PoolQuestion[] {
   const rand = options.rand ?? Math.random;
   if (count <= 0 || !candidates.length) return [];
 
+  const trendSource = options.trendPool && options.trendPool.length > 0 ? options.trendPool : candidates;
+  const { trend, recentStart } = computeChapterTrend(trendSource);
+  const chaptersInCandidates = new Set(candidates.map((q) => q.chapter));
+  const chapterSubject = new Map<string, Subject>();
+  for (const q of trendSource) if (!chapterSubject.has(q.chapter)) chapterSubject.set(q.chapter, q.subject);
+
+  const chapterScore = new Map<string, number>();
+  const scoreChapters = options.trendPool && options.trendPool.length > 0 ? new Set(trendSource.map((q) => q.chapter)) : chaptersInCandidates;
+  for (const chapter of scoreChapters) {
+    let score = Math.max(0.05, trend.get(chapter) ?? 0.05);
+    if (mode === "weak" && options.chapterAccuracy) {
+      const subj = chapterSubject.get(chapter) ?? candidates[0].subject;
+      const acc = options.chapterAccuracy[chapterKey(subj, chapter)];
+      if (acc) {
+        score *= 1 + Math.pow((100 - acc.accuracy) / 100, 1.6) * 6;
+        if (acc.attempts === 0) score *= 1.4;
+      }
+    }
+    chapterScore.set(chapter, score);
+  }
+
+  let totalScore = 0;
+  for (const score of chapterScore.values()) totalScore += score;
+  const effectiveTotal = options.subjectTotal ?? count;
+
+  const expectedByChapter = new Map<string, number>();
+  const capByChapter = new Map<string, number>();
+  for (const chapter of chaptersInCandidates) {
+    const score = chapterScore.get(chapter) ?? 0.05;
+    const expected = totalScore > 0 ? effectiveTotal * (score / totalScore) : effectiveTotal / chaptersInCandidates.size;
+    expectedByChapter.set(chapter, expected);
+    const cap =
+      chaptersInCandidates.size <= 1
+        ? effectiveTotal
+        : mode === "weak"
+          ? Math.max(2, Math.ceil(expected * 1.8 + 1))
+          : Math.max(1, Math.ceil(expected + Math.max(0.5, expected * 0.35)));
+    capByChapter.set(chapter, cap);
+  }
+
+  const pickedByChapter = options.pickedByChapter ?? new Map<string, number>();
   const clusters = clusterCountsOf(candidates);
   const yearSessionUse = new Map<string, number>();
   const diffOrder: Difficulty[] =
     mode === "challenge" ? ["Hard", "Moderate", "Easy"] : ["Moderate", "Hard", "Easy"];
 
-  const baseWeight = (q: PoolQuestion): number => {
-    let w = 1;
+  const intraWeight = (q: PoolQuestion): number => {
     const clusterKey = `${q.subject}::${q.concept_cluster || q.chapter}`;
     const freq = clusters.get(clusterKey) ?? 1;
-
+    let w = 1;
     if (mode === "revision") {
-      // Recurring, high-yield concepts: frequency dominates, recency helps.
-      w *= 1 + Math.log2(freq + 1) * 2.2;
-      w *= q.year >= 2019 ? 1.35 : 1;
+      w *= 1 + Math.log2(freq + 1) * 1.6;
+      w *= q.year >= recentStart ? 1.8 : q.year >= recentStart - 3 ? 1.25 : 1;
     } else if (mode === "challenge") {
-      w *= 1 + Math.log2(freq + 1) * 0.6;
-    } else if (mode === "weak") {
-      const acc = options.chapterAccuracy?.[chapterKey(q.subject, q.chapter)];
-      if (acc) {
-        // Lowest accuracy chapters get the largest weight.
-        w *= 1 + Math.pow((100 - acc.accuracy) / 100, 1.6) * 6;
-        if (acc.attempts === 0) w *= 1.4;
-      }
+      w *= 1 + Math.log2(freq + 1) * 0.5;
+      w *= q.year >= recentStart ? 1.2 : 1;
     } else {
-      w *= 1 + Math.log2(freq + 1) * 0.25;
+      w *= 1 + Math.log2(freq + 1) * 0.2;
+      w *= q.year >= recentStart ? 1.7 : q.year >= recentStart - 3 ? 1.2 : 1;
     }
-
-    // Discourage piling up on a single exam shift.
-    const ys = `${q.year}-${q.session}`;
-    const used = yearSessionUse.get(ys) ?? 0;
-    w *= Math.pow(0.3, Math.max(0, used - 1));
     return w;
   };
 
-  const selectFrom = (items: PoolQuestion[], n: number): PoolQuestion[] => {
-    const picked = weightedSample(items, n, baseWeight, rand);
-    for (const q of picked) {
-      const ys = `${q.year}-${q.session}`;
-      yearSessionUse.set(ys, (yearSessionUse.get(ys) ?? 0) + 1);
+  const selectFrom = (items: PoolQuestion[], n: number, respectCap: boolean): PoolQuestion[] => {
+    if (n <= 0 || !items.length) return [];
+    const baseIntraById = new Map<string, number>();
+    const chapterIntraSum = new Map<string, number>();
+    for (const q of items) {
+      const iw = intraWeight(q);
+      baseIntraById.set(q.id, iw);
+      chapterIntraSum.set(q.chapter, (chapterIntraSum.get(q.chapter) ?? 0) + iw);
     }
-    return picked;
+
+    const weightOf = (q: PoolQuestion): number => {
+      const used = pickedByChapter.get(q.chapter) ?? 0;
+      const cap = capByChapter.get(q.chapter) ?? effectiveTotal;
+      if (respectCap && used >= cap) return 0;
+
+      const score = chapterScore.get(q.chapter) ?? 0.05;
+      const expected = expectedByChapter.get(q.chapter) ?? 1;
+      let cw = score;
+      if (used < expected) {
+        const deficit = (expected - used) / Math.max(0.5, expected);
+        cw *= 1 + deficit * 1.2;
+      } else {
+        const over = used - Math.max(1, Math.round(expected)) + 1;
+        cw *= Math.pow(0.15, over);
+      }
+
+      const norm = Math.max(0.0001, chapterIntraSum.get(q.chapter) ?? 1);
+      const iw = baseIntraById.get(q.id) ?? 1;
+      const ys = `${q.year}-${q.session}`;
+      const shiftPenalty = Math.pow(0.3, Math.max(0, (yearSessionUse.get(ys) ?? 0) - 1));
+      return (cw * iw * shiftPenalty) / norm;
+    };
+
+    return weightedSample(items, n, weightOf, rand, (chosen) => {
+      const ys = `${chosen.year}-${chosen.session}`;
+      yearSessionUse.set(ys, (yearSessionUse.get(ys) ?? 0) + 1);
+      pickedByChapter.set(chosen.chapter, (pickedByChapter.get(chosen.chapter) ?? 0) + 1);
+      const iw = baseIntraById.get(chosen.id) ?? 1;
+      chapterIntraSum.set(chosen.chapter, Math.max(0, (chapterIntraSum.get(chosen.chapter) ?? 0) - iw));
+    });
   };
 
   const picked: PoolQuestion[] = [];
@@ -208,7 +306,7 @@ export function selectQuestions(
     if (need <= 0) continue;
     const subset = takeRemaining().filter((q) => q.difficulty === difficulty);
     if (!subset.length) continue;
-    const pickedBatch = selectFrom(subset, Math.min(need, subset.length));
+    const pickedBatch = selectFrom(subset, Math.min(need, subset.length), true);
     pickedBatch.forEach((q) => {
       remaining.delete(q.id);
       picked.push(q);
@@ -217,7 +315,17 @@ export function selectQuestions(
 
   if (picked.length < count) {
     const rest = takeRemaining();
-    const batch = selectFrom(rest, count - picked.length);
+    const batch = selectFrom(rest, count - picked.length, true);
+    batch.forEach((q) => {
+      remaining.delete(q.id);
+      picked.push(q);
+    });
+  }
+
+  // Only relax per-chapter caps if the selected chapters genuinely cannot fill `count` otherwise.
+  if (picked.length < count) {
+    const rest = takeRemaining();
+    const batch = selectFrom(rest, count - picked.length, false);
     batch.forEach((q) => {
       remaining.delete(q.id);
       picked.push(q);
@@ -265,24 +373,35 @@ export function generatePaper(req: GenerateRequest): GeneratedSelection {
 
   for (const subject of req.subjects) {
     const subjectPool = pool.filter((q) => q.subject === subject);
-    const opts = { chapterAccuracy: req.chapterAccuracy, rand };
+    const pickedByChapter = new Map<string, number>();
 
     if (typed) {
+      const mcqPool = subjectPool.filter((q) => q.type === "MCQ");
+      const numPool = subjectPool.filter((q) => q.type === "NUMERICAL");
+      const mcqCount = mcqPerSubject[subject] ?? 0;
+      const numCount = numericalPerSubject[subject] ?? 0;
+      const subjectTotal = Math.min(mcqCount, mcqPool.length) + Math.min(numCount, numPool.length);
+      const opts: SelectQuestionsOptions = {
+        chapterAccuracy: req.chapterAccuracy,
+        rand,
+        trendPool: subjectPool,
+        subjectTotal,
+        pickedByChapter,
+      };
       // Each section keeps its own MCQ block and integer block, the way the
       // real JEE Main paper is laid out.
-      out.push(
-        ...selectQuestions(subjectPool.filter((q) => q.type === "MCQ"), mcqPerSubject[subject] ?? 0, req.mode, opts),
-      );
-      out.push(
-        ...selectQuestions(
-          subjectPool.filter((q) => q.type === "NUMERICAL"),
-          numericalPerSubject[subject] ?? 0,
-          req.mode,
-          opts,
-        ),
-      );
+      out.push(...selectQuestions(mcqPool, mcqCount, req.mode, opts));
+      out.push(...selectQuestions(numPool, numCount, req.mode, opts));
     } else {
-      out.push(...selectQuestions(subjectPool, perSubjectCounts[subject] ?? 0, req.mode, opts));
+      const count = perSubjectCounts[subject] ?? 0;
+      const opts: SelectQuestionsOptions = {
+        chapterAccuracy: req.chapterAccuracy,
+        rand,
+        trendPool: subjectPool,
+        subjectTotal: Math.min(count, subjectPool.length),
+        pickedByChapter,
+      };
+      out.push(...selectQuestions(subjectPool, count, req.mode, opts));
     }
   }
 
@@ -370,18 +489,21 @@ export function buildMockSelection(
   const questions: PoolQuestion[] = [];
   for (const subject of subjects) {
     const subjectPool = scoped.filter((q) => q.subject === subject);
-    const mcqs = selectQuestions(
-      subjectPool.filter((q) => q.type === "MCQ"),
-      MOCK_STRUCTURE.mcqPerSubject,
-      "practice",
-      { rand },
-    );
-    const numerics = selectQuestions(
-      subjectPool.filter((q) => q.type === "NUMERICAL"),
-      MOCK_STRUCTURE.numericalPerSubject,
-      "practice",
-      { rand },
-    );
+    const mcqPool = subjectPool.filter((q) => q.type === "MCQ");
+    const numPool = subjectPool.filter((q) => q.type === "NUMERICAL");
+    const pickedByChapter = new Map<string, number>();
+    const subjectTotal =
+      Math.min(MOCK_STRUCTURE.mcqPerSubject, mcqPool.length) +
+      Math.min(MOCK_STRUCTURE.numericalPerSubject, numPool.length);
+    const opts: SelectQuestionsOptions = {
+      rand,
+      trendPool: subjectPool,
+      subjectTotal,
+      pickedByChapter,
+    };
+
+    const mcqs = selectQuestions(mcqPool, MOCK_STRUCTURE.mcqPerSubject, "practice", opts);
+    const numerics = selectQuestions(numPool, MOCK_STRUCTURE.numericalPerSubject, "practice", opts);
     // NTA order: MCQs then numericals within each subject.
     questions.push(...[...mcqs].sort((a, b) => a.year - b.year), ...[...numerics].sort((a, b) => a.year - b.year));
   }

@@ -1590,6 +1590,83 @@ function realPaper(
 }
 
 {
+  // Recent trends & per-chapter caps: a chapter with 1-2 questions/shift in recent years (even with many old 2005-2015 questions)
+  // must never dominate a 25-question Physics section over a chapter with 5-6 questions/shift.
+  const trendPool: PoolQuestion[] = [];
+  const addChapter = (chapter: string, recentCount: number, oldCount: number) => {
+    for (let i = 0; i < recentCount; i++) {
+      trendPool.push({
+        id: `tr-${chapter}-r-${i}`,
+        subject: "Physics",
+        chapter,
+        type: i % 5 === 0 ? "NUMERICAL" : "MCQ",
+        difficulty: difficulties[i % 3],
+        year: 2024 + (i % 3),
+        session: i % 2 === 0 ? "Session 1" : "Session 2",
+        concept_cluster: `c-${i % 4}`,
+      });
+    }
+    for (let i = 0; i < oldCount; i++) {
+      trendPool.push({
+        id: `tr-${chapter}-o-${i}`,
+        subject: "Physics",
+        chapter,
+        type: i % 5 === 0 ? "NUMERICAL" : "MCQ",
+        difficulty: difficulties[i % 3],
+        year: 2005 + (i % 10),
+        session: i % 2 === 0 ? "Session 1" : "Session 2",
+        concept_cluster: `c-${i % 4}`,
+      });
+    }
+  };
+  // High recent trend: 110 recent (5-6x Motion in a Straight Line), 10 old
+  addChapter("Units & Measurements", 110, 10);
+  // Low recent trend but bloated with old questions: 20 recent, 160 old
+  addChapter("Motion in a Straight Line", 20, 160);
+  // 18 other Physics chapters averaging ~20 recent each
+  for (let c = 0; c < 18; c++) addChapter(`Other-${c}`, 20, 40);
+
+  let maxMotionInMock = 0;
+  let unitsSumMock = 0;
+  let motionSumMock = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const m = buildMockSelection(trendPool, ["Physics"], { allowPartial: false, seed });
+    const units = m.questions.filter((q) => q.chapter === "Units & Measurements").length;
+    const motion = m.questions.filter((q) => q.chapter === "Motion in a Straight Line").length;
+    maxMotionInMock = Math.max(maxMotionInMock, motion);
+    unitsSumMock += units;
+    motionSumMock += motion;
+  }
+  check("Sunday mock never puts 4-5 Motion in a Straight Line questions in a full-syllabus paper", maxMotionInMock <= 2, maxMotionInMock);
+  check("Sunday mock gives high-trend Units & Measurements clearly more questions than Motion", unitsSumMock >= motionSumMock * 3, {
+    unitsAvg: unitsSumMock / 20,
+    motionAvg: motionSumMock / 20,
+  });
+
+  let maxMotionInPaper = 0;
+  let unitsSumPaper = 0;
+  let motionSumPaper = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const p = generatePaper({ pool: trendPool, subjects: ["Physics"], count: 25, mode: "practice", seed });
+    const units = p.questions.filter((q) => q.chapter === "Units & Measurements").length;
+    const motion = p.questions.filter((q) => q.chapter === "Motion in a Straight Line").length;
+    maxMotionInPaper = Math.max(maxMotionInPaper, motion);
+    unitsSumPaper += units;
+    motionSumPaper += motion;
+  }
+  check("Paper generator never puts 4-5 Motion in a Straight Line questions in a full-syllabus paper", maxMotionInPaper <= 2, maxMotionInPaper);
+  check("Paper generator gives high-trend Units & Measurements clearly more questions than Motion", unitsSumPaper >= motionSumPaper * 3, {
+    unitsAvg: unitsSumPaper / 20,
+    motionAvg: motionSumPaper / 20,
+  });
+
+  // Single-chapter selection must still deliver all 25 questions without cap interference.
+  const onlyMotion = trendPool.filter((q) => q.chapter === "Motion in a Straight Line");
+  const singleChapterPaper = generatePaper({ pool: onlyMotion, subjects: ["Physics"], count: 25, mode: "practice", seed: 9 });
+  check("Single-chapter 25-question paper still delivers all 25", singleChapterPaper.delivered === 25, singleChapterPaper.delivered);
+}
+
+{
   let refused = false;
   let notTooSmall = false;
   try {
