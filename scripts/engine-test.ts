@@ -39,7 +39,7 @@ import {
   yearRangeLabel,
   yearsLabel,
 } from "../lib/years";
-import { summarizeAttempt, answerMatches, marksFor, chapterSeries } from "../lib/scoring";
+import { summarizeAttempt, answerMatches, evaluateQuestion, isBonusAnswer, marksFor, chapterSeries } from "../lib/scoring";
 import { makeQuestionId } from "../lib/question-id";
 import { normalizeDifficulty, normalizeQuestionType, readDifficulty, readQuestionDifficulty } from "../lib/question-type";
 import { readFileSync } from "node:fs";
@@ -159,6 +159,31 @@ const mcqCount = questions.length - numCount;
 check("pre-2025 numerical has no negative", wrongPre.total_marks === -mcqCount, { got: wrongPre.total_marks, expected: -mcqCount });
 check("unattempted scores zero", summarizeAttempt(questions, {}, "2025_2026", false).total_marks === 0);
 check("partial max marks recalcs", summarizeAttempt(questions.slice(0, 5), {}, "2025_2026", true).max_marks === 20);
+
+// --- bonus (withdrawn) questions ---
+// 28 rows in the bank carry the literal key "Bonus". Comparing a student's "C"
+// against that word marked a correct paper wrong, and the solution checker's
+// letter-stripping read "BONUS" as an answer of "B".
+check("the word Bonus is recognised as a withdrawal", isBonusAnswer("Bonus") && isBonusAnswer(" BONUS "));
+check("dropped/all spellings too", isBonusAnswer("dropped") && isBonusAnswer("All"));
+check("a real letter is not a bonus", !isBonusAnswer("B") && !isBonusAnswer("A"));
+check("an empty key is not a bonus", !isBonusAnswer("") && !isBonusAnswer(null));
+
+const bonusQuestion: Question = { ...questions[0], id: "bonus-1", type: "MCQ", correct_answer: "Bonus" };
+const bonusAnswered = evaluateQuestion(bonusQuestion, "C", "2025_2026");
+check("a bonus question gives full marks to any answer", bonusAnswered.marks_awarded === 4, bonusAnswered.marks_awarded);
+check("and never marks the student wrong", bonusAnswered.status === "correct", bonusAnswered.status);
+check("and is flagged as bonus for the card", bonusAnswered.bonus === true);
+const bonusBlank = evaluateQuestion(bonusQuestion, null, "2025_2026");
+check("an untouched bonus question still scores full marks", bonusBlank.marks_awarded === 4, bonusBlank.marks_awarded);
+check("a dropped question is not 'unattempted' with zero", bonusBlank.status === "correct", bonusBlank.status);
+
+const normalQuestion: Question = { ...questions[0], id: "normal-1", type: "MCQ", correct_answer: "B" };
+check("an ordinary question is unaffected", evaluateQuestion(normalQuestion, "A", "2025_2026").marks_awarded === -1);
+check("an ordinary question is not flagged bonus", evaluateQuestion(normalQuestion, "B", "2025_2026").bonus === undefined);
+
+const bonusSummary = summarizeAttempt([bonusQuestion, questions[1]], { [bonusQuestion.id]: "D" }, "2025_2026", false);
+check("a bonus question counts in the total marks", bonusSummary.total_marks >= 3, bonusSummary.total_marks);
 
 // --- answers ---
 check("numerical tolerance", answerMatches("42.0", "42") && answerMatches("3.14", "3.140000000"));

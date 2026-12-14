@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { rewriteSolutionFormatting, type SourceQuestion } from "@/lib/solution-writer";
 import type { WrittenSolution } from "../route";
 import type { QuestionType } from "@/lib/types";
+import { isBonusAnswer } from "@/lib/scoring";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -89,11 +90,14 @@ export async function POST(request: Request) {
   // Confirmed only when the numbers survived and the answer still matches the
   // key; otherwise the row goes back to unverified so it is not shown as checked.
   const letter = (value: string) => value.replace(/[^A-Da-d]/g, "").toUpperCase().slice(0, 1);
+  // A withdrawn question has no key to agree with, so the digits are the only
+  // thing a reformat can break — which is still checked.
   const agrees =
     !rewrite.digitsChanged &&
-    (question.type === "MCQ"
-      ? letter(rewrite.finalAnswer) === letter(question.correct_answer)
-      : rewrite.finalAnswer.trim() === question.correct_answer.trim());
+    (isBonusAnswer(question.correct_answer) ||
+      (question.type === "MCQ"
+        ? letter(rewrite.finalAnswer) === letter(question.correct_answer)
+        : rewrite.finalAnswer.trim() === question.correct_answer.trim()));
   const status = agrees ? "ai_confirmed" : "ai_unverified";
 
   const writtenAt = new Date().toISOString();

@@ -12,6 +12,7 @@ import {
   type SolutionVoteOutcome,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
+import { isBonusAnswer } from "@/lib/scoring";
 
 type Phase = "idle" | "writing" | "ready" | "withheld" | "unreachable";
 type Verdict = "correct" | "wrong";
@@ -300,9 +301,15 @@ export function AiSolution({
     return (
       <div className="space-y-1">
         <p className="text-xs muted">{item?.note || "A worked solution is not available for this question."}</p>
-        <p className="text-xs muted">
-          Official answer: <strong style={{ color: "var(--success)" }}>{officialAnswer}</strong>
-        </p>
+        {isBonusAnswer(officialAnswer) ? (
+          <p className="text-xs muted">
+            This question was withdrawn by the paper — full marks went to everyone, so no answer here can be marked wrong.
+          </p>
+        ) : (
+          <p className="text-xs muted">
+            Official answer: <strong style={{ color: "var(--success)" }}>{officialAnswer}</strong>
+          </p>
+        )}
       </div>
     );
   }
@@ -367,7 +374,12 @@ export function AiSolution({
       ) : (
         <>
           <p className="flex items-center gap-1 text-[10px] muted">
-            {stored && confirmed ? (
+            {isBonusAnswer(officialAnswer) ? (
+              <>
+                <Icon name="info" size={10} /> Bonus question · the working is shown, but there is no answer key to check it
+                against
+              </>
+            ) : stored && confirmed ? (
               <>
                 <Icon name="check" size={10} /> Saved solution · confirmed by a student, checked against the answer key
               </>

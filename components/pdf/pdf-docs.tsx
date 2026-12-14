@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import type { PaperSolution } from "@/lib/paper-solutions";
 import type { Question } from "@/lib/types";
 import { MathText } from "../math-text";
+import { isBonusAnswer } from "@/lib/scoring";
 import { paperSections, sectionRangeLabel, SUBJECT_ACCENT, type PaperSection } from "@/lib/sections";
 import { PrintWatermark } from "@/components/watermark";
 
@@ -153,7 +154,13 @@ function QuestionBlock({
       {withAnswer && (
         <div className="pdf-answer">
           <strong>Answer:</strong>{" "}
-          {question.type === "MCQ" ? <strong>{question.correct_answer}</strong> : <MathText text={question.correct_answer} />}
+          {isBonusAnswer(question.correct_answer) ? (
+            <strong>Bonus (awarded to every candidate)</strong>
+          ) : question.type === "MCQ" ? (
+            <strong>{question.correct_answer}</strong>
+          ) : (
+            <MathText text={question.correct_answer} />
+          )}
         </div>
       )}
 
@@ -271,14 +278,15 @@ export function PaperPdfDocs({
                 {section.items.map((q, i) => (
                   <div key={q.id} className="pdf-key-cell">
                     <span className="pdf-muted">Q{section.firstNumber + i}</span>
-                    <strong>{q.correct_answer}</strong>
+                    <strong>{isBonusAnswer(q.correct_answer) ? "Bonus" : q.correct_answer}</strong>
                   </div>
                 ))}
               </div>
             </div>
           ))}
           <div className="pdf-endnote">
-            Numerical answers are the official values; follow NTA rounding instructions when answering.
+            Numerical answers are the official values; follow NTA rounding instructions when answering.{" "}
+            “Bonus” marks a question the paper withdrew — it was awarded to every candidate.
           </div>
         </div>
       </div>
