@@ -1568,6 +1568,28 @@ function realPaper(
 }
 
 {
+  // Multiple complete 75-question papers are ordered strictly by date & shift (Morning before Evening), before incomplete ones.
+  const janMorning = realPaper("jm", 2025, "Session 1", "22 Jan 2025", "Morning");
+  const janEvening = [
+    ...realPaper("je", 2025, "Session 1", "22 Jan 2025", "Evening"),
+    paperRow("je-extra", 2025, "Session 1", "22 Jan 2025", "Evening", "Physics", "MCQ"),
+  ];
+  const aprMorning = realPaper("am", 2026, "Session 2", "6 Apr 2026", "Morning");
+  const partial50 = Array.from({ length: 50 }, (_, i) =>
+    paperRow(`p50-${i}`, 2026, "Session 2", "8 Apr 2026", "Evening", subjects[i % 3], "MCQ"),
+  );
+  const catalogue = summarisePapers([...janEvening, ...partial50, ...janMorning, ...aprMorning]);
+  const ranked = papersBySize(catalogue.papers);
+  check(
+    "complete papers come before incomplete ones even on a newer date, and sort by date then Morning before Evening",
+    ranked.map((p) => `${p.date}|${p.shift}`).join(",") ===
+      "2026-04-06|Morning,2025-01-22|Morning,2025-01-22|Evening,2026-04-08|Evening",
+    ranked.map((p) => `${p.date}|${p.shift}|${p.total}`),
+  );
+  check("fullestPaper picks the first completed paper by date & shift", fullestPaper(catalogue.papers)?.label === "6 Apr 2026 · Morning");
+}
+
+{
   let refused = false;
   let notTooSmall = false;
   try {
