@@ -14,11 +14,11 @@ import {
 import { SUBJECTS, type PaperMode, type Subject } from "./types";
 import {
   REAL_PAPER_YEARS,
-  buildRealMock,
+  buildPaperMock,
   summarisePapers,
   type PaperCatalogue,
+  type PaperMock,
   type PaperRow,
-  type RealMock,
 } from "./exam-paper";
 
 /**
@@ -369,11 +369,12 @@ export async function realPaperCatalogue(useCache = true): Promise<PaperCatalogu
   return summarisePapers(await loadRealPaperRows(useCache));
 }
 
-/** The 75 ids of one real paper, filled from the nearest dates when it is thin. */
-export async function selectForExactPaper(key: string): Promise<RealMock> {
-  const result = buildRealMock(await loadRealPaperRows(), key);
-  if (!result.ids.length) {
-    throw new RangeError("The bank cannot build this paper yet.");
-  }
-  return result;
+/**
+ * The ids of one real paper — that paper's alone.
+ *
+ * Nothing from another date is ever added: a 45/75 paper is a 45-question mock,
+ * and the full 75 is only possible once the bank holds all of it.
+ */
+export async function selectPaperMock(key: string): Promise<PaperMock> {
+  return buildPaperMock(await loadRealPaperRows(), key);
 }

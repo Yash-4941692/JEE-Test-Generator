@@ -2,27 +2,37 @@ import { MOCK_STRUCTURE } from "./generator";
 import { SUBJECTS, type Subject } from "./types";
 
 /**
- * A mock that is a real paper.
+ * A mock that is a real paper — and nothing else.
  *
  * JEE Main 2025 and 2026 were held in January and April, two shifts a day, and
- * every shift is its own paper of 75 questions. The bank records which shift each
- * question came from — but it records it the way the imports happened to write
- * it: `2025-04-08`, `8 Apr`, `8th April 2025`, `02 Apr 2025`, and shifts as
- * "Morning", "Morning Shift" or "Shift 1". Before a paper can be reassembled,
- * those eight ways of writing one date have to become one date.
+ * every shift is its own paper of 75 questions. The bank records which shift
+ * each question came from — but it records it the way the imports happened to
+ * write it: `2025-04-08`, `8 Apr`, `8th April 2025`, `02 Apr 2025`, and shifts
+ * as "Morning", "Morning Shift" or "Shift 1". Before a paper can be offered,
+ * those eight ways of writing one day have to become one day.
  *
- * Two things this file promises:
+ * Three rules, and they are absolute:
  *
- *  - **Only 2025 and 2026.** The owner's rule: nothing older may appear in these
- *    mocks, however thin a date is.
- *  - **Never a wrong paper.** If the bank holds 22 of the 75 questions from a
- *    shift, the mock is not silently presented as that paper: it is built with
- *    those 22 in place and the rest drawn from the nearest dates, and both the
- *    count and the reason travel back with it.
+ *  - **Only 2025 and 2026.** Nothing older is ever drawn, whatever a date holds.
+ *  - **No mixing.** A mock of a shift contains only that shift's questions. If
+ *    the bank holds 45 of the 75, the mock is those 45 questions — never 45 of
+ *    this paper plus 30 from the nearest date.
+ *  - **A paid mock is a real one only once all 75 are held.** Until then the
+ *    paper is offered as the part of it that exists, labelled with its count,
+ *    and only from dates that can fill at least MIN_MOCK_QUESTIONS questions.
  */
 
 /** Years a real-paper mock may draw from. Nothing before 2025. */
 export const REAL_PAPER_YEARS = [2025, 2026] as const;
+
+/**
+ * The smallest paper worth sitting: below this a date is listed but cannot be
+ * started. 25 is also one full subject's worth of a real paper.
+ */
+export const MIN_MOCK_QUESTIONS = 25;
+
+/** A real paper runs 75 questions in 180 minutes — two minutes 24 a question. */
+export const SECONDS_PER_QUESTION = (MOCK_STRUCTURE.durationSec / MOCK_STRUCTURE.questionsTotal) as number;
 
 export type RealShift = "Morning" | "Evening";
 
@@ -135,6 +145,8 @@ export interface PaperSummary {
   missing: number;
   /** True only when every one of the 75 real questions is in the bank. */
   complete: boolean;
+  /** True when the paper holds enough of itself to be worth sitting. */
+  available: boolean;
 }
 
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -154,23 +166,18 @@ function emptyCounts(): Record<Subject, SubjectCount> {
   );
 }
 
-function isComplete(counts: Record<Subject, SubjectCount>): boolean {
-  return SUBJECTS.every(
-    (subject) =>
-      counts[subject].mcq >= MOCK_STRUCTURE.mcqPerSubject &&
-      counts[subject].numerical >= MOCK_STRUCTURE.numericalPerSubject,
-  );
-}
-
 export interface PaperCatalogue {
   papers: PaperSummary[];
-  /** Rows of 2025/26 whose date or shift could not be read; usable as filler only. */
+  /** Rows of 2025/26 whose date or shift could not be read; never used. */
   undated: number;
 }
 
-/** Every real paper the bank can name, newest first, with what is held of it. */
+/** Every real paper the bank can name, with what is held of it. */
 export function summarisePapers(rows: PaperRow[]): PaperCatalogue {
-  const byKey = new Map<string, { row: Pick<PaperRow, "year" | "session" | "exam_date" | "shift">; counts: Record<Subject, SubjectCount> }>();
+  const byKey = new Map<
+    string,
+    { row: Pick<PaperRow, "year" | "session" | "exam_date" | "shift">; counts: Record<Subject, SubjectCount> }
+  >();
   let undated = 0;
 
   for (const row of rows) {
@@ -205,7 +212,8 @@ export function summarisePapers(rows: PaperRow[]): PaperCatalogue {
       counts: entry.counts,
       total,
       missing: Math.max(0, MOCK_STRUCTURE.questionsTotal - total),
-      complete: isComplete(entry.counts),
+      complete: total >= MOCK_STRUCTURE.questionsTotal,
+      available: total >= MIN_MOCK_QUESTIONS,
     });
   }
 
@@ -213,134 +221,82 @@ export function summarisePapers(rows: PaperRow[]): PaperCatalogue {
   return { papers, undated };
 }
 
-/** How far a paper is from the one the student asked for. Smaller is nearer. */
-function proximity(target: PaperSummary, other: PaperSummary): number {
-  if (other.key === target.key) return 0;
-  const sameYear = other.year === target.year;
-  const sameSession = other.session === target.session;
-  if (sameYear && sameSession) return 1;
-  if (sameYear) return 2;
-  if (sameSession) return 3;
-  return 4;
-}
+/** Thrown when a date holds too little of itself to be sat — the route says 400, not 404. */
+export class PaperTooSmallError extends RangeError {}
 
-function daysApart(a: string, b: string): number {
-  const left = Date.parse(`${a}T00:00:00Z`);
-  const right = Date.parse(`${b}T00:00:00Z`);
-  if (Number.isNaN(left) || Number.isNaN(right)) return 0;
-  return Math.abs(left - right) / 86_400_000;
-}
-
-/** Nearest papers first: same session of the same year, then the rest, by date. */
-export function papersByProximity(target: PaperSummary, papers: PaperSummary[]): PaperSummary[] {
+/** The dates the bank holds most of, first — what to offer a student. */
+export function papersBySize(papers: PaperSummary[]): PaperSummary[] {
   return [...papers].sort((a, b) => {
-    const tier = proximity(target, a) - proximity(target, b);
-    if (tier !== 0) return tier;
-    const gap = daysApart(target.date, a.date) - daysApart(target.date, b.date);
-    if (gap !== 0) return gap;
-    if (a.date !== b.date) return a.date.localeCompare(b.date);
+    if (b.total !== a.total) return b.total - a.total;
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
     return a.shift.localeCompare(b.shift);
   });
 }
 
-export interface RealMock {
-  /** The 75 ids, in NTA order: Physics A/B, Chemistry A/B, Mathematics A/B. */
+/** The paper the bank holds most of — the one to point a student at first. */
+export function fullestPaper(papers: PaperSummary[]): PaperSummary | null {
+  return papersBySize(papers).find((paper) => paper.available) ?? null;
+}
+
+export interface PaperMock {
+  /** Only questions from this paper, in NTA order: Physics A/B, Chemistry A/B, Mathematics A/B. */
   ids: string[];
   total: number;
-  /** How many of them really are from the paper the student picked. */
-  fromTarget: number;
-  /** True only when the whole paper was in the bank. */
-  exact: boolean;
+  /** True only when the whole paper is in the bank. */
+  complete: boolean;
   target: PaperSummary;
-  /** The paper the bank holds the most of — what to suggest when the target is thin. */
-  closest: PaperSummary | null;
+  /** The time the paper is worth: 2 min 24 s a question, as NTA runs it. */
+  durationSec: number;
   note: string;
 }
 
 /**
- * Builds the mock.
+ * Builds the mock from one paper and no other.
  *
- * Slots are filled per subject: 20 MCQs then 5 numericals, each taken from the
- * nearest paper that still has an unused question of that kind. The target paper
- * is always first, so a paper that is 22/75 in the bank puts all 22 in the places
- * they actually occupied on the day, and only the holes are filled.
+ * A question is used once; a question from another date is never used. When the
+ * bank holds all 75, the mock is the paper as it was sat. When it holds fewer,
+ * the mock is those questions alone, and `complete` is false so nothing can
+ * present it as the original paper.
  */
-export function buildRealMock(rows: PaperRow[], targetKey: string): RealMock {
+export function buildPaperMock(rows: PaperRow[], targetKey: string): PaperMock {
   const eligible = rows.filter((row) => REAL_PAPER_YEARS.includes(row.year as (typeof REAL_PAPER_YEARS)[number]));
   const { papers } = summarisePapers(eligible);
   const target = papers.find((paper) => paper.key === targetKey);
   if (!target) {
     throw new RangeError("That paper is not in the bank. Pick one from the list.");
   }
-
-  // Questions by paper, and the ones whose date could not be read kept as a last resort.
-  const byKey = new Map<string, PaperRow[]>();
-  const undated: PaperRow[] = [];
-  for (const row of eligible) {
-    const key = paperKey(row);
-    if (!key) {
-      undated.push(row);
-      continue;
-    }
-    const list = byKey.get(key) ?? [];
-    list.push(row);
-    byKey.set(key, list);
+  if (!target.available) {
+    throw new PaperTooSmallError(
+      `The bank holds only ${target.total} questions from ${target.label}. A date can be sat once it holds at least ${MIN_MOCK_QUESTIONS}.`,
+    );
   }
 
-  const order = papersByProximity(target, papers);
-  const ordered: PaperRow[] = [];
-  for (const paper of order) {
-    const list = byKey.get(paper.key) ?? [];
-    ordered.push(...[...list].sort((a, b) => a.id.localeCompare(b.id)));
-  }
-  ordered.push(...[...undated].sort((a, b) => a.id.localeCompare(b.id)));
+  const own = eligible
+    .filter((row) => paperKey(row) === target.key)
+    .sort((a, b) => a.id.localeCompare(b.id));
 
-  const targetIds = new Set((byKey.get(target.key) ?? []).map((row) => row.id));
-  const used = new Set<string>();
   const ids: string[] = [];
-
-  const take = (subject: Subject, type: string, count: number) => {
-    let taken = 0;
-    for (const row of ordered) {
-      if (taken >= count) break;
-      if (row.subject !== subject || row.type !== type || used.has(row.id)) continue;
-      used.add(row.id);
-      ids.push(row.id);
-      taken += 1;
-    }
-    return taken;
-  };
-
   for (const subject of SUBJECTS) {
-    const mcq = take(subject, "MCQ", MOCK_STRUCTURE.mcqPerSubject);
-    const numerical = take(subject, "NUMERICAL", MOCK_STRUCTURE.numericalPerSubject);
-    // A subject short of numericals still gets its 25: better a 21-question
-    // Section A than a 22-question paper with a hole in it.
-    const shortfall = MOCK_STRUCTURE.mcqPerSubject + MOCK_STRUCTURE.numericalPerSubject - mcq - numerical;
-    if (shortfall > 0) {
-      if (numerical < MOCK_STRUCTURE.numericalPerSubject) take(subject, "MCQ", shortfall);
-      else take(subject, "NUMERICAL", shortfall);
+    for (const type of ["MCQ", "NUMERICAL"] as const) {
+      for (const row of own) {
+        if (row.subject !== subject || row.type !== type) continue;
+        ids.push(row.id);
+      }
     }
   }
 
-  const fromTarget = ids.filter((id) => targetIds.has(id)).length;
   const total = ids.length;
-  const exact = total === MOCK_STRUCTURE.questionsTotal && fromTarget === total;
+  const complete = total >= MOCK_STRUCTURE.questionsTotal;
+  const note = complete
+    ? `Full replica: all ${total} questions of ${target.label}, and nothing from any other date.`
+    : `${total} of the ${MOCK_STRUCTURE.questionsTotal} questions of ${target.label} are in the bank, and this mock is exactly those ${total} — no question from another date is mixed in. ${target.missing} are still missing, so this is not yet the full paper.`;
 
-  // "Closest" means the most complete paper in the bank, which is what a student
-  // asking "what can you actually give me?" needs to hear.
-  const closest =
-    [...papers]
-      .filter((paper) => paper.key !== target.key)
-      .sort((a, b) => b.total - a.total || daysApart(target.date, a.date) - daysApart(target.date, b.date))[0] ?? null;
-
-  const note = exact
-    ? `Exact paper: all ${total} questions from ${target.label}.`
-    : `The bank holds ${fromTarget} of the 75 questions from ${target.label}. The other ${
-        total - fromTarget
-      } come from the nearest 2025–2026 papers, never from an older year.${
-        closest ? ` The most complete paper in the bank is ${closest.label} (${closest.total}/75).` : ""
-      }`;
-
-  return { ids, total, fromTarget, exact, target, closest, note };
+  return {
+    ids,
+    total,
+    complete,
+    target,
+    durationSec: Math.round(total * SECONDS_PER_QUESTION),
+    note,
+  };
 }

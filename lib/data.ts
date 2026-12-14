@@ -377,34 +377,41 @@ export interface RealPaperSummary {
   shift: "Morning" | "Evening";
   /** "8 Apr 2025 · Evening" */
   label: string;
+  /** Per subject, how much of it the bank holds. */
+  counts: Record<Subject, { mcq: number; numerical: number; total: number }>;
   /** How many of the 75 questions are held. */
   total: number;
   missing: number;
+  /** True only when all 75 are held — the full replica is possible. */
   complete: boolean;
+  /** True when the date holds at least `minQuestions`, so it can be sat. */
+  available: boolean;
 }
 
 export interface RealPaperCatalogue {
   years: number[];
+  /** The smallest paper that can be sat (25 questions). */
+  minQuestions: number;
+  /** Ranked by how many questions the bank holds, fullest first. */
   papers: RealPaperSummary[];
-  /** 2025–26 questions whose date or shift could not be read; usable as filler only. */
+  /** 2025–26 questions whose date or shift could not be read; never used. */
   undated: number;
-  /** The paper the bank holds the most of. */
-  mostComplete: RealPaperSummary | null;
+  fullest: RealPaperSummary | null;
 }
 
 export interface RealPaperSelection {
   ids: string[];
   sig: string;
   total: number;
-  /** How many of the 75 really are from the chosen paper. */
-  fromTarget: number;
-  exact: boolean;
+  /** True only when the mock is all 75 questions of the paper. */
+  complete: boolean;
+  /** 2 min 24 s a question, as NTA runs it. */
+  durationSec: number;
   note: string;
   label: string;
-  closest: { label: string; total: number } | null;
 }
 
-/** Which real papers exist — dates, shifts, and what is held of each. */
+/** Which real papers exist — dates, shifts, and what is held of each, fullest first. */
 export async function fetchRealPapers(): Promise<RealPaperCatalogue> {
   const token = await sessionToken();
   const response = await fetch("/api/exam-papers", {
@@ -414,13 +421,14 @@ export async function fetchRealPapers(): Promise<RealPaperCatalogue> {
   if (!response.ok) throw new Error(payload.error ?? "Could not read the paper list.");
   return {
     years: payload.years ?? [],
+    minQuestions: Number(payload.minQuestions ?? 25),
     papers: payload.papers ?? [],
     undated: Number(payload.undated ?? 0),
-    mostComplete: payload.mostComplete ?? null,
+    fullest: payload.fullest ?? null,
   };
 }
 
-/** The 75 ids of one real paper, filled from the nearest dates when it is thin. */
+/** The questions of one real paper — that paper's alone, never mixed with another date. */
 export async function selectRealPaper(key: string): Promise<RealPaperSelection> {
   const token = await sessionToken();
   const response = await fetch("/api/exam-papers", {
@@ -434,15 +442,13 @@ export async function selectRealPaper(key: string): Promise<RealPaperSelection> 
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
   if (!response.ok) throw new Error(payload.error ?? "Could not build that paper.");
   const target = (payload.target ?? {}) as { label?: string };
-  const closest = payload.closest as { label?: string; total?: number } | null | undefined;
   return {
     ids: (payload.ids as string[]) ?? [],
     sig: typeof payload.sig === "string" ? payload.sig : "",
     total: Number(payload.total ?? 0),
-    fromTarget: Number(payload.fromTarget ?? 0),
-    exact: Boolean(payload.exact),
+    complete: Boolean(payload.complete),
+    durationSec: Number(payload.durationSec ?? 0),
     note: typeof payload.note === "string" ? payload.note : "",
     label: String(target.label ?? ""),
-    closest: closest && closest.label ? { label: String(closest.label), total: Number(closest.total ?? 0) } : null,
   };
 }
