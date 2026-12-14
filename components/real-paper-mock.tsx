@@ -3,10 +3,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { fetchQuestionsByIds, fetchRealPapers, selectRealPaper, type RealPaperCatalogue, type RealPaperSummary } from "@/lib/data";
+import {
+  fetchQuestionsByIds,
+  fetchRealPapers,
+  selectRealPaper,
+  type RealPaperCatalogue,
+  type RealPaperSummary,
+} from "@/lib/data";
 import { createMockState } from "@/lib/mock";
 import { MOCK_STRUCTURE } from "@/lib/generator";
-import type { MarkingPattern, MockState } from "@/lib/types";
+import { SUBJECTS, type MarkingPattern, type MockState } from "@/lib/types";
 import { Icon } from "@/components/icons";
 import { Notice, SectionHeader, Spinner } from "@/components/ui";
 
@@ -19,15 +25,21 @@ function sessionLabel(session: string): string {
   return SESSION_LABEL[session] ?? session;
 }
 
+function formatDuration(seconds: number): string {
+  const totalMins = Math.round(seconds / 60);
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hours === 0) return `${mins} min`;
+  if (mins === 0) return `${hours}-hour`;
+  return `${hours} hr ${mins} min`;
+}
+
 /**
- * "Give me the paper from 8 April, evening shift."
+ * Real date-and-shift papers from JEE Main 2025 and 2026 only.
  *
- * Only 2025 and 2026 exist here, and only the two sessions the owner allows.
- * When the bank holds the whole paper the mock is that paper, word for word.
- * When it does not — which, today, is every paper — the mock is still 75
- * questions, still drawn from 2025–26, and the card says exactly how many are
- * really from the date asked for and which paper the bank holds most of. It
- * never calls a reconstruction an exact paper.
+ * Dates are ordered by how many questions the bank holds (most first), and
+ * never mixed across dates. A date becomes launchable once it holds at least
+ * 25 questions, and becomes a full 75-question replica once all 75 are held.
  */
 export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
   const router = useRouter();
@@ -35,8 +47,8 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
 
   const [catalogue, setCatalogue] = useState<RealPaperCatalogue | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [year, setYear] = useState<number | null>(null);
-  const [session, setSession] = useState<string | null>(null);
+  const [year, setYear] = useState<"all" | number>("all");
+  const [session, setSession] = useState<"all" | string>("all");
   const [key, setKey] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,11 +59,9 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
       .then((payload) => {
         if (cancelled) return;
         setCatalogue(payload);
-        const first = payload.papers[0] ?? null;
-        if (first) {
-          setYear(first.year);
-          setSession(first.session);
-          setKey(first.key);
+        const initial = payload.fullest ?? payload.papers[0] ?? null;
+        if (initial) {
+          setKey(initial.key);
         }
       })
       .catch((e: unknown) => {
@@ -68,36 +78,53 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
   }, [catalogue]);
 
   const sessions = useMemo(() => {
-    const list = [...new Set((catalogue?.papers ?? []).filter((p) => p.year === year).map((p) => p.session))];
+    const filtered = (catalogue?.papers ?? []).filter((p) => year === "all" || p.year === year);
+    const list = [...new Set(filtered.map((p) => p.session))];
     return list.sort((a, b) => a.localeCompare(b));
   }, [catalogue, year]);
 
+  // API returns papers already sorted by total descending (most questions first).
   const options = useMemo(
-    () => (catalogue?.papers ?? []).filter((paper) => paper.year === year && paper.session === session),
+    () =>
+      (catalogue?.papers ?? []).filter(
+        (paper) => (year === "all" || paper.year === year) && (session === "all" || paper.session === session),
+      ),
     [catalogue, year, session],
   );
 
   const selected: RealPaperSummary | null = options.find((paper) => paper.key === key) ?? options[0] ?? null;
+  const minQuestions = catalogue?.minQuestions ?? 25;
+  const availableCount = useMemo(
+    () => (catalogue?.papers ?? []).filter((paper) => paper.available).length,
+    [catalogue],
+  );
+  const completeCount = useMemo(
+    () => (catalogue?.papers ?? []).filter((paper) => paper.complete).length,
+    [catalogue],
+  );
 
-  function chooseYear(next: number) {
+  function chooseYear(next: "all" | number) {
     setYear(next);
-    const nextSessions = [...new Set((catalogue?.papers ?? []).filter((p) => p.year === next).map((p) => p.session))].sort(
-      (a, b) => a.localeCompare(b),
-    );
-    const keep = session && nextSessions.includes(session) ? session : (nextSessions[0] ?? null);
-    setSession(keep);
-    const first = (catalogue?.papers ?? []).find((p) => p.year === next && p.session === keep) ?? null;
+    const pool = (catalogue?.papers ?? []).filter((p) => next === "all" || p.year === next);
+    const nextSessions = [...new Set(pool.map((p) => p.session))];
+    const keepSession = session === "all" || nextSessions.includes(session) ? session : "all";
+    setSession(keepSession);
+    const matching = pool.filter((p) => keepSession === "all" || p.session === keepSession);
+    const first = matching.find((p) => p.available) ?? matching[0] ?? null;
     setKey(first?.key ?? null);
   }
 
-  function chooseSession(next: string) {
+  function chooseSession(next: "all" | string) {
     setSession(next);
-    const first = (catalogue?.papers ?? []).find((p) => p.year === year && p.session === next) ?? null;
+    const matching = (catalogue?.papers ?? []).filter(
+      (p) => (year === "all" || p.year === year) && (next === "all" || p.session === next),
+    );
+    const first = matching.find((p) => p.available) ?? matching[0] ?? null;
     setKey(first?.key ?? null);
   }
 
   async function start() {
-    if (!selected) return;
+    if (!selected || !selected.available) return;
     setLaunching(true);
     setError(null);
     try {
@@ -107,16 +134,19 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
         return;
       }
       const full = await fetchQuestionsByIds(built.ids, built.sig);
-      const ordered = built.ids.map((id) => full.find((q) => q.id === id)).filter((q): q is NonNullable<typeof q> => Boolean(q));
-      const isPartial = ordered.length < MOCK_STRUCTURE.questionsTotal;
+      const ordered = built.ids
+        .map((id) => full.find((q) => q.id === id))
+        .filter((q): q is NonNullable<typeof q> => Boolean(q));
+      const isPartial = !built.complete || ordered.length < MOCK_STRUCTURE.questionsTotal;
 
       const state: MockState = createMockState({
-        title: built.exact
-          ? `JEE Main ${selected.label} · exact paper`
-          : `JEE Main ${selected.label} · ${built.fromTarget}/75 real + nearest dates`,
+        title: built.complete
+          ? `JEE Main ${selected.label} · full replica`
+          : `JEE Main ${selected.label} · ${ordered.length}/75 real questions`,
         questions: ordered,
         markingPattern: marking,
         isPartial,
+        durationSec: built.durationSec,
         questionSig: built.sig,
       });
       await store.saveActiveMock(state);
@@ -128,14 +158,15 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
     }
   }
 
-  const mostComplete = catalogue?.mostComplete ?? null;
+  const fullest = catalogue?.fullest ?? null;
   const heldPct = selected ? Math.round((selected.total / MOCK_STRUCTURE.questionsTotal) * 100) : 0;
+  const estimatedDurationSec = selected ? Math.round((selected.total * MOCK_STRUCTURE.durationSec) / MOCK_STRUCTURE.questionsTotal) : 0;
 
   return (
     <section className="card p-5">
       <SectionHeader
-        title="The real paper of a date"
-        subtitle="JEE Main 2025 and 2026, January and April sessions — nothing older is ever pulled in. Pick a date and shift and get its 75 questions."
+        title="Real date & shift papers (2025–2026)"
+        subtitle={`Dates are ranked by how many real questions the bank holds — no mixing across dates. Minimum ${minQuestions} questions to sit a date; 75/75 unlocks the full replica.`}
       />
 
       {loadError && (
@@ -158,10 +189,25 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
 
       {catalogue && catalogue.papers.length > 0 && (
         <>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs muted">
+            <span>
+              <strong>{availableCount}</strong> of {catalogue.papers.length} dates ready (≥ {minQuestions} Q)
+            </span>
+            <span>·</span>
+            <span>
+              <strong>{completeCount}</strong> full 75/75 replica{completeCount === 1 ? "" : "s"}
+            </span>
+          </div>
+
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <label className="block">
               <span className="label">Year</span>
-              <select className="select" value={year ?? ""} onChange={(e) => chooseYear(Number(e.target.value))}>
+              <select
+                className="select"
+                value={year === "all" ? "all" : String(year)}
+                onChange={(e) => chooseYear(e.target.value === "all" ? "all" : Number(e.target.value))}
+              >
+                <option value="all">All (2025–2026)</option>
                 {years.map((option) => (
                   <option key={option} value={option}>
                     {option}
@@ -171,7 +217,12 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
             </label>
             <label className="block">
               <span className="label">Session</span>
-              <select className="select" value={session ?? ""} onChange={(e) => chooseSession(e.target.value)}>
+              <select
+                className="select"
+                value={session}
+                onChange={(e) => chooseSession(e.target.value)}
+              >
+                <option value="all">All sessions</option>
                 {sessions.map((option) => (
                   <option key={option} value={option}>
                     {sessionLabel(option)}
@@ -180,11 +231,12 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
               </select>
             </label>
             <label className="block">
-              <span className="label">Date &amp; shift</span>
+              <span className="label">Date &amp; shift (most questions first)</span>
               <select className="select" value={selected?.key ?? ""} onChange={(e) => setKey(e.target.value)}>
                 {options.map((paper) => (
                   <option key={paper.key} value={paper.key}>
                     {paper.label} — {paper.total}/75
+                    {paper.complete ? " (Full replica)" : !paper.available ? ` (under ${minQuestions})` : ""}
                   </option>
                 ))}
               </select>
@@ -194,11 +246,18 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
           {selected && (
             <div className="mt-4 rounded-xl border px-3.5 py-3" style={{ borderColor: "var(--border)" }}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-semibold">{selected.label}</p>
+                <p className="text-sm font-semibold">
+                  {selected.label} · {sessionLabel(selected.session)}
+                </p>
                 <span className={selected.complete ? "badge badge-success" : "badge badge-warn"}>
-                  {selected.complete ? "Exact paper available" : `${selected.total}/75 in the bank`}
+                  {selected.complete
+                    ? "Full replica · 75/75"
+                    : selected.available
+                      ? `${selected.total}/75 in bank`
+                      : `${selected.total}/75 · needs ${minQuestions}+`}
                 </span>
               </div>
+
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full" style={{ backgroundColor: "var(--surface-2)" }}>
                 <div
                   className="h-full rounded-full"
@@ -208,14 +267,37 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
                   }}
                 />
               </div>
+
+              <div className="mt-2 flex flex-wrap gap-3 text-[11px] muted">
+                {SUBJECTS.map((subject) => (
+                  <span key={subject}>
+                    {subject}: <strong>{selected.counts[subject]?.total ?? 0}</strong>/25
+                  </span>
+                ))}
+              </div>
+
               <p className="mt-2 text-xs muted">
                 {selected.complete
-                  ? `All ${MOCK_STRUCTURE.questionsTotal} questions of this paper are in the bank. This mock will be the paper itself.`
-                  : `${selected.total} of the ${MOCK_STRUCTURE.questionsTotal} questions from this shift are in the bank. The rest of the 75 come from the nearest 2025–26 dates — same session first — and the paper is labelled as a reconstruction, never as the exact paper.`}
+                  ? `All ${MOCK_STRUCTURE.questionsTotal} questions of this shift are in the bank. This launches the full replica of that JEE Main paper, with no questions from any other date.`
+                  : selected.available
+                    ? `${selected.total} of the ${MOCK_STRUCTURE.questionsTotal} questions from this shift are in the bank. This mock uses only those ${selected.total} real questions — no mixing from other dates. Full replica unlocks once all 75 are in the bank (${selected.missing} left).`
+                    : `Only ${selected.total} questions from this shift are in the bank so far. Dates become launchable at ${minQuestions} questions, and full replica unlocks at 75.`}
               </p>
-              {!selected.complete && mostComplete && (
+
+              {!selected.complete && fullest && fullest.key !== selected.key && (
                 <p className="mt-1.5 text-xs muted">
-                  Most complete paper in the bank: <strong>{mostComplete.label}</strong> ({mostComplete.total}/75).
+                  Most complete paper right now: <strong>{fullest.label}</strong> ({fullest.total}/75).{" "}
+                  <button
+                    type="button"
+                    className="underline font-medium"
+                    onClick={() => {
+                      setYear("all");
+                      setSession("all");
+                      setKey(fullest.key);
+                    }}
+                  >
+                    Select it
+                  </button>
                 </p>
               )}
             </div>
@@ -230,24 +312,33 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
           )}
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button className="btn btn-primary" disabled={launching || !selected} onClick={start}>
+            <button
+              className="btn btn-primary"
+              disabled={launching || !selected || !selected.available}
+              onClick={start}
+            >
               {launching ? <Spinner size={15} /> : <Icon name="play" size={15} />}
-              {selected?.complete
-                ? "Start the exact paper"
-                : `Start this date · ${selected?.total ?? 0} real + ${MOCK_STRUCTURE.questionsTotal - (selected?.total ?? 0)} nearest`}
+              {!selected
+                ? "Pick a date"
+                : selected.complete
+                  ? "Start full replica (75 Q)"
+                  : selected.available
+                    ? `Start ${selected.total}-question mock`
+                    : `Needs ${minQuestions}+ questions to start`}
             </button>
-            <span className="text-xs muted">
-              {MOCK_STRUCTURE.questionsTotal} questions · {MOCK_STRUCTURE.durationSec / 3600}-hour timer · ignores your chapter
-              filter (a real paper covers the whole syllabus)
-            </span>
+            {selected && (
+              <span className="text-xs muted">
+                {selected.total} questions · {formatDuration(estimatedDurationSec)} timer · no mixing from other dates
+              </span>
+            )}
           </div>
         </>
       )}
 
       {catalogue && catalogue.undated > 0 && (
         <p className="mt-3 text-[11px] muted">
-          {catalogue.undated} question{catalogue.undated === 1 ? "" : "s"} from these years carry no readable date, so they can
-          only be used to fill a paper — never to name one.
+          {catalogue.undated} question{catalogue.undated === 1 ? "" : "s"} from 2025–2026 carry no readable date or shift
+          and are excluded from real-paper mocks.
         </p>
       )}
     </section>
