@@ -172,6 +172,13 @@ export interface PaperCatalogue {
   undated: number;
 }
 
+const SHIFT_ORDER: Record<RealShift, number> = { Morning: 0, Evening: 1 };
+
+function compareByDateAndShift(a: Pick<PaperSummary, "date" | "shift">, b: Pick<PaperSummary, "date" | "shift">): number {
+  if (a.date !== b.date) return b.date.localeCompare(a.date);
+  return SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift];
+}
+
 /** Every real paper the bank can name, with what is held of it. */
 export function summarisePapers(rows: PaperRow[]): PaperCatalogue {
   const byKey = new Map<
@@ -217,19 +224,24 @@ export function summarisePapers(rows: PaperRow[]): PaperCatalogue {
     });
   }
 
-  papers.sort((a, b) => (a.date === b.date ? a.shift.localeCompare(b.shift) : b.date.localeCompare(a.date)));
+  papers.sort(compareByDateAndShift);
   return { papers, undated };
 }
 
 /** Thrown when a date holds too little of itself to be sat — the route says 400, not 404. */
 export class PaperTooSmallError extends RangeError {}
 
-/** The dates the bank holds most of, first — what to offer a student. */
+/**
+ * Full 75-question replicas come first, ordered by date and shift (newest date
+ * first, Morning before Evening). Incomplete dates follow, ordered by how many
+ * questions the bank holds (most first), then by date and shift.
+ */
 export function papersBySize(papers: PaperSummary[]): PaperSummary[] {
   return [...papers].sort((a, b) => {
+    if (a.complete !== b.complete) return a.complete ? -1 : 1;
+    if (a.complete && b.complete) return compareByDateAndShift(a, b);
     if (b.total !== a.total) return b.total - a.total;
-    if (a.date !== b.date) return b.date.localeCompare(a.date);
-    return a.shift.localeCompare(b.shift);
+    return compareByDateAndShift(a, b);
   });
 }
 

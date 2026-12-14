@@ -158,6 +158,9 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
     }
   }
 
+  const completeOptions = useMemo(() => options.filter((paper) => paper.complete), [options]);
+  const partialOptions = useMemo(() => options.filter((paper) => !paper.complete), [options]);
+
   const fullest = catalogue?.fullest ?? null;
   const heldPct = selected ? Math.round((selected.total / MOCK_STRUCTURE.questionsTotal) * 100) : 0;
   const estimatedDurationSec = selected ? Math.round((selected.total * MOCK_STRUCTURE.durationSec) / MOCK_STRUCTURE.questionsTotal) : 0;
@@ -166,7 +169,7 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
     <section className="card p-5">
       <SectionHeader
         title="Real date & shift papers (2025–2026)"
-        subtitle={`Dates are ranked by how many real questions the bank holds — no mixing across dates. Minimum ${minQuestions} questions to sit a date; 75/75 unlocks the full replica.`}
+        subtitle={`Full 75/75 replicas are ordered by date & shift; incomplete dates follow by most questions first — no mixing across dates. Minimum ${minQuestions} questions to sit a date.`}
       />
 
       {loadError && (
@@ -231,14 +234,38 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
               </select>
             </label>
             <label className="block">
-              <span className="label">Date &amp; shift (most questions first)</span>
+              <span className="label">
+                {completeCount > 0 ? "Date & shift (replicas by date & shift)" : "Date & shift (most questions first)"}
+              </span>
               <select className="select" value={selected?.key ?? ""} onChange={(e) => setKey(e.target.value)}>
-                {options.map((paper) => (
-                  <option key={paper.key} value={paper.key}>
-                    {paper.label} — {paper.total}/75
-                    {paper.complete ? " (Full replica)" : !paper.available ? ` (under ${minQuestions})` : ""}
-                  </option>
-                ))}
+                {completeOptions.length > 0 ? (
+                  <>
+                    <optgroup label="Full 75/75 replicas (by date & shift)">
+                      {completeOptions.map((paper) => (
+                        <option key={paper.key} value={paper.key}>
+                          {paper.label} — {paper.total}/75 (Full replica)
+                        </option>
+                      ))}
+                    </optgroup>
+                    {partialOptions.length > 0 && (
+                      <optgroup label="Incomplete dates (most questions first)">
+                        {partialOptions.map((paper) => (
+                          <option key={paper.key} value={paper.key}>
+                            {paper.label} — {paper.total}/75
+                            {!paper.available ? ` (under ${minQuestions})` : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </>
+                ) : (
+                  options.map((paper) => (
+                    <option key={paper.key} value={paper.key}>
+                      {paper.label} — {paper.total}/75
+                      {!paper.available ? ` (under ${minQuestions})` : ""}
+                    </option>
+                  ))
+                )}
               </select>
             </label>
           </div>
