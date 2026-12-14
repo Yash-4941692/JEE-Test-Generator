@@ -161,25 +161,56 @@ export default function CreditsPage() {
 
         <section className="mt-10">
           <h2 className="text-xl font-bold tracking-tight">With thanks</h2>
-          <p className="mt-1 text-sm muted">Two third parties do real work inside this app.</p>
+          <p className="mt-1 text-sm muted">Four third parties do real work inside this app.</p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <Thanks
               icon="sparkles"
               name="Google Gemini"
-              role="AI department — the AI solutions engine"
+              role="AI solutions engine — worked solutions"
               href="https://deepmind.google/models/gemini/"
               hrefLabel="Google Gemini"
             >
               <p>
-                Gemini writes the worked solution a student reads when they ask &ldquo;how&rdquo; on a question. It
-                receives the statement, the options and the printed answer, and returns a step-by-step solution in
-                LaTeX. It is the first model asked, not the only one: when Google rate-limits or overloads it, the
-                same prompt goes to a second provider (Groq, Cerebras, OpenRouter… whichever keys the owner added),
-                under the same output contract.
+                Gemini writes step-by-step worked solutions in LaTeX when a student asks &ldquo;how&rdquo; on a
+                question, taking the statement, the options and the printed answer key and returning a full derivation.
               </p>
               <p className="mt-2">
                 What any model writes is never trusted blindly — a solution is shown only after it is verified against
                 the printed answer key. The writing is the model&rsquo;s; the standard it has to clear is the paper&rsquo;s.
+              </p>
+            </Thanks>
+            <Thanks
+              icon="sparkles"
+              name="Groq"
+              role="Fast AI inference — worked solutions"
+              href="https://groq.com/"
+              hrefLabel="groq.com"
+            >
+              <p>
+                Groq powers high-speed inference for open-weight reasoning models (such as GPT-OSS) under the same
+                LaTeX solution contract, writing step-by-step derivations and serving as the lead provider in the
+                worked-solutions chain.
+              </p>
+              <p className="mt-2">
+                Just like every other model in the chain, every derivation Groq returns must pass the answer-key and
+                KaTeX checks before a student ever sees it.
+              </p>
+            </Thanks>
+            <Thanks
+              icon="sparkles"
+              name="OpenRouter"
+              role="AI model gateway — fallback worked solutions"
+              href="https://openrouter.ai/"
+              hrefLabel="openrouter.ai"
+            >
+              <p>
+                OpenRouter provides unified gateway access to curated free models when primary providers hit rate
+                limits or daily quotas, keeping the &ldquo;how&rdquo; button working without locking the app to a
+                single vendor.
+              </p>
+              <p className="mt-2">
+                Every response routed through OpenRouter follows the same schema, LaTeX quality gate, and printed
+                answer-key verification as the rest of the chain.
               </p>
             </Thanks>
             <Thanks
@@ -232,8 +263,8 @@ export default function CreditsPage() {
           <p>
             <strong style={{ color: "var(--fg)" }}>Not affiliated.</strong> This is an independent study tool built by
             one student. It is not affiliated with, endorsed by, or connected to the National Testing Agency, JEE
-            Main, Examside, Google, or Arena.ai. All names and marks belong to their owners and are used only to
-            describe what a thing is.
+            Main, Examside, Google, Groq, OpenRouter, or Arena.ai. All names and marks belong to their owners and are
+            used only to describe what a thing is.
           </p>
         </section>
       </main>
