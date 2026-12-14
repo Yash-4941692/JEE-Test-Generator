@@ -10,6 +10,13 @@ import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections
 import { questionIdsSignatureValid, signQuestionIds } from "../lib/question-signature";
 import { allowRequest, limitKey } from "../lib/rate-limit";
 import { drawPreferringFresh } from "../lib/pool-select";
+import {
+  buildRealMock,
+  normaliseShift,
+  parseExamDate,
+  summarisePapers,
+  type PaperRow,
+} from "../lib/exam-paper";
 import { describeSchema, validateAgainstSchema } from "../lib/ai/schema";
 import { providerConfigs } from "../lib/ai/config";
 import { classifyFailure, isDailyQuota, orderProviders } from "../lib/ai/index";
@@ -1400,6 +1407,169 @@ check("another caller is unaffected", allowRequest("another-key", 2, 60_000));
   const b = limitKey(shared, "user-b");
   check("one IP, two signed-in readers, two buckets", a !== b && a === "user:user-a", `${a} / ${b}`);
   check("a guest falls back to the address", limitKey(shared, null) === "ip:203.0.113.9", limitKey(shared, null));
+}
+
+
+// --- the real paper of a date ---------------------------------------------
+// `exam_date` is not a date: the bank holds `2025-04-08`, `8 Apr`, `02 Apr 2025`
+// and `8th April 2025` for the same morning. Nothing may be dated by string
+// comparison, and nothing older than 2025 may ever be pulled in.
+{
+  const same: Array<[string, number | null, string | null]> = [
+    ["2025-04-08", 2025, "2025-04-08"],
+    ["8 Apr 2025", 2025, "2025-04-08"],
+    ["08 Apr 2025", 2025, "2025-04-08"],
+    ["8th April 2025", 2025, "2025-04-08"],
+    ["8 Apr", 2025, "2025-04-08"],
+    ["22nd January 2026", 2026, "2026-01-22"],
+    ["22 Jan", 2026, "2026-01-22"],
+    ["2 Apr", 2025, "2025-04-02"],
+  ];
+  for (const [raw, year, expected] of same) {
+    check(`"${raw}" parses to ${expected}`, parseExamDate(raw, year) === expected, parseExamDate(raw, year));
+  }
+  check("no date is not a date", parseExamDate("", 2025) === null);
+  check("prose is not a date", parseExamDate("Session 1", 2025) === null);
+  check("31 February is refused", parseExamDate("31 Feb 2025", 2025) === null);
+  check("a year-less date needs a year to settle it", parseExamDate("8 Apr", null) === null);
+
+  check("Morning", normaliseShift("Morning") === "Morning");
+  check("Morning Shift", normaliseShift("Morning Shift") === "Morning");
+  check("Shift 1", normaliseShift("Shift 1") === "Morning");
+  check("Evening", normaliseShift("Evening") === "Evening");
+  check("Evening Shift", normaliseShift("Evening Shift") === "Evening");
+  check("Shift 2", normaliseShift("Shift 2") === "Evening");
+  check("an empty shift is not a guess", normaliseShift("") === null);
+}
+
+function paperRow(
+  id: string,
+  year: number,
+  session: string,
+  exam_date: string,
+  shift: string,
+  subject: string,
+  type: "MCQ" | "NUMERICAL",
+): PaperRow {
+  return { id, year, session, exam_date, shift, subject, type };
+}
+
+/** A real paper: 20 MCQ + 5 numerical in each subject. */
+function realPaper(
+  prefix: string,
+  year: number,
+  session: string,
+  exam_date: string,
+  shift: string,
+): PaperRow[] {
+  const rows: PaperRow[] = [];
+  for (const subject of subjects) {
+    for (let i = 0; i < 20; i += 1) rows.push(paperRow(`${prefix}-${subject}-M${i}`, year, session, exam_date, shift, subject, "MCQ"));
+    for (let i = 0; i < 5; i += 1) rows.push(paperRow(`${prefix}-${subject}-N${i}`, year, session, exam_date, shift, subject, "NUMERICAL"));
+  }
+  return rows;
+}
+
+{
+  // Eight spellings, one paper.
+  const spellings = ["2025-04-08", "8 Apr 2025", "08 Apr 2025", "8th April 2025", "8 Apr"];
+  const rows: PaperRow[] = spellings.flatMap((date, index) => [
+    paperRow(`s${index}-p`, 2025, "Session 2", date, index % 2 ? "Morning Shift" : "Morning", "Physics", "MCQ"),
+    paperRow(`s${index}-c`, 2025, "Session 2", date, index % 2 ? "Shift 1" : "Shift 1", "Chemistry", "MCQ"),
+  ]);
+  const catalogue = summarisePapers(rows);
+  check("one date written five ways is one paper", catalogue.papers.length === 1, catalogue.papers.length);
+  check("both shifts keep their own paper", summarisePapers([...rows, ...rows.map((r, i) => ({ ...r, id: `${r.id}-e`, shift: "Evening" }))]).papers.length === 2);
+  check("the paper's label is readable", catalogue.papers[0]?.label === "8 Apr 2025 · Morning", catalogue.papers[0]?.label);
+  check("a half-held paper is not complete", catalogue.papers[0]?.complete === false);
+  check("missing counts the gap to 75", catalogue.papers[0]?.missing === 65, catalogue.papers[0]?.missing);
+  check("2024 rows never become a paper", summarisePapers([paperRow("old", 2024, "Session 1", "24 Jan 2024", "Morning", "Physics", "MCQ")]).papers.length === 0);
+  check("a 2025 row without a readable date is filler, not a paper", summarisePapers([paperRow("x", 2025, "Session 1", "some day", "Morning", "Physics", "MCQ")]).undated === 1);
+}
+
+{
+  // A paper the bank holds whole comes back whole.
+  const rows = realPaper("whole", 2025, "Session 2", "8 Apr 2025", "Evening Shift");
+  const catalogue = summarisePapers(rows);
+  check("a whole paper is complete", catalogue.papers[0]?.complete === true);
+  const built = buildRealMock(rows, catalogue.papers[0].key);
+  check("the exact paper is 75 questions", built.total === 75, built.total);
+  check("the exact paper is marked exact", built.exact === true);
+  check("every question of the exact paper came from it", built.fromTarget === 75, built.fromTarget);
+  check("the exact paper says so", built.note.startsWith("Exact paper"), built.note);
+  check("no question is used twice", new Set(built.ids).size === built.ids.length);
+  const perSubject = subjects.map((subject) => built.ids.filter((id) => id.startsWith(`whole-${subject}-`)).length);
+  check("the exact paper keeps 25 per subject", perSubject.every((n) => n === 25), perSubject);
+  check(
+    "every subject keeps 20 MCQ then 5 numerical",
+    subjects.every(
+      (subject) =>
+        built.ids.filter((id) => id.startsWith(`whole-${subject}-M`)).length === 20 &&
+        built.ids.filter((id) => id.startsWith(`whole-${subject}-N`)).length === 5,
+    ),
+  );
+}
+
+{
+  // A paper the bank holds 5 of is still 75 questions, and says what it is.
+  const target = [
+    ...subjects.map((subject) => paperRow(`thin-${subject}`, 2025, "Session 2", "8 Apr 2025", "Morning", subject, "MCQ")),
+    paperRow("thin-p2", 2025, "Session 2", "8th April 2025", "Morning Shift", "Physics", "MCQ"),
+    paperRow("thin-p3", 2025, "Session 2", "08 Apr 2025", "Shift 1", "Physics", "NUMERICAL"),
+  ];
+  const near = realPaper("near", 2025, "Session 2", "7 Apr 2025", "Morning");
+  const otherSession = realPaper("jan", 2025, "Session 1", "29 Jan 2025", "Morning");
+  const otherYear = realPaper("y26", 2026, "Session 2", "6 Apr 2026", "Morning");
+  // An older, well-populated date that must never be touched.
+  const older = realPaper("y24", 2024, "Session 2", "8 Apr 2024", "Morning");
+
+  const rows = [...target, ...near, ...otherSession, ...otherYear, ...older];
+  const catalogue = summarisePapers(rows);
+  const targetKey = catalogue.papers.find((paper) => paper.date === "2025-04-08" && paper.shift === "Morning" && paper.year === 2025)?.key;
+  check("the thin paper exists in the catalogue", Boolean(targetKey), targetKey);
+  const built = buildRealMock(rows, targetKey as string);
+  check("a thin paper is still filled to 75", built.total === 75, built.total);
+  check("a filled paper is never called exact", built.exact === false);
+  check("the 5 real questions are kept", built.fromTarget === 5, built.fromTarget);
+  check("the pairing comes from the nearest date", built.ids.includes("near-Chemistry-M0"), built.ids.slice(0, 5));
+  check("nothing from 2024 is used to fill a paper", built.ids.every((id) => !id.startsWith("y24-")));
+  check("the note counts the real questions", built.note.includes("5 of the 75"), built.note);
+  check("the note names the target", built.note.includes("8 Apr 2025 · Morning"), built.note);
+  check("the closest paper is the most complete one", built.closest?.total === 75, built.closest?.total);
+}
+
+{
+  // A subject short of numericals still gives 25 questions, not a hole.
+  const target = [
+    ...subjects.flatMap((subject) => [
+      ...Array.from({ length: 20 }, (_, i) => paperRow(`m-${subject}-${i}`, 2025, "Session 1", "22 Jan 2025", "Morning", subject, "MCQ")),
+      paperRow(`n-${subject}-0`, 2025, "Session 1", "22 Jan 2025", "Morning", subject, "NUMERICAL"),
+    ]),
+    ...subjects.flatMap((subject) =>
+      Array.from({ length: 20 }, (_, i) => paperRow(`f-${subject}-${i}`, 2026, "Session 1", "21 Jan 2026", "Evening", subject, "MCQ")),
+    ),
+  ];
+  const catalogue = summarisePapers(target);
+  const key = catalogue.papers.find((paper) => paper.date === "2025-01-22")?.key as string;
+  const built = buildRealMock(target, key);
+  check("a numerical shortage is filled with MCQs, not left as a hole", built.total === 75, built.total);
+  check(
+    "every subject still has 25 questions",
+    subjects.every(
+      (subject) => built.ids.filter((id) => id.includes(`-${subject}-`)).length === 25,
+    ),
+    subjects.map((subject) => built.ids.filter((id) => id.includes(`-${subject}-`)).length),
+  );
+}
+
+{
+  let refused = false;
+  try {
+    buildRealMock(realPaper("x", 2025, "Session 1", "22 Jan 2025", "Morning"), "2025|Session 1|2024-01-01|Morning");
+  } catch (error) {
+    refused = error instanceof RangeError;
+  }
+  check("a paper that is not in the bank is refused", refused);
 }
 
 

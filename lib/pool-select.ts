@@ -12,6 +12,14 @@ import {
   type PoolQuestion,
 } from "./generator";
 import { SUBJECTS, type PaperMode, type Subject } from "./types";
+import {
+  REAL_PAPER_YEARS,
+  buildRealMock,
+  summarisePapers,
+  type PaperCatalogue,
+  type PaperRow,
+  type RealMock,
+} from "./exam-paper";
 
 /**
  * Choosing the questions for a paper — on the server, and only the ones chosen.
@@ -294,3 +302,78 @@ export async function selectForMock(request: SelectRequest): Promise<MockSelectR
  * table, never from the questions themselves.
  */
 export { mockAvailabilityFromCounts };
+
+/**
+ * Real papers.
+ *
+ * The catalogue and the mock both come from one read of every 2025–2026 row's
+ * date, shift and slot. The bank is small enough (a few thousand rows) that a
+ * warm instance can hold the dates for five minutes; the statements themselves
+ * are dropped the moment they have been checked.
+ */
+const REAL_PAPER_CACHE_MS = 5 * 60_000;
+let realPaperCache: { at: number; rows: PaperRow[] } | null = null;
+
+interface RealPaperSourceRow {
+  id: string;
+  year: number;
+  session: string | null;
+  exam_date: string | null;
+  shift: string | null;
+  subject: string | null;
+  type: string | null;
+  statement_latex: string | null;
+}
+
+export async function loadRealPaperRows(useCache = true): Promise<PaperRow[]> {
+  if (useCache && realPaperCache && Date.now() - realPaperCache.at < REAL_PAPER_CACHE_MS) {
+    return realPaperCache.rows;
+  }
+
+  const supabase = client();
+  const rows: PaperRow[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("questions")
+      .select("id,year,session,exam_date,shift,subject,type,statement_latex")
+      .in("year", [...REAL_PAPER_YEARS])
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    const page = (data ?? []) as RealPaperSourceRow[];
+    for (const row of page) {
+      // Same gate as the chapter draw: a paper never contains a question whose
+      // statement does not render, and the counts shown to the student use the
+      // same filter, so "22 of 75" means 22 usable questions.
+      if (!row.id || !row.subject || !row.type) continue;
+      if (assessStatement(row.statement_latex).length > 0) continue;
+      rows.push({
+        id: row.id,
+        year: Number(row.year),
+        session: String(row.session ?? ""),
+        exam_date: row.exam_date,
+        shift: row.shift,
+        subject: row.subject,
+        type: row.type,
+      });
+    }
+    if (page.length < PAGE) break;
+  }
+
+  realPaperCache = { at: Date.now(), rows };
+  return rows;
+}
+
+/** Which 2025–2026 papers exist, and how much of each the bank holds. */
+export async function realPaperCatalogue(useCache = true): Promise<PaperCatalogue> {
+  return summarisePapers(await loadRealPaperRows(useCache));
+}
+
+/** The 75 ids of one real paper, filled from the nearest dates when it is thin. */
+export async function selectForExactPaper(key: string): Promise<RealMock> {
+  const result = buildRealMock(await loadRealPaperRows(), key);
+  if (!result.ids.length) {
+    throw new RangeError("The bank cannot build this paper yet.");
+  }
+  return result;
+}

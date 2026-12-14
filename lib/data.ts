@@ -366,3 +366,83 @@ export async function adminSearchQuestions(opts: AdminSearchOptions): Promise<{ 
     total: count ?? 0,
   };
 }
+
+/** One real 2025–2026 paper, as the bank sees it. */
+export interface RealPaperSummary {
+  key: string;
+  year: number;
+  session: string;
+  /** ISO date, e.g. 2025-04-08. */
+  date: string;
+  shift: "Morning" | "Evening";
+  /** "8 Apr 2025 · Evening" */
+  label: string;
+  /** How many of the 75 questions are held. */
+  total: number;
+  missing: number;
+  complete: boolean;
+}
+
+export interface RealPaperCatalogue {
+  years: number[];
+  papers: RealPaperSummary[];
+  /** 2025–26 questions whose date or shift could not be read; usable as filler only. */
+  undated: number;
+  /** The paper the bank holds the most of. */
+  mostComplete: RealPaperSummary | null;
+}
+
+export interface RealPaperSelection {
+  ids: string[];
+  sig: string;
+  total: number;
+  /** How many of the 75 really are from the chosen paper. */
+  fromTarget: number;
+  exact: boolean;
+  note: string;
+  label: string;
+  closest: { label: string; total: number } | null;
+}
+
+/** Which real papers exist — dates, shifts, and what is held of each. */
+export async function fetchRealPapers(): Promise<RealPaperCatalogue> {
+  const token = await sessionToken();
+  const response = await fetch("/api/exam-papers", {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  const payload = (await response.json().catch(() => ({}))) as RealPaperCatalogue & { error?: string };
+  if (!response.ok) throw new Error(payload.error ?? "Could not read the paper list.");
+  return {
+    years: payload.years ?? [],
+    papers: payload.papers ?? [],
+    undated: Number(payload.undated ?? 0),
+    mostComplete: payload.mostComplete ?? null,
+  };
+}
+
+/** The 75 ids of one real paper, filled from the nearest dates when it is thin. */
+export async function selectRealPaper(key: string): Promise<RealPaperSelection> {
+  const token = await sessionToken();
+  const response = await fetch("/api/exam-papers", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ key }),
+  });
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
+  if (!response.ok) throw new Error(payload.error ?? "Could not build that paper.");
+  const target = (payload.target ?? {}) as { label?: string };
+  const closest = payload.closest as { label?: string; total?: number } | null | undefined;
+  return {
+    ids: (payload.ids as string[]) ?? [],
+    sig: typeof payload.sig === "string" ? payload.sig : "",
+    total: Number(payload.total ?? 0),
+    fromTarget: Number(payload.fromTarget ?? 0),
+    exact: Boolean(payload.exact),
+    note: typeof payload.note === "string" ? payload.note : "",
+    label: String(target.label ?? ""),
+    closest: closest && closest.label ? { label: String(closest.label), total: Number(closest.total ?? 0) } : null,
+  };
+}

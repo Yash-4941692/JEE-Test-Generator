@@ -16,6 +16,7 @@ import { formatDate, formatDuration, nextSunday, relativeTime } from "@/lib/util
 import { Icon } from "@/components/icons";
 import { ConfirmModal, EmptyState, Notice, Progress, SectionHeader, Spinner, SubjectDot } from "@/components/ui";
 import { cn } from "@/lib/utils";
+import { RealPaperMock } from "@/components/real-paper-mock";
 
 export default function MockPage() {
   const router = useRouter();
@@ -325,6 +326,8 @@ export default function MockPage() {
           action={<Link href="/chapters" className="btn btn-primary btn-sm">Choose chapters</Link>}
         />
       )}
+
+      <RealPaperMock marking={marking} />
 
       <ConfirmModal
         open={confirmPartial}
