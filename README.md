@@ -473,11 +473,12 @@ Bucket `question-diagrams`: public read, 5 MB limit, `image/webp|png|jpeg`; inse
 
 ### Credits (`/credits`)
 
-A public page naming **Yash** as creator (planning, coding, UI, front-end and back-end design, database, auth,
-deployment, question-bank curation) and **Arena Agent** as co-creator, plus the third parties that do real
-work inside the app: **Google Gemini**, **Groq**, and **OpenRouter** for the AI worked solutions, and **Examside**
-for a few diagrams that were missing from the source PDFs (educational, non-commercial, fair use, with attribution
-and removal on request).
+A public page naming **Yash** as creator, architect & lead developer (product vision, full-stack code, UI/UX,
+database & RLS, Google OAuth & cloud sync, deployment, 2002–2026 PYQ curation, NTA CBT & real-date mock engines,
+A4 PDF pipeline, AI orchestration, and admin tools) and **AI Agent** as co-creator, plus the third parties that do
+real work inside the app (**Google Gemini**, **Groq**, and **OpenRouter** for the AI worked solutions, and
+**Examside** for a few diagrams that were missing from the source PDFs — educational, non-commercial, fair use, with
+attribution and removal on request) and the open-source stack & infrastructure powering it.
 It is linked from the landing footer and the app sidebar.
 
 ### Admin

@@ -99,6 +99,36 @@ function Thanks({
   );
 }
 
+function StackItem({
+  icon,
+  name,
+  role,
+  detail,
+}: {
+  icon: IconName;
+  name: string;
+  role: string;
+  detail: string;
+}) {
+  return (
+    <div className="card flex items-start gap-3 p-4">
+      <span
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-lg"
+        style={{ backgroundColor: "var(--surface-2)", color: "var(--primary)" }}
+      >
+        <Icon name={icon} size={15} />
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm font-semibold leading-tight">{name}</p>
+        <p className="text-[11px] font-medium" style={{ color: "var(--primary)" }}>
+          {role}
+        </p>
+        <p className="mt-1 text-xs leading-relaxed muted">{detail}</p>
+      </div>
+    </div>
+  );
+}
+
 export default function CreditsPage() {
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 py-8 sm:px-6 sm:py-12">
@@ -122,41 +152,54 @@ export default function CreditsPage() {
         </p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">Credits</h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed muted">
-          Who built this, who helped, and exactly what the third-party material in it rests on. Nothing on this page
-          is a formality: a study tool that borrows — a diagram, a model, an idea — should say so, plainly and in one
-          place.
+          Who built this, who helped, and exactly what the third-party material and open-source tools in it rest on.
+          Nothing on this page is a formality: a study tool that borrows — a diagram, a model, an idea — should say
+          so, plainly and in one place.
         </p>
 
-        <section className="mt-8 grid gap-4 sm:grid-cols-2">
-          <Person
-            name="Yash"
-            role="Creator"
-            tone="primary"
-            initials="Y"
-            lines={[
-              "Planning & product decisions",
-              "Coding — front end and back end",
-              "UI & interaction design",
-              "Database schema & access rules",
-              "Auth, storage, deployment & operations",
-              "Question-bank curation & answer-key checks",
-            ]}
-            note="Every feature request in this project started as a sentence from him. The architecture, the paper generator, the mock engine, the print pipeline and the admin panel are his work and his judgement."
-          />
-          <Person
-            name="Arena Agent"
-            role="Co-creator"
-            tone="accent"
-            initials="A"
-            lines={[
-              "Coding alongside the creator",
-              "UI & component design",
-              "Debate, review & debugging",
-              "Tests, docs & refactors",
-              "Reading the bank back to him honestly",
-            ]}
-            note="An AI agent working in Arena.ai's Agent Mode. It writes code, argues about design, and is the reason this project has a render-test suite — but the decisions, the taste and the standard are the creator's."
-          />
+        <section className="mt-8 grid gap-4 lg:grid-cols-5">
+          <div className="lg:col-span-3">
+            <Person
+              name="Yash"
+              role="Creator, Architect & Lead Developer"
+              tone="primary"
+              initials="Y"
+              lines={[
+                "Product vision, roadmap & every feature direction",
+                "Full-stack engineering (front end, APIs & engines)",
+                "UI/UX design, typography & light/dark themes",
+                "Database schema, Postgres queries & RLS rules",
+                "Google OAuth, guest mode & cloud sync",
+                "Production deployment, secrets & operations",
+                "2002–2026 JEE Main PYQ bank curation & 80-chapter syllabus map",
+                "Answer-key, bonus-question & diagram quality audits",
+                "NTA CBT mock runner, 5-state palette & marking schemes",
+                "2025–2026 real date & shift mock rules (no-mixing policy)",
+                "A4 PDF export pipeline (Paper, Answer Key & Solutions)",
+                "Multi-provider AI solution chain & LaTeX verification",
+                "Admin publishing, triage & solution-health console",
+                "Student analytics, feedback flow & privacy standards",
+              ]}
+              note="Every feature, constraint, and quality standard in this project started with him. From curating authentic JEE Main papers and refusing synthetic filler questions, to designing the CBT mock rules, A4 exports, database security, and multi-provider AI verification — the architecture, product judgement, and final call on every detail are his."
+            />
+          </div>
+          <div className="lg:col-span-2">
+            <Person
+              name="AI Agent"
+              role="Co-creator"
+              tone="accent"
+              initials="AI"
+              lines={[
+                "Coding alongside the creator",
+                "UI & component implementation",
+                "Debate, code review & debugging",
+                "Automated engine & render tests",
+                "Documentation & refactoring",
+                "Auditing bank counts & edge cases",
+              ]}
+              note="An AI coding agent working under the creator's direction. It writes code, challenges assumptions, and maintains the automated test suite — while the product direction, taste, and final decisions belong to the creator."
+            />
+          </div>
         </section>
 
         <section className="mt-10">
@@ -233,6 +276,51 @@ export default function CreditsPage() {
           </div>
         </section>
 
+        <section className="mt-10">
+          <h2 className="text-xl font-bold tracking-tight">Open-source stack &amp; infrastructure</h2>
+          <p className="mt-1 text-sm muted">
+            The libraries and platforms that hold the question bank, math typesetting, charts, and live site together.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <StackItem
+              icon="layers"
+              name="Next.js & React"
+              role="App framework & UI runtime"
+              detail="App Router pages, server API routes, and client interactivity across the generator and CBT runner."
+            />
+            <StackItem
+              icon="file"
+              name="KaTeX"
+              role="Mathematics & chemistry typesetting"
+              detail="Renders every question statement, option, and step-by-step derivation cleanly on screen and in A4 PDFs."
+            />
+            <StackItem
+              icon="chart"
+              name="Chart.js"
+              role="Performance & accuracy graphs"
+              detail="Powers score progression, subject comparisons, and mock-by-mock trend charts."
+            />
+            <StackItem
+              icon="database"
+              name="Supabase"
+              role="Postgres database, auth & storage"
+              detail="Stores the PYQ bank, chapter coverage, user progress, mock attempts, and question diagrams behind RLS."
+            />
+            <StackItem
+              icon="cloud"
+              name="Vercel"
+              role="Hosting & serverless deployment"
+              detail="Builds and serves the production app and API endpoints globally."
+            />
+            <StackItem
+              icon="check"
+              name="TypeScript & Tailwind CSS"
+              role="Type safety & styling system"
+              detail="Keeps the paper engine, scoring logic, and responsive light/dark interface consistent."
+            />
+          </div>
+        </section>
+
         <section className="mt-10 grid gap-4 sm:grid-cols-2">
           <div className="card p-5">
             <h2 className="flex items-center gap-2 text-sm font-semibold">
@@ -263,8 +351,8 @@ export default function CreditsPage() {
           <p>
             <strong style={{ color: "var(--fg)" }}>Not affiliated.</strong> This is an independent study tool built by
             one student. It is not affiliated with, endorsed by, or connected to the National Testing Agency, JEE
-            Main, Examside, Google, Groq, OpenRouter, or Arena.ai. All names and marks belong to their owners and are
-            used only to describe what a thing is.
+            Main, Examside, Google, Groq, or OpenRouter. All names and marks belong to their owners and are used only
+            to describe what a thing is.
           </p>
         </section>
       </main>
