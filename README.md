@@ -142,6 +142,25 @@ The two failure notes that show up in that table mean different things:
   the printed answer key, but wrote KaTeX the renderer rejects. The solution is
   withheld rather than shown broken, and retried later with the repair prompt.
 
+### Bonus (withdrawn) questions
+
+Some papers withdraw a question and award its marks to everyone; the imported key
+says `Bonus` (28 rows in this bank). Every place that compares an answer has to
+know that, because the obvious behaviours are all wrong for one:
+
+- **Scoring.** A student's "C" is not compared with the word "Bonus". The result
+  is full marks to every candidate, attempted or not, flagged `bonus: true`, so
+  the card reads *Bonus* instead of *Correct* or *Incorrect*.
+- **The solution.** There is no key to agree with, so the writer is not asked to
+  match one — it is told the question was withdrawn, told to show the working and
+  which option it supports, and told to end by saying the marks went to all. The
+  render gate still applies: a formula KaTeX refuses is still withheld.
+- **The card and the PDF.** "Answer: Bonus (awarded to every candidate)" in the
+  key, a `Bonus` badge on the question, and the same wording on the admin bank.
+
+`isBonusAnswer()` in `lib/scoring.ts` is the single test — `Bonus`, `Dropped`,
+`All`, `—` — so nothing else has to guess.
+
 ### Re-setting a solution the owner has read
 
 A model can put correct LaTeX in the middle of a sentence without the `$` that

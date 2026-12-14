@@ -20,6 +20,22 @@ export function marksFor(
   return status === "correct" ? m.numericalCorrect : m.numericalWrong;
 }
 
+/**
+ * A bonus question is one the paper withdrew: NTA awarded its marks to every
+ * candidate, so there is no correct option to mark against. The answer key
+ * literally says "Bonus" in the imported data (28 questions in this bank).
+ *
+ * Everything downstream has to know that, because the obvious behaviours are all
+ * wrong for one: comparing a student's "C" against the word "Bonus" marks it
+ * wrong, and the letter-stripping in the solution checker reads "BONUS" as an
+ * answer of "B", so a model that answered B was "verified" against nothing.
+ */
+export function isBonusAnswer(correct: string | null | undefined): boolean {
+  const value = normalizeAnswer(correct);
+  if (!value) return false;
+  return /^(BONUS|BONUSQUESTION|DROPPED|DROPPEDQUESTION|ALL|ALLCORRECT|ANY|\*|—|-+)$/.test(value);
+}
+
 export function normalizeAnswer(value: string | null | undefined): string {
   if (value === null || value === undefined) return "";
   return String(value).trim().toUpperCase().replace(/\s+/g, "");
@@ -46,8 +62,12 @@ export function evaluateQuestion(
   pattern: MarkingPattern,
 ): QuestionResult {
   const answered = selected !== null && selected !== undefined && String(selected).trim() !== "";
-  const correct = answered && answerMatches(selected, question.correct_answer);
-  const status: QuestionResult["status"] = !answered ? "unattempted" : correct ? "correct" : "incorrect";
+  // A withdrawn question cannot be answered wrongly: the paper gave everyone the
+  // marks, so the result is a credit whatever the student clicked — including
+  // nothing, which is what NTA does for a dropped question.
+  const bonus = isBonusAnswer(question.correct_answer);
+  const correct = bonus || (answered && answerMatches(selected, question.correct_answer));
+  const status: QuestionResult["status"] = bonus ? "correct" : !answered ? "unattempted" : correct ? "correct" : "incorrect";
 
   return {
     question_id: question.id,
@@ -62,6 +82,7 @@ export function evaluateQuestion(
     marks_awarded: status === "unattempted" ? 0 : marksFor(question.type, pattern, status as "correct" | "incorrect"),
     year: question.year,
     session: question.session,
+    ...(bonus ? { bonus: true } : {}),
   };
 }
 

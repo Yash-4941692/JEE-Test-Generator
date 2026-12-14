@@ -96,6 +96,8 @@ export interface QuestionResult {
   marks_awarded: number;
   year: number;
   session: Session;
+  /** Withdrawn by the paper: the marks went to everyone, so no answer is wrong. */
+  bonus?: boolean;
 }
 
 export interface SubjectScore {

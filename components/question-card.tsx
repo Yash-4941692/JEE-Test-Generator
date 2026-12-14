@@ -5,6 +5,7 @@ import { MathText } from "./math-text";
 import { AiSolution } from "./ai-solution";
 import { Icon } from "./icons";
 import { cn } from "@/lib/utils";
+import { isBonusAnswer } from "@/lib/scoring";
 import type { Question, QuestionResult } from "@/lib/types";
 
 const OPTION_KEYS = ["A", "B", "C", "D"] as const;
@@ -73,6 +74,14 @@ export function QuestionCard({
         <span className="badge">{question.subject}</span>
         <span className="badge">{question.type === "MCQ" ? "MCQ" : "Numerical"}</span>
         <span className={cn("badge", difficultyClass(question.difficulty))}>{question.difficulty}</span>
+        {isBonusAnswer(question.correct_answer) && (
+          <span
+            className="badge badge-warn"
+            title="Withdrawn by the paper: full marks were awarded to every candidate, so no answer is wrong"
+          >
+            <Icon name="info" size={10} /> Bonus
+          </span>
+        )}
         {question.diagram_status === "missing_original" && (
           <span className="badge badge-warn" title="The original diagram could not be recovered from the source PDF">
             <Icon name="alert" size={10} /> Diagram missing
@@ -184,11 +193,16 @@ export function QuestionCard({
               className="mt-2 rounded-lg border p-3 text-sm leading-relaxed"
               style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}
             >
-              {showAnswer && (
-                <p className="mb-1.5 text-xs font-semibold" style={{ color: "var(--success)" }}>
-                  Correct answer: {question.type === "MCQ" ? question.correct_answer : <MathText text={question.correct_answer} />}
-                </p>
-              )}
+              {showAnswer &&
+                (isBonusAnswer(question.correct_answer) ? (
+                  <p className="mb-1.5 text-xs font-semibold" style={{ color: "var(--warn)" }}>
+                    Bonus question — withdrawn by the paper, so full marks went to everyone and no answer is wrong.
+                  </p>
+                ) : (
+                  <p className="mb-1.5 text-xs font-semibold" style={{ color: "var(--success)" }}>
+                    Correct answer: {question.type === "MCQ" ? question.correct_answer : <MathText text={question.correct_answer} />}
+                  </p>
+                ))}
               {question.solution_latex && question.solution_status === "official" ? (
                 <MathText text={question.solution_latex} as="div" />
               ) : (

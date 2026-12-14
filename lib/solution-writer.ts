@@ -1,7 +1,7 @@
 import { Type } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateJson } from "./ai";
-import { answerMatches, normalizeAnswer } from "./scoring";
+import { answerMatches, isBonusAnswer, normalizeAnswer } from "./scoring";
 import { cleanSolutionText, digitSequence, solutionMarkupProblem } from "./solution-latex";
 import { signSolution } from "./solution-signature";
 import type { QuestionType } from "./types";
@@ -87,13 +87,18 @@ function describe(q: SourceQuestion): string {
         .map(([key, value]) => `(${key}) ${value}`)
         .join("\n")
     : "";
+  // A withdrawn question has no answer to match, and saying "the key says Bonus"
+  // invites a model to invent one. Say what the paper actually did instead.
+  const key = isBonusAnswer(q.correct_answer)
+    ? "Official answer key: BONUS — this question was withdrawn, and its marks were awarded to every candidate. There is no correct option to match."
+    : `Official answer key: ${q.correct_answer}`;
   return [
     `Subject: ${q.subject}`,
     `Chapter: ${q.chapter}`,
     `Type: ${q.type === "MCQ" ? "single-correct MCQ with options A-D" : "numerical-value question (no options)"}`,
     `Question:\n${q.statement_latex}`,
     options ? `Options:\n${options}` : "",
-    `Official answer key: ${q.correct_answer}`,
+    key,
   ]
     .filter(Boolean)
     .join("\n");
@@ -103,6 +108,10 @@ function solvePrompt(q: SourceQuestion, previous?: { answer: string; wanted: str
   const correction = previous
     ? `\n\nYOUR PREVIOUS ATTEMPT WAS WRONG. It ended at "${previous.answer}" but the printed answer key says "${previous.wanted}". Re-derive the solution carefully and make sure the arithmetic, signs and units really produce "${previous.wanted}". Do not simply restate the key — show the working that reaches it.`
     : "";
+  const bonus = isBonusAnswer(q.correct_answer)
+    ? `\n\nTHIS IS A BONUS (WITHDRAWN) QUESTION. The paper awarded its marks to every candidate, so no option is the answer. Still write the solution the paper intended: the standard method, the numbers, and which option the working supports. End by saying plainly that the question was withdrawn and awarded to all — do not claim the key names an option.`
+    : "";
+
   return `You are a JEE Main physics/chemistry/mathematics teacher writing the model solution that appears under a solved question.
 
 ${describe(q)}
@@ -112,9 +121,9 @@ Write a complete step-by-step solution:
 2. Substitute the numbers/symbols and simplify, one line at a time. Every display equation on its own $$...$$ line.
 3. Finish with a final line beginning "Therefore" that states the answer exactly as the key does.
 
-"final_answer" must be the bare answer you reached: for an MCQ the single letter A, B, C or D; for a numerical question the number only (no unit, no text). It must equal the official answer key value.
+"final_answer" must be the bare answer you reached: for an MCQ the single letter A, B, C or D; for a numerical question the number only (no unit, no text). ${isBonusAnswer(q.correct_answer) ? 'For this withdrawn question, give the letter your working supports, or BONUS if the question cannot be answered as printed.' : "It must equal the official answer key value."}
 
-${FORMAT_RULES}${correction}
+${FORMAT_RULES}${bonus}${correction}
 
 Return JSON only: {"solution_latex": "...", "final_answer": "..."}.`;
 }
@@ -409,7 +418,10 @@ export async function buildSolution(
     return { id: q.id, status: "unavailable", solution_latex: "", note };
   }
 
-  let verified = answerAgrees(q, draft.finalAnswer);
+  // A withdrawn question has nothing to agree with: the gate is the renderer, not
+  // the key. Everything else still applies, so a broken formula is still withheld.
+  const bonus = isBonusAnswer(q.correct_answer);
+  let verified = bonus || answerAgrees(q, draft.finalAnswer);
   if (!verified) verified = await judgeEquivalence(q, draft.finalAnswer);
 
   // One corrective attempt: tell the model what the printed key says and make it redo the work.

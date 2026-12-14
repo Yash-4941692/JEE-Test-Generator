@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MathText } from "@/components/math-text";
+import { isBonusAnswer } from "@/lib/scoring";
 import { Icon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
 import { fetchWrittenSolutions, rewriteWrittenSolution, type WrittenSolution } from "@/lib/api-client";
@@ -212,7 +213,16 @@ export function WrittenSolutions() {
                     </ul>
                   ) : null}
                   <p className="mb-2 text-xs">
-                    Printed answer: <strong style={{ color: "var(--success)" }}>{row.correct_answer}</strong>
+                    {isBonusAnswer(row.correct_answer) ? (
+                      <>
+                        Answer key: <strong style={{ color: "var(--warn)" }}>Bonus</strong> — the paper withdrew this
+                        question, so there is no answer to check the solution against.
+                      </>
+                    ) : (
+                      <>
+                        Printed answer: <strong style={{ color: "var(--success)" }}>{row.correct_answer}</strong>
+                      </>
+                    )}
                   </p>
                   {row.solution ? (
                     <MathText text={row.solution} as="div" />
