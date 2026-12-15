@@ -657,3 +657,33 @@ export async function fetchSolutionPipeline(): Promise<{
   const result = await runSolutionWorker({ action: "stats" });
   return { stats: result.stats, recent: result.recent ?? [] };
 }
+
+export interface GeminiCondenseResult {
+  processed: number;
+  condensed: number;
+  remaining: number;
+}
+
+export async function fetchGeminiCondenseCount(): Promise<number> {
+  const headers = await authHeader();
+  const res = await fetch("/api/admin/solutions/condense", { headers, cache: "no-store" });
+  const json = (await res.json().catch(() => ({}))) as { remaining?: number; error?: string };
+  if (!res.ok) throw new Error(json.error ?? `Could not check Gemini solutions (${res.status}).`);
+  return Number(json.remaining ?? 0);
+}
+
+export async function runGeminiCondense(batch = 4): Promise<GeminiCondenseResult> {
+  const headers = await authHeader();
+  const res = await fetch("/api/admin/solutions/condense", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ batch }),
+  });
+  const json = (await res.json().catch(() => ({}))) as Partial<GeminiCondenseResult> & { error?: string };
+  if (!res.ok) throw new Error(json.error ?? `Could not shorten Gemini solutions (${res.status}).`);
+  return {
+    processed: Number(json.processed ?? 0),
+    condensed: Number(json.condensed ?? 0),
+    remaining: Number(json.remaining ?? 0),
+  };
+}

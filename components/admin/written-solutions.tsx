@@ -1,11 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MathText } from "@/components/math-text";
 import { isBonusAnswer } from "@/lib/scoring";
 import { Icon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
-import { fetchWrittenSolutions, rewriteWrittenSolution, type WrittenSolution } from "@/lib/api-client";
+import {
+  fetchGeminiCondenseCount,
+  fetchWrittenSolutions,
+  rewriteWrittenSolution,
+  runGeminiCondense,
+  type WrittenSolution,
+} from "@/lib/api-client";
 
 /**
  * The written bank, readable.
@@ -68,6 +74,10 @@ export function WrittenSolutions() {
   const [rewriting, setRewriting] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [messages, setMessages] = useState<Record<string, string>>({});
+  const [verboseGemini, setVerboseGemini] = useState<number | null>(null);
+  const [condensing, setCondensing] = useState(false);
+  const [condenseNote, setCondenseNote] = useState<string | null>(null);
+  const condenseRef = useRef(false);
 
   // Typing should not fire a request per keystroke: the bank is 6,000 rows and
   // every one of those is a database round trip.
@@ -101,7 +111,54 @@ export function WrittenSolutions() {
     void load(0, false);
   }, [load]);
 
+  useEffect(() => {
+    let active = true;
+    void fetchGeminiCondenseCount()
+      .then((count) => {
+        if (active) setVerboseGemini(count);
+      })
+      .catch(() => {
+        /* non-fatal */
+      });
+    return () => {
+      active = false;
+      condenseRef.current = false;
+    };
+  }, []);
+
   const counts = useMemo(() => byModel.reduce((sum, item) => sum + item.count, 0), [byModel]);
+
+  const toggleCondense = useCallback(async () => {
+    if (condenseRef.current) {
+      condenseRef.current = false;
+      setCondensing(false);
+      setCondenseNote("Stopped.");
+      return;
+    }
+    condenseRef.current = true;
+    setCondensing(true);
+    setCondenseNote(null);
+    let totalShortened = 0;
+    try {
+      for (let round = 0; round < 60 && condenseRef.current; round += 1) {
+        const result = await runGeminiCondense(4);
+        totalShortened += result.condensed;
+        setVerboseGemini(result.remaining);
+        setCondenseNote(
+          result.remaining > 0
+            ? `Shortened ${totalShortened} so far · ${result.remaining} left…`
+            : `All done (${totalShortened} shortened).`,
+        );
+        if (result.remaining === 0 || result.processed === 0) break;
+      }
+      await load(0, false);
+    } catch (e) {
+      setCondenseNote(e instanceof Error ? e.message : "Could not shorten Gemini solutions.");
+    } finally {
+      condenseRef.current = false;
+      setCondensing(false);
+    }
+  }, [load]);
 
   const rewrite = useCallback(async (id: string) => {
     setRewriting(id);
@@ -151,6 +208,32 @@ export function WrittenSolutions() {
         rendered by the same maths engine, after it agreed with the printed answer key. “Improve formatting” sends
         one back to a provider to be re-set — same numbers, same answer — when the typesetting is wrong.
       </p>
+
+      {(verboseGemini !== null && verboseGemini > 0) || condenseNote ? (
+        <div
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+          style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}
+        >
+          <div>
+            <span className="font-semibold">
+              {verboseGemini && verboseGemini > 0
+                ? `${verboseGemini} verbose Gemini solution${verboseGemini === 1 ? "" : "s"} can be shortened`
+                : "Existing Gemini solutions are concise"}
+            </span>
+            {condenseNote ? <span className="ml-2 text-[11px] muted">{condenseNote}</span> : null}
+          </div>
+          {verboseGemini && verboseGemini > 0 ? (
+            <button
+              type="button"
+              className={condensing ? "btn btn-danger btn-sm" : "btn btn-secondary btn-sm"}
+              onClick={() => void toggleCondense()}
+            >
+              {condensing ? <Spinner size={13} /> : <Icon name="sparkles" size={13} />}
+              {condensing ? "Stop" : "Shorten Gemini solutions"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {error ? (
         <p className="mt-3 text-xs" style={{ color: "var(--danger)" }}>

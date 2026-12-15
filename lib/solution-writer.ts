@@ -86,6 +86,25 @@ export function needsCondense(text: string, limit = MAX_CONCISE_CHARS): boolean 
   return text.length > limit || hasScratchpadChatter(text);
 }
 
+/**
+ * Stored Gemini solutions can be long OR one unbroken paragraph with zero
+ * line breaks, even around ~950 characters — both read poorly in the app.
+ */
+export function needsStoredCondense(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  return trimmed.length > 900 || !trimmed.includes("\n") || hasScratchpadChatter(trimmed);
+}
+
+export function isCondensedImprovement(original: string, candidate: string): boolean {
+  const trimmed = candidate.trim();
+  if (trimmed.length < 20 || hasScratchpadChatter(trimmed)) return false;
+  return (
+    trimmed.length < original.trim().length ||
+    (!original.includes("\n") && trimmed.includes("\n") && trimmed.length <= 1000)
+  );
+}
+
 const FORMAT_RULES = `OUTPUT FORMAT — the app renders your text with KaTeX, so it must be valid LaTeX and nothing else:
 - Inline maths in single $...$, display maths in $$...$$ on its own line.
 - Every formula, however small, sits INSIDE those delimiters. Writing \\Delta U or U_{XY} in a bare sentence prints the backslash and the braces instead of the symbol — that is the single most common way a solution looks broken. If it has a letter with a subscript, or a Greek name, or an equals sign, delimit it.
@@ -147,6 +166,12 @@ Return JSON only: {"solution_latex": "...", "final_answer": "..."}.`;
 }
 
 function condensePrompt(q: SourceQuestion, draft: string, finalAnswer: string): string {
+  const bonus = isBonusAnswer(q.correct_answer);
+  const keepLine = bonus
+    ? "Keep the same conclusion and note plainly that the question was withdrawn (BONUS)."
+    : `Keep the exact final answer (${finalAnswer}).`;
+  const jsonAnswer = bonus ? "<option letter or BONUS>" : finalAnswer;
+
   return `You are a JEE Main answer-key editor. Condense the draft solution below into a crisp, exam-key derivation (4–8 short lines, roughly 400–900 characters).
 
 ${describe(q)}
@@ -155,14 +180,14 @@ WHAT TO FIX:
 - Cut redundant prose, repeated formulas, restated question text, and any scratchpad thoughts ("Wait", "Let us re-evaluate", "Checking").
 - Keep only the direct, clean path: core formula, key substitutions, simplified result, and final "Therefore" line.
 - Put each step on its own newline (\\n) with display equations $$...$$ on their own lines.
-- Keep the exact final answer (${finalAnswer}).
+- ${keepLine}
 
 DRAFT TO CONDENSE:
 ${draft}
 
 ${FORMAT_RULES}
 
-Return JSON only: {"solution_latex": "...", "final_answer": "${finalAnswer}"}.`;
+Return JSON only: {"solution_latex": "...", "final_answer": "${jsonAnswer}"}.`;
 }
 
 function repairPrompt(q: SourceQuestion, draft: string, problem: string): string {
@@ -397,6 +422,80 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
     model: writer.model,
     digitsChanged: digitSequence(latex) !== digitSequence(draft),
   };
+}
+
+export interface CondensedStoredResult {
+  changed: boolean;
+  latex: string;
+  provider: string;
+  model: string;
+}
+
+/**
+ * Shorten an already-stored verbose solution (for example, earlier Gemini
+ * drafts) into the crisp 4–8 line exam-key style, checking KaTeX rendering and
+ * answer-key agreement before accepting the shortened text.
+ *
+ * Returns `null` when providers fail or verification disagrees so the caller
+ * leaves the row unmarked and can try again later.
+ */
+export async function condenseStoredSolution(q: SourceQuestion): Promise<CondensedStoredResult | null> {
+  const draft = cleanSolutionText(q.solution_latex ?? "");
+  if (!draft || !needsStoredCondense(draft)) {
+    return { changed: false, latex: draft, provider: "", model: "" };
+  }
+
+  const bonus = isBonusAnswer(q.correct_answer);
+  const answerHint = bonus ? "BONUS" : q.correct_answer.trim();
+  const condensed = await generateJson<{ solution_latex: string; final_answer: string }>({
+    prompt: condensePrompt(q, draft, answerHint),
+    schema: SOLUTION_SCHEMA,
+    temperature: 0,
+    topP: 0.85,
+    maxOutputTokens: 4096,
+  });
+
+  let latex = cleanSolutionText(condensed.data?.solution_latex ?? "");
+  let finalAnswer = (condensed.data?.final_answer ?? answerHint).trim();
+  let writer = { provider: condensed.provider, model: condensed.model };
+  if (!latex) return null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const problem = solutionMarkupProblem(latex);
+    if (!problem) break;
+    try {
+      const repaired = await generateJson<{ solution_latex: string; final_answer: string }>({
+        prompt: repairPrompt(q, latex, problem),
+        schema: SOLUTION_SCHEMA,
+        temperature: 0,
+        topP: 0.8,
+        maxOutputTokens: 8192,
+      });
+      const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
+      if (!candidate || digitSequence(candidate) !== digitSequence(latex)) break;
+      latex = candidate;
+      finalAnswer = (repaired.data?.final_answer ?? finalAnswer).trim();
+      writer = { provider: repaired.provider, model: repaired.model };
+    } catch {
+      break;
+    }
+  }
+
+  if (solutionMarkupProblem(latex) || hasScratchpadChatter(latex)) return null;
+
+  const agrees = bonus || answerAgrees(q, finalAnswer) || (await judgeEquivalence(q, finalAnswer));
+  if (!agrees) return null;
+
+  if (!isCondensedImprovement(draft, latex)) {
+    // Only mark as already minimal if the existing draft was not a scratchpad leak
+    // or giant > 1200 char wall; otherwise let a later call retry.
+    if (draft.length <= 1200 && draft.includes("\n") && !hasScratchpadChatter(draft)) {
+      return { changed: false, latex: draft, provider: "", model: "" };
+    }
+    return null;
+  }
+
+  return { changed: true, latex, provider: writer.provider, model: writer.model };
 }
 
 // ---------------------------------------------------------------------------
