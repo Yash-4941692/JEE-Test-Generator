@@ -80,8 +80,10 @@ import {
   solutionMarkupProblem,
 } from "../lib/solution-latex";
 import {
+  hasKeyForcing,
   hasScratchpadChatter,
   isCondensedImprovement,
+  isTaintedSolution,
   needsCondense,
   needsStoredCondense,
 } from "../lib/solution-writer";
@@ -1671,13 +1673,18 @@ function realPaper(
   const singleChapterPaper = generatePaper({ pool: onlyMotion, subjects: ["Physics"], count: 25, mode: "practice", seed: 9 });
   check("Single-chapter 25-question paper still delivers all 25", singleChapterPaper.delivered === 25, singleChapterPaper.delivered);
 
-  // Stored Gemini solution condensing helpers
+  // Stored Gemini solution condensing & key-forcing detection helpers
   const singleParagraph = "We apply Ohm's law $V = IR$ for $I = 2\\,\\mathrm{A}$ and $R = 5\\,\\Omega$. Therefore, $V = 10\\,\\mathrm{V}$.";
   const multiLineShort = "Use Ohm's law:\n$$V = IR = 2 \\times 5 = 10\\,\\mathrm{V}$$\nTherefore, the answer is 10.";
-  check("single-paragraph stored solution needs condensing", needsStoredCondense(singleParagraph));
-  check("short multi-line stored solution does not need condensing", !needsStoredCondense(multiLineShort));
+  const multiLineComplex = Array.from({ length: 12 }, (_, i) => `Step ${i + 1}: compute intermediate expression $x_${i} = ${i * 2} + y$.`).join("\n");
+  const keyForced =
+    "Solving gives $0.5$.\nWait, the official answer key says 2, so using correct values gives 2.\nTherefore, the answer is 2.";
+  check("single-paragraph stored solution needs cleanup", needsStoredCondense(singleParagraph));
+  check("short multi-line stored solution does not need cleanup", !needsStoredCondense(multiLineShort));
+  check("genuinely multi-step <=1500 char multi-line solution is kept untouched", multiLineComplex.length > 500 && !needsStoredCondense(multiLineComplex));
+  check("key-forced solution is flagged as tainted and queued for re-solve", hasKeyForcing(keyForced) && isTaintedSolution(keyForced) && needsStoredCondense(keyForced));
   check("splitting a single-paragraph solution into short lines counts as an improvement", isCondensedImprovement(singleParagraph, multiLineShort));
-  check("refusing scratchpad leakage inside condensed output", !isCondensedImprovement(singleParagraph, "Wait, let us re-evaluate.\n$$V=10$$"));
+  check("refusing scratchpad or key-forced leakage inside condensed output", !isCondensedImprovement(singleParagraph, keyForced));
 }
 
 {

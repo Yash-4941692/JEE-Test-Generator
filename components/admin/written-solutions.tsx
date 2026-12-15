@@ -217,8 +217,8 @@ export function WrittenSolutions() {
           <div>
             <span className="font-semibold">
               {verboseGemini && verboseGemini > 0
-                ? `${verboseGemini} verbose Gemini solution${verboseGemini === 1 ? "" : "s"} can be shortened`
-                : "Existing Gemini solutions are concise"}
+                ? `${verboseGemini} Gemini solution${verboseGemini === 1 ? "" : "s"} need cleanup (unsplit, bloated, or key-forced)`
+                : "Existing Gemini solutions are clean"}
             </span>
             {condenseNote ? <span className="ml-2 text-[11px] muted">{condenseNote}</span> : null}
           </div>
@@ -229,7 +229,7 @@ export function WrittenSolutions() {
               onClick={() => void toggleCondense()}
             >
               {condensing ? <Spinner size={13} /> : <Icon name="sparkles" size={13} />}
-              {condensing ? "Stop" : "Shorten Gemini solutions"}
+              {condensing ? "Stop" : "Clean up Gemini solutions"}
             </button>
           ) : null}
         </div>

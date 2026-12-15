@@ -76,10 +76,21 @@ export const MAX_ATTEMPTS = 2;
 export const MAX_CONCISE_CHARS = 1500;
 
 const SCRATCHPAD_RE =
-  /\b(?:wait,?\s+(?:let us|let's|no,|actually|i\s+need)|let\s+us\s+re-?evaluate|let's\s+re-?evaluate|let\s+us\s+double[- ]?check|wait\s*[—-])\b/i;
+  /\b(?:wait,?\s+(?:let us|let's|no,|actually|i\s+need|using)|let\s+us\s+re-?(?:evaluate|verify|solve|check|add)|let's\s+re-?(?:evaluate|verify|solve|check|add)|let\s+us\s+double[- ]?check|wait\s*[—-])\b/i;
+
+const KEY_FORCING_RE =
+  /\b(?:answer\s+key|key\s+says|official\s+(?:answer\s+)?key|printed\s+key|given\s+answer|using\s+correct\s+values|or\s+similar\s+gives|known\s+derivation|not\s+matching\s+the\s+options|does\s+not\s+match\s+any\s+option|doesn't\s+match\s+any\s+option|closest\s+option|assuming\s+a\s+typo|since\s+the\s+(?:official\s+)?answer\s+is)\b/i;
 
 export function hasScratchpadChatter(text: string): boolean {
   return SCRATCHPAD_RE.test(text);
+}
+
+export function hasKeyForcing(text: string): boolean {
+  return KEY_FORCING_RE.test(text);
+}
+
+export function isTaintedSolution(text: string): boolean {
+  return hasScratchpadChatter(text) || hasKeyForcing(text);
 }
 
 export function needsCondense(text: string, limit = MAX_CONCISE_CHARS): boolean {
@@ -87,21 +98,25 @@ export function needsCondense(text: string, limit = MAX_CONCISE_CHARS): boolean 
 }
 
 /**
- * Stored Gemini solutions can be long OR one unbroken paragraph with zero
- * line breaks, even around ~950 characters — both read poorly in the app.
+ * Stored Gemini solutions need cleanup only when they:
+ * - leak scratchpad chatter or force/cite the answer key (must be re-solved blind),
+ * - are a single unbroken paragraph with zero line breaks, or
+ * - exceed 1500 chars of padded prose.
+ * Clean, multi-line solutions <= 1500 chars are left untouched — big problems
+ * that genuinely need full steps keep them.
  */
 export function needsStoredCondense(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  return trimmed.length > 900 || !trimmed.includes("\n") || hasScratchpadChatter(trimmed);
+  return isTaintedSolution(trimmed) || !trimmed.includes("\n") || trimmed.length > MAX_CONCISE_CHARS;
 }
 
 export function isCondensedImprovement(original: string, candidate: string): boolean {
   const trimmed = candidate.trim();
-  if (trimmed.length < 20 || hasScratchpadChatter(trimmed)) return false;
+  if (trimmed.length < 20 || isTaintedSolution(trimmed)) return false;
   return (
     trimmed.length < original.trim().length ||
-    (!original.includes("\n") && trimmed.includes("\n") && trimmed.length <= 1000)
+    (!original.includes("\n") && trimmed.includes("\n") && trimmed.length <= original.trim().length + 100)
   );
 }
 
@@ -115,18 +130,21 @@ const FORMAT_RULES = `OUTPUT FORMAT — the app renders your text with KaTeX, so
 - Plain sentences outside the $ signs. Units in \\mathrm{...} inside maths.
 - Never mention that you are an AI, never hedge, never ask a question.`;
 
-function describe(q: SourceQuestion): string {
+function describe(q: SourceQuestion, includeKey = false): string {
   const options = q.options_json
     ? Object.entries(q.options_json)
         .filter(([, value]) => value && value.trim())
         .map(([key, value]) => `(${key}) ${value}`)
         .join("\n")
     : "";
-  // A withdrawn question has no answer to match, and saying "the key says Bonus"
-  // invites a model to invent one. Say what the paper actually did instead.
+  // Only reveal the printed key when explicitly requested (retry or bonus):
+  // hiding it on the blind first pass stops a model from faking arithmetic to
+  // force an answer it didn't actually derive.
   const key = isBonusAnswer(q.correct_answer)
     ? "Official answer key: BONUS — this question was withdrawn, and its marks were awarded to every candidate. There is no correct option to match."
-    : `Official answer key: ${q.correct_answer}`;
+    : includeKey
+      ? `Official answer key: ${q.correct_answer}`
+      : "";
   return [
     `Subject: ${q.subject}`,
     `Chapter: ${q.chapter}`,
@@ -141,24 +159,24 @@ function describe(q: SourceQuestion): string {
 
 function solvePrompt(q: SourceQuestion, previous?: { answer: string; wanted: string }): string {
   const correction = previous
-    ? `\n\nYOUR PREVIOUS ATTEMPT WAS WRONG. It ended at "${previous.answer}" but the printed answer key says "${previous.wanted}". Re-derive the solution carefully and make sure the arithmetic, signs and units really produce "${previous.wanted}". Do not simply restate the key — show the working that reaches it.`
+    ? `\n\nYOUR PREVIOUS ATTEMPT WAS WRONG. It ended at "${previous.answer}" but the printed answer key says "${previous.wanted}". Find the error in your physics/maths and re-derive cleanly from the printed question. NEVER cite or mention the answer key, NEVER alter the given numbers, and NEVER force an equation to match "${previous.wanted}". If your honest working still does not reach "${previous.wanted}", return the actual answer you derived.`
     : "";
   const bonus = isBonusAnswer(q.correct_answer)
     ? `\n\nTHIS IS A BONUS (WITHDRAWN) QUESTION. The paper awarded its marks to every candidate, so no option is the answer. Still write the solution the paper intended: the standard method, the numbers, and which option the working supports. End by saying plainly that the question was withdrawn and awarded to all — do not claim the key names an option.`
     : "";
 
-  return `You are a JEE Main physics/chemistry/mathematics teacher writing a crisp answer-key solution.
+  return `You are a JEE Main physics/chemistry/mathematics teacher writing an answer-key solution.
 
-${describe(q)}
+${describe(q, Boolean(previous))}
 
-Write a concise, exam-key step-by-step solution (aim for 4–8 short lines, roughly 400–900 characters — never a long essay or textbook paragraph):
-1. State the concept or formula directly in one short line (no preamble, do not restate the question).
-2. Substitute the given values and simplify in 2–5 compact steps, putting each key display equation $$...$$ on its own newline. Skip narrating routine algebra or arithmetic.
-3. End with one short line beginning "Therefore" that states the answer exactly as the key does.
+Solve the question honestly and match the solution length to the problem:
+1. Keep straightforward questions short and direct (3–6 crisp lines); use more lines only when a multi-step or multi-case derivation genuinely requires them.
+2. State the core concept or formula directly in one short line (do not restate the question), then show each key step on its own newline with display equations $$...$$ on their own lines. Skip narrating routine arithmetic.
+3. End with one short line beginning "Therefore" that states the answer you derived.
 
-Do all scratch work before writing the JSON. Never put false starts, self-checks, or thinking out loud ("Wait", "Let us re-evaluate", "Checking") inside solution_latex.
+Do all scratch work before writing the JSON. Never put false starts, self-checks, thinking out loud ("Wait", "Let us re-evaluate"), or references to an answer key inside solution_latex.
 
-"final_answer" must be the bare answer you reached: for an MCQ the single letter A, B, C or D; for a numerical question the number only (no unit, no text). ${isBonusAnswer(q.correct_answer) ? 'For this withdrawn question, give the letter your working supports, or BONUS if the question cannot be answered as printed.' : "It must equal the official answer key value."}
+"final_answer" must be the bare answer you derived: for an MCQ the single letter A, B, C or D; for a numerical question the number only (no unit, no text). ${isBonusAnswer(q.correct_answer) ? 'For this withdrawn question, give the letter your working supports, or BONUS if the question cannot be answered as printed.' : ""}
 
 ${FORMAT_RULES}${bonus}${correction}
 
@@ -172,17 +190,17 @@ function condensePrompt(q: SourceQuestion, draft: string, finalAnswer: string): 
     : `Keep the exact final answer (${finalAnswer}).`;
   const jsonAnswer = bonus ? "<option letter or BONUS>" : finalAnswer;
 
-  return `You are a JEE Main answer-key editor. Condense the draft solution below into a crisp, exam-key derivation (4–8 short lines, roughly 400–900 characters).
+  return `You are a JEE Main answer-key editor. Clean up and tighten the draft solution below into crisp, line-by-line exam-key form.
 
-${describe(q)}
+${describe(q, false)}
 
 WHAT TO FIX:
-- Cut redundant prose, repeated formulas, restated question text, and any scratchpad thoughts ("Wait", "Let us re-evaluate", "Checking").
-- Keep only the direct, clean path: core formula, key substitutions, simplified result, and final "Therefore" line.
+- Match the length to the problem: keep simple questions very short (3–6 lines), and for genuinely multi-step problems keep every necessary step while cutting filler prose, repeated formulas, and restated question text.
+- Remove any scratchpad thoughts ("Wait", "Let us re-evaluate", "Checking") or key mentions.
 - Put each step on its own newline (\\n) with display equations $$...$$ on their own lines.
 - ${keepLine}
 
-DRAFT TO CONDENSE:
+DRAFT TO CLEAN UP:
 ${draft}
 
 ${FORMAT_RULES}
@@ -280,7 +298,9 @@ async function writeDraft(
   if (!latex) return null;
 
   // If a reasoning model wrote a long wall of text or leaked scratchpad chatter,
-  // tighten it into a crisp 4–8 line exam-key solution before storing.
+  // tighten it into clean exam-key lines before storing (never keep key-forced drafts).
+  if (hasKeyForcing(latex)) return null;
+
   if (needsCondense(latex) && (isBonusAnswer(q.correct_answer) || answerAgrees(q, finalAnswer))) {
     try {
       const condensed = await generateJson<{ solution_latex: string; final_answer: string }>({
@@ -293,7 +313,7 @@ async function writeDraft(
       const candidate = cleanSolutionText(condensed.data?.solution_latex ?? "");
       const candidateAnswer = (condensed.data?.final_answer ?? finalAnswer).trim();
       const answerKept = isBonusAnswer(q.correct_answer) || answerAgrees(q, candidateAnswer);
-      if (candidate && candidate.length < latex.length && !hasScratchpadChatter(candidate) && answerKept) {
+      if (candidate && candidate.length < latex.length && !isTaintedSolution(candidate) && answerKept) {
         latex = candidate;
         finalAnswer = candidateAnswer;
         writer = { provider: condensed.provider, model: condensed.model };
@@ -302,6 +322,8 @@ async function writeDraft(
       /* keep the original draft if condensing fails */
     }
   }
+
+  if (isTaintedSolution(latex)) return null;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const problem = solutionMarkupProblem(latex);
@@ -362,7 +384,7 @@ function reformatPrompt(q: SourceQuestion, draft: string, note: string): string 
     : "The owner read this solution and asked for the formatting to be cleaned up.";
   return `You are a LaTeX proof-reader for a JEE Main answer key. Rewrite the solution below so that it renders perfectly in the app and reads cleanly on a phone, without changing a single number, sign, symbol, step or conclusion.
 
-${describe(q)}
+${describe(q, false)}
 
 ${instruction}
 
@@ -425,27 +447,60 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
 }
 
 export interface CondensedStoredResult {
-  changed: boolean;
+  outcome: "updated" | "kept" | "withhold";
   latex: string;
   provider: string;
   model: string;
 }
 
 /**
- * Shorten an already-stored verbose solution (for example, earlier Gemini
- * drafts) into the crisp 4–8 line exam-key style, checking KaTeX rendering and
- * answer-key agreement before accepting the shortened text.
+ * Clean up an already-stored verbose or tainted solution:
+ * - If the stored text leaks scratchpad chatter or forced/faked an answer to
+ *   match the key, throw it away and re-solve blind from scratch (withholding
+ *   it if an honest derivation still cannot reach the key).
+ * - Otherwise (clean single-paragraph or > 1500 char draft), tighten filler prose
+ *   and format line-by-line while keeping every step a multi-step question needs.
  *
- * Returns `null` when providers fail or verification disagrees so the caller
- * leaves the row unmarked and can try again later.
+ * Returns `null` when providers are unavailable so the caller leaves the row
+ * unmarked and can retry later.
  */
 export async function condenseStoredSolution(q: SourceQuestion): Promise<CondensedStoredResult | null> {
   const draft = cleanSolutionText(q.solution_latex ?? "");
   if (!draft || !needsStoredCondense(draft)) {
-    return { changed: false, latex: draft, provider: "", model: "" };
+    return { outcome: "kept", latex: draft, provider: "", model: "" };
   }
 
   const bonus = isBonusAnswer(q.correct_answer);
+
+  // Tainted drafts (scratchpad chatter or key-forcing) cannot be trusted by
+  // condensing them — re-solve honestly from scratch instead.
+  if (isTaintedSolution(draft)) {
+    let solved = await writeDraft(q);
+    if (!solved) {
+      // Only a blind solve error or tainted output — try once more only if
+      // the first blind attempt produced an answer we can correct honestly.
+      return { outcome: "withhold", latex: "", provider: "", model: "" };
+    }
+    let verified =
+      bonus || answerAgrees(q, solved.finalAnswer) || (await judgeEquivalence(q, solved.finalAnswer));
+    if (!verified) {
+      const retry = await writeDraft(q, { answer: solved.finalAnswer, wanted: q.correct_answer });
+      if (retry) {
+        solved = retry;
+        verified = bonus || answerAgrees(q, solved.finalAnswer) || (await judgeEquivalence(q, solved.finalAnswer));
+      }
+    }
+    if (!verified || solutionMarkupProblem(solved.latex) || isTaintedSolution(solved.latex)) {
+      return { outcome: "withhold", latex: "", provider: "", model: "" };
+    }
+    return {
+      outcome: "updated",
+      latex: solved.latex,
+      provider: solved.provider,
+      model: solved.model,
+    };
+  }
+
   const answerHint = bonus ? "BONUS" : q.correct_answer.trim();
   const condensed = await generateJson<{ solution_latex: string; final_answer: string }>({
     prompt: condensePrompt(q, draft, answerHint),
@@ -481,21 +536,21 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
     }
   }
 
-  if (solutionMarkupProblem(latex) || hasScratchpadChatter(latex)) return null;
+  if (solutionMarkupProblem(latex) || isTaintedSolution(latex)) return null;
 
   const agrees = bonus || answerAgrees(q, finalAnswer) || (await judgeEquivalence(q, finalAnswer));
   if (!agrees) return null;
 
   if (!isCondensedImprovement(draft, latex)) {
-    // Only mark as already minimal if the existing draft was not a scratchpad leak
-    // or giant > 1200 char wall; otherwise let a later call retry.
-    if (draft.length <= 1200 && draft.includes("\n") && !hasScratchpadChatter(draft)) {
-      return { changed: false, latex: draft, provider: "", model: "" };
+    // If a genuinely multi-step solution already had line breaks and stayed
+    // readable, keep it as-is rather than trapping it in a retry loop.
+    if (draft.includes("\n")) {
+      return { outcome: "kept", latex: draft, provider: "", model: "" };
     }
     return null;
   }
 
-  return { changed: true, latex, provider: writer.provider, model: writer.model };
+  return { outcome: "updated", latex, provider: writer.provider, model: writer.model };
 }
 
 // ---------------------------------------------------------------------------

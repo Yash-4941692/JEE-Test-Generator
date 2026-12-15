@@ -3,7 +3,7 @@ import { isAdminRequest } from "@/lib/api-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   condenseStoredSolution,
-  hasScratchpadChatter,
+  isTaintedSolution,
   needsStoredCondense,
   type SourceQuestion,
 } from "@/lib/solution-writer";
@@ -95,9 +95,9 @@ export async function POST(request: Request) {
       .sort((a, b) => {
         const aText = String(a.solution_latex ?? "");
         const bText = String(b.solution_latex ?? "");
-        const aScratch = hasScratchpadChatter(aText) ? 1 : 0;
-        const bScratch = hasScratchpadChatter(bText) ? 1 : 0;
-        if (aScratch !== bScratch) return bScratch - aScratch;
+        const aTainted = isTaintedSolution(aText) ? 1 : 0;
+        const bTainted = isTaintedSolution(bText) ? 1 : 0;
+        if (aTainted !== bTainted) return bTainted - aTainted;
         return bText.length - aText.length;
       });
 
@@ -106,7 +106,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ processed: 0, condensed: 0, remaining: 0, results: [] });
     }
 
-    const results: Array<{ id: string; outcome: "condensed" | "kept" | "retry"; oldLen: number; newLen: number }> = [];
+    const token = process.env.SOLUTION_TOKEN_SECRET;
+    const results: Array<{
+      id: string;
+      outcome: "condensed" | "kept" | "withheld" | "retry";
+      oldLen: number;
+      newLen: number;
+    }> = [];
 
     for (let index = 0; index < picked.length; index += CONCURRENCY) {
       const slice = picked.slice(index, index + CONCURRENCY);
@@ -132,7 +138,7 @@ export async function POST(request: Request) {
             }
 
             const now = new Date().toISOString();
-            if (condensed.changed) {
+            if (condensed.outcome === "updated") {
               const { error: updateError } = await client
                 .from("questions")
                 .update({
@@ -154,6 +160,29 @@ export async function POST(request: Request) {
               };
             }
 
+            if (condensed.outcome === "withhold") {
+              const { error: clearError } = await client
+                .from("questions")
+                .update({
+                  solution_latex: null,
+                  solution_status: "none",
+                  solution_provider: null,
+                  solution_model: null,
+                  solution_written_at: null,
+                  solution_condensed_at: now,
+                })
+                .eq("id", question.id);
+              if (clearError) {
+                return { id: question.id, outcome: "retry" as const, oldLen: oldText.length, newLen: oldText.length };
+              }
+              if (token) {
+                const note = `Withheld tainted Gemini solution that did not honestly derive ${question.correct_answer}.`;
+                await client.rpc("finish_solution_job", { p_token: token, p_id: question.id, p_ok: false, p_note: note });
+                await client.rpc("finish_solution_job", { p_token: token, p_id: question.id, p_ok: false, p_note: note });
+              }
+              return { id: question.id, outcome: "withheld" as const, oldLen: oldText.length, newLen: 0 };
+            }
+
             await client.from("questions").update({ solution_condensed_at: now }).eq("id", question.id);
             return { id: question.id, outcome: "kept" as const, oldLen: oldText.length, newLen: oldText.length };
           } catch {
@@ -165,7 +194,7 @@ export async function POST(request: Request) {
     }
 
     const doneCount = results.filter((item) => item.outcome !== "retry").length;
-    const condensedCount = results.filter((item) => item.outcome === "condensed").length;
+    const condensedCount = results.filter((item) => item.outcome === "condensed" || item.outcome === "withheld").length;
     const remaining = Math.max(verbose.length - doneCount, 0);
 
     return NextResponse.json({

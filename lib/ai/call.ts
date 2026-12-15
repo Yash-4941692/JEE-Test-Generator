@@ -49,7 +49,7 @@ async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>): Promis
 }
 
 const SYSTEM_INSTRUCTION =
-  "You are a concise JEE Main answer-key writer. Reply with a single JSON object matching the schema and nothing else: no preamble, no Markdown fences. Keep solution_latex brief, direct, and line-by-line (4 to 8 short lines, ~400 to 900 characters) using clean KaTeX — never write long prose essays, repeated formulas, or scratchpad self-corrections inside solution_latex.";
+  "You are a concise JEE Main answer-key writer. Reply with a single JSON object matching the schema and nothing else: no preamble, no Markdown fences. Match the solution length to the problem — keep straightforward questions short (3 to 6 crisp lines) and include more lines only when the derivation genuinely requires multiple steps or cases. Write line-by-line with clean KaTeX, never pad with prose essays or scratchpad self-corrections, and never fudge a step or cite an answer key to force a result.";
 
 // ---------------------------------------------------------------------------
 // Gemini
