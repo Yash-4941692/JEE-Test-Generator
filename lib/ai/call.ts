@@ -48,6 +48,9 @@ async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>): Promis
   }
 }
 
+const SYSTEM_INSTRUCTION =
+  "You are a concise JEE Main answer-key writer. Reply with a single JSON object matching the schema and nothing else: no preamble, no Markdown fences. Keep solution_latex brief, direct, and line-by-line (4 to 8 short lines, ~400 to 900 characters) using clean KaTeX — never write long prose essays, repeated formulas, or scratchpad self-corrections inside solution_latex.";
+
 // ---------------------------------------------------------------------------
 // Gemini
 // ---------------------------------------------------------------------------
@@ -63,6 +66,7 @@ export async function callGemini(
       model,
       contents: [{ role: "user", parts: [{ text: args.prompt }] }],
       config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
         responseMimeType: "application/json",
         responseSchema: args.schema as never,
         temperature: args.temperature,
@@ -100,8 +104,7 @@ export async function callOpenAiCompatible(
     messages: [
       {
         role: "system",
-        content:
-          "You answer questions from a JEE Main study app. You reply with a single JSON object and nothing else: no preamble, no explanation, no Markdown fences.",
+        content: SYSTEM_INSTRUCTION,
       },
       { role: "user", content: `${args.prompt}\n\n${describeSchema(args.schema)}` },
     ],

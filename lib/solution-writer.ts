@@ -72,9 +72,25 @@ const JUDGE_SCHEMA = {
 /** How many times the writer will fail on one question before it is left alone. */
 export const MAX_ATTEMPTS = 2;
 
+/** Solutions longer than this or leaking scratchpad chatter get tightened into exam-key form. */
+export const MAX_CONCISE_CHARS = 1500;
+
+const SCRATCHPAD_RE =
+  /\b(?:wait,?\s+(?:let us|let's|no,|actually|i\s+need)|let\s+us\s+re-?evaluate|let's\s+re-?evaluate|let\s+us\s+double[- ]?check|wait\s*[—-])\b/i;
+
+export function hasScratchpadChatter(text: string): boolean {
+  return SCRATCHPAD_RE.test(text);
+}
+
+export function needsCondense(text: string, limit = MAX_CONCISE_CHARS): boolean {
+  return text.length > limit || hasScratchpadChatter(text);
+}
+
 const FORMAT_RULES = `OUTPUT FORMAT — the app renders your text with KaTeX, so it must be valid LaTeX and nothing else:
 - Inline maths in single $...$, display maths in $$...$$ on its own line.
 - Every formula, however small, sits INSIDE those delimiters. Writing \\Delta U or U_{XY} in a bare sentence prints the backslash and the braces instead of the symbol — that is the single most common way a solution looks broken. If it has a letter with a subscript, or a Greek name, or an equals sign, delimit it.
+- Put each step on its own newline (\\n) so it reads cleanly line-by-line, never as one giant paragraph.
+- Be terse and direct like a printed coaching answer key: equations carry the work, not long English sentences.
 - KaTeX-supported commands only: \\frac{}{}, \\sqrt{}, \\times, \\rightarrow, \\mathrm{...}, \\begin{aligned}...\\end{aligned}. Never \\begin{align}, never \\ce{...}, never \\over, never \\label or \\tag.
 - No Markdown (no #, **, backticks, tables, bullet lists with -), no HTML, no images.
 - Plain sentences outside the $ signs. Units in \\mathrm{...} inside maths.
@@ -112,20 +128,41 @@ function solvePrompt(q: SourceQuestion, previous?: { answer: string; wanted: str
     ? `\n\nTHIS IS A BONUS (WITHDRAWN) QUESTION. The paper awarded its marks to every candidate, so no option is the answer. Still write the solution the paper intended: the standard method, the numbers, and which option the working supports. End by saying plainly that the question was withdrawn and awarded to all — do not claim the key names an option.`
     : "";
 
-  return `You are a JEE Main physics/chemistry/mathematics teacher writing the model solution that appears under a solved question.
+  return `You are a JEE Main physics/chemistry/mathematics teacher writing a crisp answer-key solution.
 
 ${describe(q)}
 
-Write a complete step-by-step solution:
-1. Name the concept in one short sentence, then show the standard formula you will use.
-2. Substitute the numbers/symbols and simplify, one line at a time. Every display equation on its own $$...$$ line.
-3. Finish with a final line beginning "Therefore" that states the answer exactly as the key does.
+Write a concise, exam-key step-by-step solution (aim for 4–8 short lines, roughly 400–900 characters — never a long essay or textbook paragraph):
+1. State the concept or formula directly in one short line (no preamble, do not restate the question).
+2. Substitute the given values and simplify in 2–5 compact steps, putting each key display equation $$...$$ on its own newline. Skip narrating routine algebra or arithmetic.
+3. End with one short line beginning "Therefore" that states the answer exactly as the key does.
+
+Do all scratch work before writing the JSON. Never put false starts, self-checks, or thinking out loud ("Wait", "Let us re-evaluate", "Checking") inside solution_latex.
 
 "final_answer" must be the bare answer you reached: for an MCQ the single letter A, B, C or D; for a numerical question the number only (no unit, no text). ${isBonusAnswer(q.correct_answer) ? 'For this withdrawn question, give the letter your working supports, or BONUS if the question cannot be answered as printed.' : "It must equal the official answer key value."}
 
 ${FORMAT_RULES}${bonus}${correction}
 
 Return JSON only: {"solution_latex": "...", "final_answer": "..."}.`;
+}
+
+function condensePrompt(q: SourceQuestion, draft: string, finalAnswer: string): string {
+  return `You are a JEE Main answer-key editor. Condense the draft solution below into a crisp, exam-key derivation (4–8 short lines, roughly 400–900 characters).
+
+${describe(q)}
+
+WHAT TO FIX:
+- Cut redundant prose, repeated formulas, restated question text, and any scratchpad thoughts ("Wait", "Let us re-evaluate", "Checking").
+- Keep only the direct, clean path: core formula, key substitutions, simplified result, and final "Therefore" line.
+- Put each step on its own newline (\\n) with display equations $$...$$ on their own lines.
+- Keep the exact final answer (${finalAnswer}).
+
+DRAFT TO CONDENSE:
+${draft}
+
+${FORMAT_RULES}
+
+Return JSON only: {"solution_latex": "...", "final_answer": "${finalAnswer}"}.`;
 }
 
 function repairPrompt(q: SourceQuestion, draft: string, problem: string): string {
@@ -213,9 +250,33 @@ async function writeDraft(
   });
 
   let latex = cleanSolutionText(first.data?.solution_latex ?? "");
-  const finalAnswer = (first.data?.final_answer ?? "").trim();
+  let finalAnswer = (first.data?.final_answer ?? "").trim();
   let writer = { provider: first.provider, model: first.model };
   if (!latex) return null;
+
+  // If a reasoning model wrote a long wall of text or leaked scratchpad chatter,
+  // tighten it into a crisp 4–8 line exam-key solution before storing.
+  if (needsCondense(latex) && (isBonusAnswer(q.correct_answer) || answerAgrees(q, finalAnswer))) {
+    try {
+      const condensed = await generateJson<{ solution_latex: string; final_answer: string }>({
+        prompt: condensePrompt(q, latex, finalAnswer),
+        schema: SOLUTION_SCHEMA,
+        temperature: 0,
+        topP: 0.85,
+        maxOutputTokens: 4096,
+      });
+      const candidate = cleanSolutionText(condensed.data?.solution_latex ?? "");
+      const candidateAnswer = (condensed.data?.final_answer ?? finalAnswer).trim();
+      const answerKept = isBonusAnswer(q.correct_answer) || answerAgrees(q, candidateAnswer);
+      if (candidate && candidate.length < latex.length && !hasScratchpadChatter(candidate) && answerKept) {
+        latex = candidate;
+        finalAnswer = candidateAnswer;
+        writer = { provider: condensed.provider, model: condensed.model };
+      }
+    } catch {
+      /* keep the original draft if condensing fails */
+    }
+  }
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const problem = solutionMarkupProblem(latex);

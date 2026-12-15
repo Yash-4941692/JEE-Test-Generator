@@ -79,6 +79,7 @@ import {
   latexProblem,
   solutionMarkupProblem,
 } from "../lib/solution-latex";
+import { hasScratchpadChatter, needsCondense } from "../lib/solution-writer";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
 import type { MockAttempt, Question, QuestionResult, Subject } from "../lib/types";
 
@@ -1664,6 +1665,20 @@ function realPaper(
   const onlyMotion = trendPool.filter((q) => q.chapter === "Motion in a Straight Line");
   const singleChapterPaper = generatePaper({ pool: onlyMotion, subjects: ["Physics"], count: 25, mode: "practice", seed: 9 });
   check("Single-chapter 25-question paper still delivers all 25", singleChapterPaper.delivered === 25, singleChapterPaper.delivered);
+}
+
+{
+  // Solution conciseness & scratchpad guard
+  const groqStyle =
+    "The concept is Ohm's law.\n$$V = IR$$\nSubstituting $I = 2\\,\\mathrm{A}$ and $R = 5\\,\\Omega$ gives $V = 10\\,\\mathrm{V}$.\nTherefore, the answer is B.";
+  check("crisp Groq-style solution is not flagged for condensing", !needsCondense(groqStyle));
+
+  const geminiScratchpad =
+    "Checking the roots gives $1 + \\sqrt{2}$. Wait, let us re-evaluate the roots of $x^2 - 2x - 1 = 0$. Therefore, the answer is 2.";
+  check("scratchpad chatter inside solution_latex is detected", hasScratchpadChatter(geminiScratchpad) && needsCondense(geminiScratchpad));
+
+  const verboseEssay = "Step ".repeat(400);
+  check("overly long essay over 1500 chars triggers condensing", needsCondense(verboseEssay));
 }
 
 {
