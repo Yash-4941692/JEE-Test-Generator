@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { runSolutionWorker } from "@/lib/api-client";
+import { runGeminiCondense, runSolutionWorker } from "@/lib/api-client";
 
 /**
  * Keeps the solution pipeline moving while the admin is on the site.
@@ -31,6 +31,7 @@ export function SolutionPipelineDriver() {
     if (localStorage.getItem(WORKER_SWITCH) === "off") return;
 
     let stopped = false;
+    let condenseDone = false;
 
     const tick = async () => {
       if (stopped || document.hidden) return;
@@ -38,6 +39,14 @@ export function SolutionPipelineDriver() {
         await runSolutionWorker({ action: "run", batch: BATCH });
       } catch {
         /* offline, signed out, model busy — the next tick tries again */
+      }
+      if (!stopped && !condenseDone && !document.hidden) {
+        try {
+          const result = await runGeminiCondense(BATCH);
+          if (result.remaining === 0) condenseDone = true;
+        } catch {
+          /* retry on the next tick */
+        }
       }
     };
 

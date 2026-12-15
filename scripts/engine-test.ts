@@ -79,7 +79,12 @@ import {
   latexProblem,
   solutionMarkupProblem,
 } from "../lib/solution-latex";
-import { hasScratchpadChatter, needsCondense } from "../lib/solution-writer";
+import {
+  hasScratchpadChatter,
+  isCondensedImprovement,
+  needsCondense,
+  needsStoredCondense,
+} from "../lib/solution-writer";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
 import type { MockAttempt, Question, QuestionResult, Subject } from "../lib/types";
 
@@ -1665,6 +1670,14 @@ function realPaper(
   const onlyMotion = trendPool.filter((q) => q.chapter === "Motion in a Straight Line");
   const singleChapterPaper = generatePaper({ pool: onlyMotion, subjects: ["Physics"], count: 25, mode: "practice", seed: 9 });
   check("Single-chapter 25-question paper still delivers all 25", singleChapterPaper.delivered === 25, singleChapterPaper.delivered);
+
+  // Stored Gemini solution condensing helpers
+  const singleParagraph = "We apply Ohm's law $V = IR$ for $I = 2\\,\\mathrm{A}$ and $R = 5\\,\\Omega$. Therefore, $V = 10\\,\\mathrm{V}$.";
+  const multiLineShort = "Use Ohm's law:\n$$V = IR = 2 \\times 5 = 10\\,\\mathrm{V}$$\nTherefore, the answer is 10.";
+  check("single-paragraph stored solution needs condensing", needsStoredCondense(singleParagraph));
+  check("short multi-line stored solution does not need condensing", !needsStoredCondense(multiLineShort));
+  check("splitting a single-paragraph solution into short lines counts as an improvement", isCondensedImprovement(singleParagraph, multiLineShort));
+  check("refusing scratchpad leakage inside condensed output", !isCondensedImprovement(singleParagraph, "Wait, let us re-evaluate.\n$$V=10$$"));
 }
 
 {
