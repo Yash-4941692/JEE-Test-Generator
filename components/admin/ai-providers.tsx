@@ -95,16 +95,23 @@ export function AiProvidersCard() {
           <Icon name="sparkles" size={14} /> AI providers
           <span className="badge">{status.configured} configured</span>
           {status.restart ? (
-            status.restart.readyNow ? (
-              <span className="badge badge-success">ready now</span>
-            ) : status.restart.restartAt ? (
+            !status.restart.readyNow ? (
+              status.restart.restartAt ? (
+                <span className="badge badge-warn">
+                  {status.restart.restartAt > now
+                    ? `restart at ${formatRestartClock(status.restart.restartAt, now)} (${formatCountdown(status.restart.restartAt, now)})`
+                    : "ready to restart now"}
+                </span>
+              ) : (
+                <span className="badge badge-warn">{status.restart.reason ?? "action needed"}</span>
+              )
+            ) : !status.restart.visionReadyNow && status.restart.visionRestartAt && status.restart.visionRestartAt > now ? (
               <span className="badge badge-warn">
-                {status.restart.restartAt > now
-                  ? `restart at ${formatRestartClock(status.restart.restartAt, now)} (${formatCountdown(status.restart.restartAt, now)})`
-                  : "ready to restart now"}
+                text ready · vision restarts {formatRestartClock(status.restart.visionRestartAt, now)} (
+                {formatCountdown(status.restart.visionRestartAt, now)})
               </span>
             ) : (
-              <span className="badge badge-warn">{status.restart.reason ?? "action needed"}</span>
+              <span className="badge badge-success">ready now</span>
             )
           ) : null}
         </p>

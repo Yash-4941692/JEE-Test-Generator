@@ -178,11 +178,13 @@ export async function callOpenAiCompatible(
 
     let response = await post(body);
 
-    // Some gateways reject `response_format` outright. Ask again plainly; the
-    // contract is also written into the prompt, so nothing is lost.
+    // Some gateways reject `response_format` outright, or Groq fails strict
+    // JSON-mode validation (`json_validate_failed`) on LaTeX backslashes.
+    // Ask again plainly; the schema contract is already in the prompt, and
+    // `parseJson` extracts and validates the object.
     if (response.status === 400) {
       const text = await response.clone().text().catch(() => "");
-      if (/response_format|json_object|json mode/i.test(text)) {
+      if (/response_format|json_object|json mode|failed to validate json|json_validate_failed/i.test(text)) {
         const { response_format: _ignored, ...plain } = body;
         response = await post(plain);
       }

@@ -1803,6 +1803,72 @@ function realPaper(
     openRouterInfo,
   );
   check("formatCountdown formats minutes and seconds cleanly", formatCountdown(sampleNow + 342_000, sampleNow) === "5m 42s");
+
+  // Regression: Gemini 429 error mentions "plan and billing details" — must stay quota, not auth/needsAction
+  const geminiQuotaErr = new Error(
+    'ApiError: {"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details."}}',
+  );
+  check("Gemini 429 mentioning billing details is classified as quota, not auth", classifyFailure(geminiQuotaErr) === "quota");
+  const geminiRestart = estimateProviderRestart(
+    {
+      id: "gemini",
+      label: "Google Gemini",
+      supportsVision: true,
+      cooling: true,
+      cooldownSeconds: 600,
+      coolingUntil: sampleNow + 600_000,
+      lastOkAt: sampleNow - 10_000_000,
+      lastError: geminiQuotaErr.message,
+      updatedAt: sampleNow - 60_000,
+      strikes: 12,
+      demoted: true,
+    },
+    sampleNow,
+  );
+  check(
+    "Gemini 429 with billing details shows midnight PT daily reset, not needsAction",
+    !geminiRestart.needsAction && geminiRestart.restartAt === Date.UTC(2026, 11, 17, 8, 0, 0),
+    geminiRestart,
+  );
+
+  // Regression: text-only Groq ready must not hide that vision providers are waiting for diagram questions
+  const textOnlyReadySummary = summarizeRestart(
+    [
+      {
+        id: "groq",
+        label: "Groq",
+        supportsVision: false,
+        cooling: false,
+        cooldownSeconds: 0,
+        lastOkAt: sampleNow,
+        lastError: null,
+        updatedAt: sampleNow,
+        strikes: 0,
+        demoted: false,
+      },
+      {
+        id: "openrouter",
+        label: "OpenRouter",
+        supportsVision: true,
+        cooling: true,
+        cooldownSeconds: 1800,
+        coolingUntil: sampleNow + 1_800_000,
+        lastOkAt: sampleNow - 10_000_000,
+        lastError: "429 Rate limit exceeded: free-models-per-day",
+        updatedAt: sampleNow - 60_000,
+        strikes: 12,
+        demoted: true,
+      },
+    ],
+    sampleNow,
+  );
+  check(
+    "summarizeRestart reports text ready now while visionRestartAt points to OpenRouter UTC midnight",
+    textOnlyReadySummary.readyNow &&
+      !textOnlyReadySummary.visionReadyNow &&
+      textOnlyReadySummary.visionRestartAt === Date.UTC(2026, 11, 17, 0, 0, 0),
+    textOnlyReadySummary,
+  );
 }
 
 {

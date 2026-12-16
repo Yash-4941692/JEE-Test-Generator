@@ -159,10 +159,18 @@ export function WrittenSolutions() {
       }
       await load(0, false);
     } catch (e) {
-      if (e instanceof PipelineBusyError && e.restart && !e.restart.readyNow && e.restart.restartAt) {
-        const at = formatRestartClock(e.restart.restartAt);
-        const wait = formatCountdown(e.restart.restartAt);
-        setCondenseNote(`Paused on rate limit — restart at ${at} (in ${wait}).`);
+      if (e instanceof PipelineBusyError && e.restart) {
+        const targetAt =
+          (cleanupDetail?.diagram ? e.restart.visionRestartAt : null) ??
+          e.restart.restartAt ??
+          e.restart.visionRestartAt;
+        if (targetAt) {
+          const at = formatRestartClock(targetAt);
+          const wait = formatCountdown(targetAt);
+          setCondenseNote(`Paused on rate limit — restart at ${at} (in ${wait}).`);
+        } else {
+          setCondenseNote(e.message);
+        }
       } else {
         setCondenseNote(e instanceof Error ? e.message : "Could not clean up solutions.");
       }

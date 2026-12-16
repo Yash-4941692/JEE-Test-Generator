@@ -60,7 +60,11 @@ export function SolutionPipeline() {
   }, [refresh]);
 
   useEffect(() => {
-    if (!restart || restart.readyNow || !restart.restartAt) return;
+    if (!restart) return;
+    const hasFuture =
+      (!restart.readyNow && Boolean(restart.restartAt)) ||
+      (!restart.visionReadyNow && Boolean(restart.visionRestartAt));
+    if (!hasFuture) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -220,7 +224,7 @@ export function SolutionPipeline() {
         </Notice>
       )}
 
-      {restart && !restart.readyNow && (
+      {restart && (!restart.readyNow || !restart.visionReadyNow) && (
         <div
           className="rounded-xl border px-3.5 py-2.5 text-xs"
           style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}
@@ -228,42 +232,38 @@ export function SolutionPipeline() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 font-semibold">
               <Icon name="timer" size={14} style={{ color: "var(--warn)" }} />
-              {restart.restartAt
-                ? restart.restartAt > now
-                  ? `Restart at ${formatRestartClock(restart.restartAt, now)} (in ${formatCountdown(restart.restartAt, now)})`
-                  : "Cooldown finished — ready to restart now"
-                : "Action needed before restarting"}
+              {!restart.readyNow
+                ? restart.restartAt
+                  ? restart.restartAt > now
+                    ? `Restart at ${formatRestartClock(restart.restartAt, now)} (in ${formatCountdown(restart.restartAt, now)})`
+                    : "Cooldown finished — ready to restart now"
+                  : "Action needed before restarting"
+                : restart.visionRestartAt && restart.visionRestartAt > now
+                  ? `Text-only ready (${restart.providerLabel}) · Vision (diagrams) restarts at ${formatRestartClock(restart.visionRestartAt, now)} (in ${formatCountdown(restart.visionRestartAt, now)})`
+                  : `Text-only ready (${restart.providerLabel}) · Vision ready to retry`}
             </span>
-            {restart.providerLabel ? (
+            {(restart.readyNow ? restart.visionProviderLabel : restart.providerLabel) ? (
               <span className="badge badge-warn">
-                {restart.providerLabel}
-                {restart.reason ? ` · ${restart.reason}` : ""}
+                {restart.readyNow ? restart.visionProviderLabel : restart.providerLabel}
+                {(restart.readyNow ? restart.visionReason : restart.reason)
+                  ? ` · ${restart.readyNow ? restart.visionReason : restart.reason}`
+                  : ""}
               </span>
             ) : null}
           </div>
-          {restart.perProvider.filter((p) => !p.readyNow).length > 1 ? (
+          {restart.perProvider.some((p) => !p.readyNow) ? (
             <p className="mt-1 text-[11px] muted">
               {restart.perProvider
                 .filter((p) => !p.readyNow)
                 .map((p) =>
                   p.restartAt
-                    ? `${p.label}: ${formatRestartClock(p.restartAt, now)}`
+                    ? `${p.label}${p.supportsVision ? " (vision)" : ""}: ${formatRestartClock(p.restartAt, now)}`
                     : `${p.label}: ${p.reason ?? "needs action"}`,
                 )
                 .join(" · ")}
             </p>
           ) : null}
         </div>
-      )}
-
-      {restart?.readyNow && restart.perProvider.some((p) => !p.readyNow && p.restartAt) && (
-        <p className="text-[11px] muted">
-          AI ready now ({restart.providerLabel}) · resting:{" "}
-          {restart.perProvider
-            .filter((p) => !p.readyNow && p.restartAt)
-            .map((p) => `${p.label} until ${formatRestartClock(p.restartAt!, now)}`)
-            .join(" · ")}
-        </p>
       )}
 
       <div className="space-y-1.5">
