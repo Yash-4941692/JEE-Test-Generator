@@ -22,7 +22,7 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 const QUESTION_COLUMNS =
-  "id,type,subject,chapter,statement_latex,options_json,correct_answer,solution_latex,solution_status";
+  "id,type,subject,chapter,statement_latex,options_json,correct_answer,solution_latex,solution_status,diagram_urls";
 
 /** Two writers at a time: fast enough, and gentle with the model's per-minute quota. */
 const CONCURRENCY = 2;

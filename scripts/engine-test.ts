@@ -87,6 +87,7 @@ import {
   needsCondense,
   needsStoredCondense,
 } from "../lib/solution-writer";
+import { supportsVision } from "../lib/ai";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
 import type { MockAttempt, Question, QuestionResult, Subject } from "../lib/types";
 
@@ -1685,6 +1686,19 @@ function realPaper(
   check("key-forced solution is flagged as tainted and queued for re-solve", hasKeyForcing(keyForced) && isTaintedSolution(keyForced) && needsStoredCondense(keyForced));
   check("splitting a single-paragraph solution into short lines counts as an improvement", isCondensedImprovement(singleParagraph, multiLineShort));
   check("refusing scratchpad or key-forced leakage inside condensed output", !isCondensedImprovement(singleParagraph, keyForced));
+
+  // Vision routing & option reverse-engineering guard
+  check("Gemini models support diagram images", supportsVision("gemini", "gemini-3.5-flash-lite"));
+  check("Groq GPT-OSS is text-only and skipped on diagram questions", !supportsVision("groq", "openai/gpt-oss-120b"));
+  check("OpenRouter VL model supports diagram images", supportsVision("openrouter", "nvidia/nemotron-3.5-super-vl:free"));
+  check("OpenRouter text-only model is skipped on diagram questions", !supportsVision("openrouter", "meta/muse-ember-1.1:free"));
+  const optionReverseEngineered =
+    "Using the vertical drop $h$ corresponding to the given options.\nSubstituting the effective height for option (D), $h \\approx 24.01\\,\\mathrm{m}$.";
+  check(
+    "reverse-engineering a parameter from options is caught as key forcing",
+    hasKeyForcing(optionReverseEngineered) && isTaintedSolution(optionReverseEngineered),
+  );
+  check("diagram question with stored solution is flagged for vision re-solve", needsStoredCondense(multiLineShort, true));
 }
 
 {

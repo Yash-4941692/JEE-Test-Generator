@@ -43,7 +43,9 @@ export async function POST(request: Request) {
   const client = createAdminClient();
   const { data: row, error: readError } = await client
     .from("questions")
-    .select("id,type,subject,chapter,year,statement_latex,options_json,correct_answer,solution_latex,solution_status")
+    .select(
+      "id,type,subject,chapter,year,statement_latex,options_json,correct_answer,solution_latex,solution_status,diagram_urls",
+    )
     .eq("id", id)
     .maybeSingle();
 
@@ -71,6 +73,7 @@ export async function POST(request: Request) {
     correct_answer: String(row.correct_answer ?? ""),
     solution_latex: String(row.solution_latex ?? ""),
     solution_status: (row.solution_status as string | null) ?? null,
+    diagram_urls: Array.isArray(row.diagram_urls) ? (row.diagram_urls as string[]) : null,
   };
 
   let rewrite;

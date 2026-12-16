@@ -17,6 +17,15 @@ export interface CallArgs {
   temperature: number;
   topP: number;
   maxOutputTokens: number;
+  /** Optional question diagram URLs or `data:image/...;base64,...` URIs. */
+  images?: string[];
+}
+
+function parseDataUri(url: string): { mimeType: string; data: string } | null {
+  const match = url.trim().match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return null;
+  const data = match[2].replace(/\s+/g, "");
+  return data ? { mimeType: match[1].toLowerCase(), data } : null;
 }
 
 export class ProviderError extends Error {
@@ -61,10 +70,17 @@ export async function callGemini(
   args: CallArgs,
 ): Promise<string> {
   const ai = new GoogleGenAI({ apiKey: config.apiKey });
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+    { text: args.prompt },
+  ];
+  for (const image of (args.images ?? []).slice(0, 4)) {
+    const inline = parseDataUri(image);
+    if (inline) parts.push({ inlineData: inline });
+  }
   return withTimeout(async () => {
     const response = await ai.models.generateContent({
       model,
-      contents: [{ role: "user", parts: [{ text: args.prompt }] }],
+      contents: [{ role: "user", parts }],
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
         responseMimeType: "application/json",
@@ -99,6 +115,15 @@ export async function callOpenAiCompatible(
   args: CallArgs,
 ): Promise<string> {
   const url = `${config.baseUrl}/chat/completions`;
+  const userText = `${args.prompt}\n\n${describeSchema(args.schema)}`;
+  const images = (args.images ?? []).filter((img) => /^data:image\/|^https?:\/\//i.test(img.trim())).slice(0, 4);
+  const userContent = images.length
+    ? [
+        { type: "text" as const, text: userText },
+        ...images.map((image) => ({ type: "image_url" as const, image_url: { url: image } })),
+      ]
+    : userText;
+
   const body = {
     model,
     messages: [
@@ -106,7 +131,7 @@ export async function callOpenAiCompatible(
         role: "system",
         content: SYSTEM_INSTRUCTION,
       },
-      { role: "user", content: `${args.prompt}\n\n${describeSchema(args.schema)}` },
+      { role: "user", content: userContent },
     ],
     temperature: args.temperature,
     top_p: args.topP,
