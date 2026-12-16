@@ -75,6 +75,7 @@ export function WrittenSolutions() {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [verboseGemini, setVerboseGemini] = useState<number | null>(null);
+  const [cleanupDetail, setCleanupDetail] = useState<{ gemini: number; diagram: number } | null>(null);
   const [condensing, setCondensing] = useState(false);
   const [condenseNote, setCondenseNote] = useState<string | null>(null);
   const condenseRef = useRef(false);
@@ -114,8 +115,10 @@ export function WrittenSolutions() {
   useEffect(() => {
     let active = true;
     void fetchGeminiCondenseCount()
-      .then((count) => {
-        if (active) setVerboseGemini(count);
+      .then((counts) => {
+        if (!active) return;
+        setVerboseGemini(counts.remaining);
+        setCleanupDetail({ gemini: counts.geminiRemaining, diagram: counts.diagramRemaining });
       })
       .catch(() => {
         /* non-fatal */
@@ -140,20 +143,21 @@ export function WrittenSolutions() {
     setCondenseNote(null);
     let totalShortened = 0;
     try {
-      for (let round = 0; round < 60 && condenseRef.current; round += 1) {
+      for (let round = 0; round < 150 && condenseRef.current; round += 1) {
         const result = await runGeminiCondense(4);
         totalShortened += result.condensed;
         setVerboseGemini(result.remaining);
+        setCleanupDetail({ gemini: result.geminiRemaining, diagram: result.diagramRemaining });
         setCondenseNote(
           result.remaining > 0
-            ? `Shortened ${totalShortened} so far · ${result.remaining} left…`
-            : `All done (${totalShortened} shortened).`,
+            ? `Updated ${totalShortened} so far · ${result.remaining} left…`
+            : `All done (${totalShortened} updated).`,
         );
         if (result.remaining === 0 || result.processed === 0) break;
       }
       await load(0, false);
     } catch (e) {
-      setCondenseNote(e instanceof Error ? e.message : "Could not shorten Gemini solutions.");
+      setCondenseNote(e instanceof Error ? e.message : "Could not clean up solutions.");
     } finally {
       condenseRef.current = false;
       setCondensing(false);
@@ -217,8 +221,13 @@ export function WrittenSolutions() {
           <div>
             <span className="font-semibold">
               {verboseGemini && verboseGemini > 0
-                ? `${verboseGemini} Gemini solution${verboseGemini === 1 ? "" : "s"} need cleanup (unsplit, bloated, or key-forced)`
-                : "Existing Gemini solutions are clean"}
+                ? `${verboseGemini} stored solution${verboseGemini === 1 ? "" : "s"} need cleanup (${[
+                    cleanupDetail?.diagram ? `${cleanupDetail.diagram} diagram blind-solved` : "",
+                    cleanupDetail?.gemini ? `${cleanupDetail.gemini} Gemini` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "pending"})`
+                : "Stored Gemini & diagram solutions are clean"}
             </span>
             {condenseNote ? <span className="ml-2 text-[11px] muted">{condenseNote}</span> : null}
           </div>
@@ -229,7 +238,7 @@ export function WrittenSolutions() {
               onClick={() => void toggleCondense()}
             >
               {condensing ? <Spinner size={13} /> : <Icon name="sparkles" size={13} />}
-              {condensing ? "Stop" : "Clean up Gemini solutions"}
+              {condensing ? "Stop" : "Re-solve diagrams & clean up"}
             </button>
           ) : null}
         </div>
