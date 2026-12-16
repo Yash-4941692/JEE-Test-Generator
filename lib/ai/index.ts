@@ -211,15 +211,17 @@ export function classifyFailure(error: unknown): FailureKind {
     return "policy";
   }
   // 402 is a plan or balance problem: Mistral's free mode has no API access at
-  // all since November 2026, and OpenRouter answers 402 with no credits.
-  if (code === 402 || /\b402\b|payment required|insufficient credit|billing|no credits/i.test(message)) {
+  // all since November 2026, and OpenRouter answers 402 with no credits. Check
+  // 402 / explicit no-credit codes before 429, but NEVER let Gemini's 429
+  // ("check your plan and billing details") fall into auth!
+  if (code === 402 || /\b402\b|payment required|insufficient credit|no credits|billing_no_api_budget/i.test(message)) {
     return "auth";
+  }
+  if (code === 429 || /\b429\b|RESOURCE_EXHAUSTED|rate limit|exceeded your current quota|too many requests|\bquota\b/i.test(message)) {
+    return "quota";
   }
   if (code === 401 || code === 403 || /\b401\b|\b403\b|invalid api key|unauthor|permission denied|forbidden/i.test(message)) {
     return "auth";
-  }
-  if (code === 429 || /429|RESOURCE_EXHAUSTED|rate limit|quota|too many requests/i.test(message)) {
-    return "quota";
   }
   if (code === 404 || /404|not found|no longer available|does not exist|unsupported model|not supported/i.test(message)) {
     return "model";
@@ -262,10 +264,14 @@ function quotaCooldownMs(error: unknown): number {
   const headerMs = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;
   const parsedMs = typeof headerMs === "number" && headerMs > 0 ? headerMs : parseRetryDelayMs(text(error));
   if (parsedMs && parsedMs > 0) {
-    const cap = daily ? COOLDOWNS.quotaDaily : 600_000;
+    const cap = daily ? 4 * 3_600_000 : 600_000;
     return Math.min(Math.max(parsedMs, COOLDOWNS.quota), cap);
   }
-  return daily ? COOLDOWNS.quotaDaily : COOLDOWNS.quota;
+  // Gemini "exceeded your current quota" without a short retry delay is daily too.
+  if (daily || /exceeded your current quota/i.test(text(error))) {
+    return COOLDOWNS.quotaDaily;
+  }
+  return COOLDOWNS.quota;
 }
 
 // ---------------------------------------------------------------------------
@@ -458,14 +464,23 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
             }
             break; // try next model on per-model limits (e.g. gpt-oss-120b → gpt-oss-20b)
           }
-          if (kind === "transient" || kind === "malformed") {
-            cool(config.id, COOLDOWNS.transient, text(error));
+          if (kind === "transient") {
+            if (!quotaError) cool(config.id, COOLDOWNS.transient, text(error));
             sawBusy = true;
             if (attempt === 0) {
               await new Promise((resolve) => setTimeout(resolve, 800));
               continue;
             }
             break; // next model
+          }
+          if (kind === "malformed") {
+            // Do not cool the whole provider or overwrite an earlier 429 quota error
+            // when one model emits malformed JSON — just retry once or try next model.
+            if (attempt === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 400));
+              continue;
+            }
+            break;
           }
           break; // unknown: next model, but do not poison the provider's health
         }
@@ -476,7 +491,8 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
     }
     // Reached only when every model on this provider failed. One strike for the
     // provider, not one per model, and ten of them demote it behind the others.
-    if (!answered && lastError) noteProviderFailure(config.id, text(lastError));
+    const recordedError = quotaError ?? lastError;
+    if (!answered && recordedError) noteProviderFailure(config.id, text(recordedError));
   }
 
   if (images.length && !attempts.length) {
@@ -519,6 +535,7 @@ export interface ProviderStatus {
   id: string;
   label: string;
   configured: boolean;
+  supportsVision: boolean;
   cooling: boolean;
   cooldownSeconds: number;
   coolingUntil: number | null;
@@ -545,6 +562,7 @@ export function providerStatus(): { providers: ProviderStatus[]; order: string[]
       id: config.id,
       label: config.label,
       configured: true,
+      supportsVision: config.models.some((model) => supportsVision(config.id, model)),
       cooling,
       cooldownSeconds: cooling ? Math.ceil((cooldownUntil - now) / 1000) : 0,
       coolingUntil: cooling ? cooldownUntil : null,

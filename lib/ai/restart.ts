@@ -9,6 +9,7 @@
 export interface ProviderHealthSnapshot {
   id: string;
   label: string;
+  supportsVision?: boolean;
   cooling: boolean;
   cooldownSeconds: number;
   coolingUntil?: number | null;
@@ -22,6 +23,7 @@ export interface ProviderHealthSnapshot {
 export interface ProviderRestartInfo {
   id: string;
   label: string;
+  supportsVision: boolean;
   readyNow: boolean;
   needsAction: boolean;
   restartAt: number | null;
@@ -36,6 +38,11 @@ export interface RestartSummary {
   providerId: string | null;
   providerLabel: string | null;
   reason: string | null;
+  /** Vision-specific readiness (needed for diagram questions and diagram cleanup). */
+  visionReadyNow: boolean;
+  visionRestartAt: number | null;
+  visionProviderLabel: string | null;
+  visionReason: string | null;
   perProvider: ProviderRestartInfo[];
 }
 
@@ -110,14 +117,18 @@ export function nextMidnightInTimeZone(timeZone: string, fromMs: number): number
   return guess;
 }
 
-function isAuthOrPolicyError(message: string): boolean {
-  return /\b401\b|\b402\b|\b403\b|payment required|insufficient credit|billing|no credits|invalid api key|data policy|free model publication|privacy settings/i.test(
+function isQuotaError(message: string): boolean {
+  return /\b429\b|RESOURCE_EXHAUSTED|rate limit|exceeded your current quota|\bquota\b|too many requests|free-models-per-day|\bTPD\b|\bRPD\b/i.test(
     message,
   );
 }
 
-function isQuotaError(message: string): boolean {
-  return /\b429\b|RESOURCE_EXHAUSTED|rate limit|quota|too many requests|free-models-per-day|\bTPD\b|\bRPD\b/i.test(
+function isAuthOrPolicyError(message: string): boolean {
+  if (/data policy|free model publication|privacy settings|model blocked by guardrail/i.test(message)) {
+    return true;
+  }
+  if (isQuotaError(message)) return false;
+  return /\b401\b|\b402\b|\b403\b|payment required|insufficient credit|no credits|billing_no_api_budget|invalid api key|unauthor|permission denied|forbidden/i.test(
     message,
   );
 }
@@ -130,6 +141,7 @@ export function estimateProviderRestart(
   now: number = Date.now(),
 ): ProviderRestartInfo {
   const err = provider.lastError ?? "";
+  const supportsVision = provider.supportsVision ?? true;
   const updatedAt = provider.updatedAt && provider.updatedAt > 0 ? provider.updatedAt : now;
   const errorActive = Boolean(err) && (!provider.lastOkAt || updatedAt >= provider.lastOkAt);
 
@@ -144,6 +156,7 @@ export function estimateProviderRestart(
     return {
       id: provider.id,
       label: provider.label,
+      supportsVision,
       readyNow: false,
       needsAction: true,
       restartAt: null,
@@ -169,6 +182,7 @@ export function estimateProviderRestart(
         return {
           id: provider.id,
           label: provider.label,
+          supportsVision,
           readyNow: false,
           needsAction: false,
           restartAt: Math.max(resetAt, cooldownEnd),
@@ -187,6 +201,7 @@ export function estimateProviderRestart(
           return {
             id: provider.id,
             label: provider.label,
+            supportsVision,
             readyNow: false,
             needsAction: false,
             restartAt: Math.max(resetAt, cooldownEnd),
@@ -197,13 +212,12 @@ export function estimateProviderRestart(
     }
 
     // Explicit vendor retry window (e.g. Groq "Please try again in 5m58.128s").
-    // If Groq is still in cooldown for sibling models (e.g. gpt-oss-20b), respect `cooldownEnd`;
-    // if cooldown expired but the only failing model gave an explicit future wait and strikes >= 2, use that.
     if (cooldownEnd > now) {
-      const target = explicitAt > cooldownEnd && /for model\b/i.test(err) === false ? explicitAt : cooldownEnd;
+      const target = explicitAt > cooldownEnd ? explicitAt : cooldownEnd;
       return {
         id: provider.id,
         label: provider.label,
+        supportsVision,
         readyNow: false,
         needsAction: false,
         restartAt: target,
@@ -211,10 +225,11 @@ export function estimateProviderRestart(
       };
     }
 
-    if (explicitAt > now && !/for model\b/i.test(err)) {
+    if (explicitAt > now && (!/for model\b/i.test(err) || provider.strikes >= 2)) {
       return {
         id: provider.id,
         label: provider.label,
+        supportsVision,
         readyNow: false,
         needsAction: false,
         restartAt: explicitAt,
@@ -227,6 +242,7 @@ export function estimateProviderRestart(
     return {
       id: provider.id,
       label: provider.label,
+      supportsVision,
       readyNow: false,
       needsAction: false,
       restartAt: cooldownEnd,
@@ -237,6 +253,7 @@ export function estimateProviderRestart(
   return {
     id: provider.id,
     label: provider.label,
+    supportsVision,
     readyNow: true,
     needsAction: false,
     restartAt: null,
@@ -253,44 +270,62 @@ export function summarizeRestart(
   now: number = Date.now(),
 ): RestartSummary {
   const perProvider = providers.map((p) => estimateProviderRestart(p, now));
-  const ready = perProvider.find((p) => p.readyNow);
-  if (ready) {
-    return {
-      readyNow: true,
-      needsAction: false,
-      restartAt: null,
-      providerId: ready.id,
-      providerLabel: ready.label,
-      reason: null,
-      perProvider,
-    };
-  }
 
-  const timed = perProvider
-    .filter((p): p is ProviderRestartInfo & { restartAt: number } => typeof p.restartAt === "number" && p.restartAt > now)
-    .sort((a, b) => a.restartAt - b.restartAt);
-
-  if (timed.length) {
-    const earliest = timed[0];
+  const pickBucket = (items: ProviderRestartInfo[]) => {
+    const ready = items.find((p) => p.readyNow);
+    if (ready) {
+      return {
+        readyNow: true,
+        needsAction: false,
+        restartAt: null,
+        providerId: ready.id,
+        providerLabel: ready.label,
+        reason: null,
+      };
+    }
+    const timed = items
+      .filter((p): p is ProviderRestartInfo & { restartAt: number } => typeof p.restartAt === "number" && p.restartAt > now)
+      .sort((a, b) => a.restartAt - b.restartAt);
+    if (timed.length) {
+      const earliest = timed[0];
+      return {
+        readyNow: false,
+        needsAction: false,
+        restartAt: earliest.restartAt,
+        providerId: earliest.id,
+        providerLabel: earliest.label,
+        reason: earliest.reason,
+      };
+    }
+    const action = items.find((p) => p.needsAction);
     return {
       readyNow: false,
-      needsAction: false,
-      restartAt: earliest.restartAt,
-      providerId: earliest.id,
-      providerLabel: earliest.label,
-      reason: earliest.reason,
-      perProvider,
+      needsAction: Boolean(action),
+      restartAt: null,
+      providerId: action?.id ?? null,
+      providerLabel: action?.label ?? null,
+      reason: action?.reason ?? "No configured provider is ready",
     };
-  }
+  };
 
-  const action = perProvider.find((p) => p.needsAction);
+  const overall = pickBucket(perProvider);
+  const visionItems = perProvider.filter((p) => p.supportsVision);
+  const vision = visionItems.length
+    ? pickBucket(visionItems)
+    : {
+        readyNow: false,
+        needsAction: true,
+        restartAt: null,
+        providerLabel: null,
+        reason: "No vision-capable provider configured",
+      };
+
   return {
-    readyNow: false,
-    needsAction: Boolean(action),
-    restartAt: null,
-    providerId: action?.id ?? null,
-    providerLabel: action?.label ?? null,
-    reason: action?.reason ?? "No configured provider is ready",
+    ...overall,
+    visionReadyNow: vision.readyNow,
+    visionRestartAt: vision.restartAt,
+    visionProviderLabel: vision.providerLabel,
+    visionReason: vision.reason,
     perProvider,
   };
 }
