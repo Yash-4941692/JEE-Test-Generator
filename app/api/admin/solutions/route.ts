@@ -62,6 +62,8 @@ export async function GET(request: Request) {
       "id,subject,chapter,year,type,statement_latex,options_json,correct_answer,solution_latex,solution_status,solution_provider,solution_model,solution_written_at",
       { count: "exact" },
     )
+    .not("solution_latex", "is", null)
+    .neq("solution_latex", "")
     .order("solution_written_at", { ascending: false, nullsFirst: false })
     .order("id", { ascending: true })
     .range(offset, offset + limit - 1);
