@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  PipelineBusyError,
   fetchSolutionPipeline,
   runSolutionWorker,
   type SolutionJobRow,
   type SolutionWorkerStats,
 } from "@/lib/api-client";
+import { formatCountdown, formatRestartClock, type RestartSummary } from "@/lib/ai/restart";
 import { Icon } from "@/components/icons";
 import { Notice, Spinner } from "@/components/ui";
 
@@ -23,6 +25,8 @@ const BATCH = 4;
 export function SolutionPipeline() {
   const [stats, setStats] = useState<SolutionWorkerStats | null>(null);
   const [recent, setRecent] = useState<SolutionJobRow[]>([]);
+  const [restart, setRestart] = useState<RestartSummary | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"run" | "drain" | "retry" | "pause" | null>(null);
   const [log, setLog] = useState<string[]>([]);
@@ -36,6 +40,7 @@ export function SolutionPipeline() {
       if (!mounted.current) return;
       setStats(data.stats);
       setRecent(data.recent);
+      if (data.restart) setRestart(data.restart);
       setError(null);
     } catch (e) {
       if (!mounted.current) return;
@@ -53,6 +58,13 @@ export function SolutionPipeline() {
       clearInterval(timer);
     };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!restart || restart.readyNow || !restart.restartAt) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [restart]);
 
   // Auto-run is the default: the point of the pipeline is that nobody has to
   // remember to press anything. Turning it off sticks, per browser.
@@ -74,6 +86,7 @@ export function SolutionPipeline() {
   const tick = useCallback(async () => {
     const result = await runSolutionWorker({ action: "run", batch: BATCH });
     if (result.stats) setStats(result.stats);
+    if (result.restart) setRestart(result.restart);
     const processed = result.processed ?? [];
     const done = processed.filter((item) => item.status === "cached" || item.status === "ai_verified").length;
     const failed = processed.filter((item) => item.status === "unavailable").length;
@@ -88,6 +101,7 @@ export function SolutionPipeline() {
       await tick();
       await refresh();
     } catch (e) {
+      if (e instanceof PipelineBusyError && e.restart) setRestart(e.restart);
       setError(e instanceof Error ? e.message : "The pipeline could not run.");
     } finally {
       setBusy(null);
@@ -115,6 +129,7 @@ export function SolutionPipeline() {
       }
       await refresh();
     } catch (e) {
+      if (e instanceof PipelineBusyError && e.restart) setRestart(e.restart);
       setError(e instanceof Error ? e.message : "The pipeline stopped: the model may be busy.");
     } finally {
       drainRef.current = false;
@@ -203,6 +218,52 @@ export function SolutionPipeline() {
         <Notice tone="warn" icon="alert" title="Pipeline">
           {error}
         </Notice>
+      )}
+
+      {restart && !restart.readyNow && (
+        <div
+          className="rounded-xl border px-3.5 py-2.5 text-xs"
+          style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-semibold">
+              <Icon name="timer" size={14} style={{ color: "var(--warn)" }} />
+              {restart.restartAt
+                ? restart.restartAt > now
+                  ? `Restart at ${formatRestartClock(restart.restartAt, now)} (in ${formatCountdown(restart.restartAt, now)})`
+                  : "Cooldown finished — ready to restart now"
+                : "Action needed before restarting"}
+            </span>
+            {restart.providerLabel ? (
+              <span className="badge badge-warn">
+                {restart.providerLabel}
+                {restart.reason ? ` · ${restart.reason}` : ""}
+              </span>
+            ) : null}
+          </div>
+          {restart.perProvider.filter((p) => !p.readyNow).length > 1 ? (
+            <p className="mt-1 text-[11px] muted">
+              {restart.perProvider
+                .filter((p) => !p.readyNow)
+                .map((p) =>
+                  p.restartAt
+                    ? `${p.label}: ${formatRestartClock(p.restartAt, now)}`
+                    : `${p.label}: ${p.reason ?? "needs action"}`,
+                )
+                .join(" · ")}
+            </p>
+          ) : null}
+        </div>
+      )}
+
+      {restart?.readyNow && restart.perProvider.some((p) => !p.readyNow && p.restartAt) && (
+        <p className="text-[11px] muted">
+          AI ready now ({restart.providerLabel}) · resting:{" "}
+          {restart.perProvider
+            .filter((p) => !p.readyNow && p.restartAt)
+            .map((p) => `${p.label} until ${formatRestartClock(p.restartAt!, now)}`)
+            .join(" · ")}
+        </p>
       )}
 
       <div className="space-y-1.5">

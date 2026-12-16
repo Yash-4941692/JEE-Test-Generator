@@ -25,6 +25,14 @@ import {
 import { describeSchema, validateAgainstSchema } from "../lib/ai/schema";
 import { providerConfigs } from "../lib/ai/config";
 import { classifyFailure, isDailyQuota, orderProviders } from "../lib/ai/index";
+import {
+  estimateProviderRestart,
+  formatCountdown,
+  nextMidnightInTimeZone,
+  nextUtcMidnight,
+  parseRetryDelayMs,
+  summarizeRestart,
+} from "../lib/ai/restart";
 import { MAX_BATCH_BYTES, MAX_BATCH_ROWS, planBatches } from "../lib/publish-batches";
 import { isReadable, issueLabel, issueSummary, stripExamHeader, textIssues } from "../lib/text-quality";
 import { activityCounts, filterActivity, mergeActivity, paperEntry, attemptEntry } from "../lib/activity";
@@ -1708,6 +1716,93 @@ function realPaper(
     "OpenRouter free-models-per-day is recognized as account-wide daily quota",
     isAccountWideQuota(new Error("429 Rate limit exceeded: free-models-per-day")),
   );
+
+  // Restart-time estimation (`lib/ai/restart.ts`)
+  check("parses Groq retry duration 5m58.128s", parseRetryDelayMs("Please try again in 5m58.128s.") === 358_128);
+  check("parses Gemini retry duration 34.12s", parseRetryDelayMs("Please retry in 34.12s") === 34_120);
+  check(
+    "ignores non-retry durations in text",
+    parseRetryDelayMs("24 hours quota window exceeded") === null,
+  );
+
+  const sampleNow = Date.UTC(2026, 11, 16, 11, 35, 0); // 2026-12-16T11:35:00Z
+  check(
+    "nextUtcMidnight returns 00:00Z of next UTC day",
+    nextUtcMidnight(sampleNow) === Date.UTC(2026, 11, 17, 0, 0, 0),
+  );
+  check(
+    "nextMidnightInTimeZone America/Los_Angeles in Dec (PST=UTC-8) is 08:00Z next day",
+    nextMidnightInTimeZone("America/Los_Angeles", sampleNow) === Date.UTC(2026, 11, 17, 8, 0, 0),
+  );
+
+  const allBlockedSummary = summarizeRestart(
+    [
+      {
+        id: "openrouter",
+        label: "OpenRouter",
+        cooling: true,
+        cooldownSeconds: 1500,
+        coolingUntil: sampleNow + 1_500_000,
+        lastOkAt: sampleNow - 10_000_000,
+        lastError: "429 Rate limit exceeded: free-models-per-day",
+        updatedAt: sampleNow - 300_000,
+        strikes: 216,
+        demoted: true,
+      },
+      {
+        id: "gemini",
+        label: "Google Gemini",
+        cooling: true,
+        cooldownSeconds: 300,
+        coolingUntil: sampleNow + 300_000,
+        lastOkAt: sampleNow - 10_000_000,
+        lastError: "429 You exceeded your current quota",
+        updatedAt: sampleNow - 300_000,
+        strikes: 255,
+        demoted: true,
+      },
+      {
+        id: "groq",
+        label: "Groq",
+        cooling: true,
+        cooldownSeconds: 300,
+        coolingUntil: sampleNow + 300_000,
+        lastOkAt: sampleNow - 400_000,
+        lastError: "429 Rate limit reached for model `openai/gpt-oss-120b` on tokens per day (TPD). Please try again in 5m58.128s.",
+        updatedAt: sampleNow - 300_000,
+        strikes: 27,
+        demoted: true,
+      },
+    ],
+    sampleNow,
+  );
+  check(
+    "summarizeRestart picks earliest cooling provider (Groq at +300s) over midnight daily resets",
+    !allBlockedSummary.readyNow &&
+      allBlockedSummary.providerId === "groq" &&
+      allBlockedSummary.restartAt === sampleNow + 300_000,
+    allBlockedSummary,
+  );
+  const openRouterInfo = estimateProviderRestart(
+    {
+      id: "openrouter",
+      label: "OpenRouter",
+      cooling: false,
+      cooldownSeconds: 0,
+      lastOkAt: sampleNow - 10_000_000,
+      lastError: "429 Rate limit exceeded: free-models-per-day",
+      updatedAt: sampleNow - 300_000,
+      strikes: 50,
+      demoted: true,
+    },
+    sampleNow,
+  );
+  check(
+    "OpenRouter free-models-per-day stays waiting until 00:00 UTC even after 30m cooldown",
+    !openRouterInfo.readyNow && openRouterInfo.restartAt === Date.UTC(2026, 11, 17, 0, 0, 0),
+    openRouterInfo,
+  );
+  check("formatCountdown formats minutes and seconds cleanly", formatCountdown(sampleNow + 342_000, sampleNow) === "5m 42s");
 }
 
 {

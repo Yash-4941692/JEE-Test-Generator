@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { AiBusyError, AiConfigError } from "@/lib/ai";
+import { AiBusyError, AiConfigError, getAiHealthSummary } from "@/lib/ai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { buildSolution, type SourceQuestion } from "@/lib/solution-writer";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -69,19 +69,29 @@ export async function POST(request: Request) {
 
   try {
     if (action === "stats") {
-      const { data: recent } = await client.rpc("recent_solution_jobs", { p_token: token, p_limit: 20 });
-      return NextResponse.json({ stats: await statsOf(), recent: recent ?? [] });
+      const [{ data: recent }, stats, health] = await Promise.all([
+        client.rpc("recent_solution_jobs", { p_token: token, p_limit: 20 }),
+        statsOf(),
+        getAiHealthSummary().catch(() => null),
+      ]);
+      return NextResponse.json({ stats, recent: recent ?? [], ...(health ? { restart: health.restart } : {}) });
     }
 
     if (action === "pause" || action === "resume") {
       await client.rpc("set_solution_worker", { p_token: token, p_on: action === "resume" });
-      return NextResponse.json({ stats: await statsOf() });
+      const [stats, health] = await Promise.all([statsOf(), getAiHealthSummary().catch(() => null)]);
+      return NextResponse.json({ stats, ...(health ? { restart: health.restart } : {}) });
     }
 
     if (action === "retry_failed") {
       const { data, error } = await client.rpc("retry_failed_solution_jobs", { p_token: token });
       if (error) throw new Error(error.message);
-      return NextResponse.json({ retried: Number(data ?? 0), stats: await statsOf() });
+      const [stats, health] = await Promise.all([statsOf(), getAiHealthSummary().catch(() => null)]);
+      return NextResponse.json({
+        retried: Number(data ?? 0),
+        stats,
+        ...(health ? { restart: health.restart } : {}),
+      });
     }
 
     // --- run -----------------------------------------------------------------
@@ -97,7 +107,8 @@ export async function POST(request: Request) {
 
     const ids = ((claimed ?? []) as { question_id: string }[]).map((row) => row.question_id);
     if (!ids.length) {
-      return NextResponse.json({ processed: [], stats: await statsOf() });
+      const [stats, health] = await Promise.all([statsOf(), getAiHealthSummary().catch(() => null)]);
+      return NextResponse.json({ processed: [], stats, ...(health ? { restart: health.restart } : {}) });
     }
 
     const { data: rows, error: readError } = await createAdminClient().from("questions").select(QUESTION_COLUMNS).in("id", ids);
@@ -148,12 +159,15 @@ export async function POST(request: Request) {
       processed.push(...results);
     }
 
-    return NextResponse.json({ processed, stats: await statsOf() });
+    const [stats, health] = await Promise.all([statsOf(), getAiHealthSummary().catch(() => null)]);
+    return NextResponse.json({ processed, stats, ...(health ? { restart: health.restart } : {}) });
   } catch (error) {
+    const health = await getAiHealthSummary().catch(() => null);
     return NextResponse.json(
       {
         error: error instanceof Error ? error.message : "The solution pipeline could not run.",
         retryable: true,
+        ...(health ? { restart: health.restart } : {}),
       },
       { status: 503 },
     );

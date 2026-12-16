@@ -1,6 +1,7 @@
 import { providerConfigs, type ProviderConfig } from "./config";
 import { loadSharedHealth, rememberHealth, type SharedHealth } from "./health";
 import { ProviderError, callGemini, callOpenAiCompatible, type CallArgs } from "./call";
+import { parseRetryDelayMs, summarizeRestart, type RestartSummary } from "./restart";
 import type { JsonSchema } from "./schema";
 import { validateAgainstSchema } from "./schema";
 
@@ -256,6 +257,17 @@ export function isAccountWideQuota(error: unknown): boolean {
   return /free-models-per-day|account|organization|billing/i.test(message);
 }
 
+function quotaCooldownMs(error: unknown): number {
+  const daily = isDailyQuota(error);
+  const headerMs = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;
+  const parsedMs = typeof headerMs === "number" && headerMs > 0 ? headerMs : parseRetryDelayMs(text(error));
+  if (parsedMs && parsedMs > 0) {
+    const cap = daily ? COOLDOWNS.quotaDaily : 600_000;
+    return Math.min(Math.max(parsedMs, COOLDOWNS.quota), cap);
+  }
+  return daily ? COOLDOWNS.quotaDaily : COOLDOWNS.quota;
+}
+
 // ---------------------------------------------------------------------------
 // Ordering
 // ---------------------------------------------------------------------------
@@ -441,8 +453,7 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
             sawBusy = true;
             quotaError = error;
             if (isAccountWideQuota(error)) {
-              const daily = isDailyQuota(error);
-              cool(config.id, daily ? COOLDOWNS.quotaDaily : COOLDOWNS.quota, text(error));
+              cool(config.id, quotaCooldownMs(error), text(error));
               stopProvider = true;
             }
             break; // try next model on per-model limits (e.g. gpt-oss-120b → gpt-oss-20b)
@@ -461,8 +472,7 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
       }
     }
     if (!answered && quotaError && !stopProvider) {
-      const daily = isDailyQuota(quotaError);
-      cool(config.id, daily ? COOLDOWNS.quotaDaily : COOLDOWNS.quota, text(quotaError));
+      cool(config.id, quotaCooldownMs(quotaError), text(quotaError));
     }
     // Reached only when every model on this provider failed. One strike for the
     // provider, not one per model, and ten of them demote it behind the others.
@@ -511,12 +521,17 @@ export interface ProviderStatus {
   configured: boolean;
   cooling: boolean;
   cooldownSeconds: number;
+  coolingUntil: number | null;
   model: string | null;
   lastOkAt: number | null;
   lastError: string | null;
+  updatedAt: number | null;
   /** Consecutive failures; at DEMOTE_AFTER the provider goes behind the others. */
   strikes: number;
   demoted: boolean;
+  restartAt?: number | null;
+  restartReason?: string | null;
+  needsAction?: boolean;
 }
 
 export function providerStatus(): { providers: ProviderStatus[]; order: string[] } {
@@ -525,20 +540,67 @@ export function providerStatus(): { providers: ProviderStatus[]; order: string[]
   const providers: ProviderStatus[] = configs.map((config) => {
     const state = health.get(config.id);
     const cooldownUntil = state?.cooldownUntil ?? 0;
+    const cooling = cooldownUntil > now;
     return {
       id: config.id,
       label: config.label,
       configured: true,
-      cooling: cooldownUntil > now,
-      cooldownSeconds: cooldownUntil > now ? Math.ceil((cooldownUntil - now) / 1000) : 0,
+      cooling,
+      cooldownSeconds: cooling ? Math.ceil((cooldownUntil - now) / 1000) : 0,
+      coolingUntil: cooling ? cooldownUntil : null,
       model: workingModel.get(config.id) ?? config.models[0] ?? null,
       lastOkAt: state?.lastOkAt ?? null,
       lastError: state?.lastError ?? null,
+      updatedAt: null,
       strikes: state?.failures ?? 0,
       demoted: (state?.failures ?? 0) >= DEMOTE_AFTER,
     };
   });
   return { providers, order: orderProviders(configs).map((config) => config.id) };
+}
+
+/**
+ * Combines in-memory instance health with the shared Supabase table and computes
+ * an honest restart time when all configured providers are waiting on limits.
+ */
+export async function getAiHealthSummary(): Promise<{
+  providers: ProviderStatus[];
+  order: string[];
+  restart: RestartSummary;
+}> {
+  const { providers: memoryProviders, order } = providerStatus();
+  const shared = await loadSharedHealth();
+  const now = Date.now();
+  const merged = memoryProviders.map((provider) => {
+    const known = shared.get(provider.id);
+    if (!known) return provider;
+    const coolingUntil = Math.max(provider.coolingUntil ?? 0, known.coolingUntil);
+    const cooling = coolingUntil > now;
+    return {
+      ...provider,
+      cooling,
+      cooldownSeconds: cooling ? Math.ceil((coolingUntil - now) / 1000) : 0,
+      coolingUntil: cooling ? coolingUntil : null,
+      lastError: provider.lastError ?? known.lastError,
+      lastOkAt: provider.lastOkAt ?? (known.lastOkAt || null),
+      updatedAt: known.updatedAt || null,
+      strikes: Math.max(provider.strikes, known.strikes),
+      demoted: Math.max(provider.strikes, known.strikes) >= DEMOTE_AFTER,
+    };
+  });
+
+  const restart = summarizeRestart(merged, now);
+  const byId = new Map(restart.perProvider.map((item) => [item.id, item]));
+  const providers = merged.map((provider) => {
+    const info = byId.get(provider.id);
+    return {
+      ...provider,
+      restartAt: info?.restartAt ?? null,
+      restartReason: info?.reason ?? null,
+      needsAction: info?.needsAction ?? false,
+    };
+  });
+  return { providers, order, restart };
 }
 
 // ---------------------------------------------------------------------------
