@@ -8,6 +8,7 @@ import { normalizeQuestionType, readQuestionDifficulty } from "./question-type";
 import type { PublishError, PublishResult } from "./admin-types";
 import { planBatches } from "./publish-batches";
 import type { SolutionStatus } from "./types";
+import type { RestartSummary } from "./ai/restart";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -335,13 +336,18 @@ export interface AiProviderStatus {
   configured: boolean;
   cooling: boolean;
   cooldownSeconds: number;
+  coolingUntil?: number | null;
   model: string | null;
   lastOkAt: number | null;
   lastError: string | null;
+  updatedAt?: number | null;
   /** Consecutive provider-level failures. */
   strikes: number;
   /** True once it has failed ten in a row and been moved behind the others. */
   demoted: boolean;
+  restartAt?: number | null;
+  restartReason?: string | null;
+  needsAction?: boolean;
 }
 
 /** The vendor's own answer to a one-line test call. */
@@ -356,6 +362,7 @@ export interface AiProbe {
 export interface AiStatus {
   providers: AiProviderStatus[];
   order: string[];
+  restart?: RestartSummary;
   available: Array<{ id: string; configured: boolean }>;
   /** Providers that have a key but are skipped on purpose, and why. */
   sidelined: Record<string, string>;
@@ -378,6 +385,7 @@ export async function fetchAiStatus(probe = false): Promise<AiStatus> {
   return {
     providers: json.providers ?? [],
     order: json.order ?? [],
+    restart: json.restart,
     available: json.available ?? [],
     sidelined: json.sidelined ?? {},
     configured: json.configured ?? 0,
@@ -616,11 +624,21 @@ export type SolutionJobRow = {
   chapter: string | null;
 };
 
+export class PipelineBusyError extends Error {
+  restart?: RestartSummary;
+  constructor(message: string, restart?: RestartSummary) {
+    super(message);
+    this.name = "PipelineBusyError";
+    this.restart = restart;
+  }
+}
+
 export type SolutionWorkerResult = {
   stats: SolutionWorkerStats | null;
   recent?: SolutionJobRow[];
   processed?: { id: string; status: string; note?: string }[];
   retried?: number;
+  restart?: RestartSummary;
   error?: string;
 };
 
@@ -641,21 +659,25 @@ export async function runSolutionWorker(input: {
     body: JSON.stringify(input),
   });
   const json = (await res.json().catch(() => ({}))) as Partial<SolutionWorkerResult> & { error?: string };
-  if (!res.ok) throw new Error(json.error ?? `The solution pipeline could not run (${res.status}).`);
+  if (!res.ok) {
+    throw new PipelineBusyError(json.error ?? `The solution pipeline could not run (${res.status}).`, json.restart);
+  }
   return {
     stats: (json.stats ?? null) as SolutionWorkerStats | null,
     recent: json.recent,
     processed: json.processed,
     retried: json.retried,
+    restart: json.restart,
   };
 }
 
 export async function fetchSolutionPipeline(): Promise<{
   stats: SolutionWorkerStats | null;
   recent: SolutionJobRow[];
+  restart?: RestartSummary;
 }> {
   const result = await runSolutionWorker({ action: "stats" });
-  return { stats: result.stats, recent: result.recent ?? [] };
+  return { stats: result.stats, recent: result.recent ?? [], restart: result.restart };
 }
 
 export interface GeminiCondenseCounts {
@@ -688,8 +710,13 @@ export async function runGeminiCondense(batch = 4): Promise<GeminiCondenseResult
     headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify({ batch }),
   });
-  const json = (await res.json().catch(() => ({}))) as Partial<GeminiCondenseResult> & { error?: string };
-  if (!res.ok) throw new Error(json.error ?? `Could not clean up solutions (${res.status}).`);
+  const json = (await res.json().catch(() => ({}))) as Partial<GeminiCondenseResult> & {
+    error?: string;
+    restart?: RestartSummary;
+  };
+  if (!res.ok) {
+    throw new PipelineBusyError(json.error ?? `Could not clean up solutions (${res.status}).`, json.restart);
+  }
   return {
     processed: Number(json.processed ?? 0),
     condensed: Number(json.condensed ?? 0),

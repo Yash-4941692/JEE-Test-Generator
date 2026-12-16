@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { AiBusyError, AiConfigError, getAiHealthSummary } from "@/lib/ai";
 import { isAdminRequest } from "@/lib/api-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -171,6 +172,7 @@ export async function POST(request: Request) {
 
     for (let index = 0; index < picked.length; index += CONCURRENCY) {
       const slice = picked.slice(index, index + CONCURRENCY);
+      let quotaAbortError: Error | null = null;
       const sliceResults = await Promise.all(
         slice.map(async (row) => {
           const oldText = String(row.solution_latex ?? "");
@@ -241,11 +243,25 @@ export async function POST(request: Request) {
 
             await client.from("questions").update({ solution_condensed_at: now }).eq("id", question.id);
             return { id: question.id, outcome: "kept" as const, oldLen: oldText.length, newLen: oldText.length };
-          } catch {
+          } catch (error) {
+            if (error instanceof AiBusyError || error instanceof AiConfigError) {
+              quotaAbortError = error;
+            }
             return { id: question.id, outcome: "retry" as const, oldLen: oldText.length, newLen: oldText.length };
           }
         }),
       );
+      if (quotaAbortError) {
+        const health = await getAiHealthSummary().catch(() => null);
+        return NextResponse.json(
+          {
+            error: (quotaAbortError as Error).message,
+            retryable: true,
+            ...(health ? { restart: health.restart } : {}),
+          },
+          { status: 503 },
+        );
+      }
       results.push(...sliceResults);
     }
 

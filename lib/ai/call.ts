@@ -30,11 +30,35 @@ function parseDataUri(url: string): { mimeType: string; data: string } | null {
 
 export class ProviderError extends Error {
   status?: number;
-  constructor(message: string, status?: number) {
+  retryAfterMs?: number;
+  constructor(message: string, status?: number, retryAfterMs?: number) {
     super(message);
     this.name = "ProviderError";
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+function parseHeaderDelayMs(headers: Headers): number | undefined {
+  const retryAfter = headers.get("retry-after")?.trim();
+  if (retryAfter) {
+    const secs = Number(retryAfter);
+    if (Number.isFinite(secs) && secs > 0) return Math.ceil(secs * 1000);
+    const until = Date.parse(retryAfter);
+    if (!Number.isNaN(until) && until > Date.now()) return until - Date.now();
+  }
+  const reset = headers.get("x-ratelimit-reset")?.trim();
+  if (reset) {
+    const num = Number(reset);
+    if (Number.isFinite(num) && num > 1_000_000_000_000) {
+      const delta = num - Date.now();
+      if (delta > 0) return delta;
+    } else if (Number.isFinite(num) && num > 1_000_000_000) {
+      const delta = num * 1000 - Date.now();
+      if (delta > 0) return delta;
+    }
+  }
+  return undefined;
 }
 
 function timeoutMs(): number {
@@ -176,6 +200,7 @@ export async function callOpenAiCompatible(
       throw new ProviderError(
         `${config.label} ${model}: ${response.status} ${errorMessage(json, raw.slice(0, 200))}`.trim(),
         response.status,
+        parseHeaderDelayMs(response.headers),
       );
     }
 

@@ -6,12 +6,14 @@ import { isBonusAnswer } from "@/lib/scoring";
 import { Icon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
 import {
+  PipelineBusyError,
   fetchGeminiCondenseCount,
   fetchWrittenSolutions,
   rewriteWrittenSolution,
   runGeminiCondense,
   type WrittenSolution,
 } from "@/lib/api-client";
+import { formatCountdown, formatRestartClock } from "@/lib/ai/restart";
 
 /**
  * The written bank, readable.
@@ -157,7 +159,13 @@ export function WrittenSolutions() {
       }
       await load(0, false);
     } catch (e) {
-      setCondenseNote(e instanceof Error ? e.message : "Could not clean up solutions.");
+      if (e instanceof PipelineBusyError && e.restart && !e.restart.readyNow && e.restart.restartAt) {
+        const at = formatRestartClock(e.restart.restartAt);
+        const wait = formatCountdown(e.restart.restartAt);
+        setCondenseNote(`Paused on rate limit — restart at ${at} (in ${wait}).`);
+      } else {
+        setCondenseNote(e instanceof Error ? e.message : "Could not clean up solutions.");
+      }
     } finally {
       condenseRef.current = false;
       setCondensing(false);

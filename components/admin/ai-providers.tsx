@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { fetchAiStatus, type AiStatus, type AiProbe } from "@/lib/api-client";
+import { formatCountdown, formatRestartClock } from "@/lib/ai/restart";
 import { Icon } from "@/components/icons";
 import { Spinner } from "@/components/ui";
 
@@ -18,6 +19,7 @@ export function AiProvidersCard() {
   const [error, setError] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
   const [probes, setProbes] = useState<AiProbe[] | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     try {
@@ -49,6 +51,16 @@ export function AiProvidersCard() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    const hasFutureWait =
+      Boolean(status?.restart?.restartAt && status.restart.restartAt > Date.now()) ||
+      Boolean(status?.providers.some((p) => p.cooling || (p.restartAt && p.restartAt > Date.now())));
+    if (!hasFutureWait) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [status]);
+
   if (error) {
     return (
       <div className="card p-4 text-xs" style={{ color: "var(--danger)" }}>
@@ -79,9 +91,22 @@ export function AiProvidersCard() {
   return (
     <div className="card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="flex items-center gap-1.5 text-sm font-semibold">
+        <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
           <Icon name="sparkles" size={14} /> AI providers
           <span className="badge">{status.configured} configured</span>
+          {status.restart ? (
+            status.restart.readyNow ? (
+              <span className="badge badge-success">ready now</span>
+            ) : status.restart.restartAt ? (
+              <span className="badge badge-warn">
+                {status.restart.restartAt > now
+                  ? `restart at ${formatRestartClock(status.restart.restartAt, now)} (${formatCountdown(status.restart.restartAt, now)})`
+                  : "ready to restart now"}
+              </span>
+            ) : (
+              <span className="badge badge-warn">{status.restart.reason ?? "action needed"}</span>
+            )
+          ) : null}
         </p>
         <div className="flex items-center gap-1.5">
           <button className="btn btn-sm" onClick={() => void probe()} disabled={probing}>
@@ -96,7 +121,16 @@ export function AiProvidersCard() {
 
       <ul className="mt-2 space-y-1.5">
         {status.providers.map((provider, index) => {
-          const tone = provider.cooling ? "var(--warn)" : "var(--success)";
+          const waiting = Boolean(provider.cooling || (provider.restartAt && provider.restartAt > now) || provider.needsAction);
+          const tone = waiting ? "var(--warn)" : "var(--success)";
+          const waitUntil =
+            provider.restartAt && provider.restartAt > now
+              ? provider.restartAt
+              : provider.coolingUntil && provider.coolingUntil > now
+                ? provider.coolingUntil
+                : provider.cooling && provider.cooldownSeconds > 0
+                  ? now + provider.cooldownSeconds * 1000
+                  : null;
           return (
             <li key={provider.id} className="flex flex-wrap items-center gap-2 text-[11px]">
               <span className="badge" style={{ minWidth: 18, justifyContent: "center" }}>{index + 1}</span>
@@ -107,11 +141,13 @@ export function AiProvidersCard() {
                   aria-hidden="true"
                   style={{ width: 6, height: 6, borderRadius: 999, background: tone, display: "inline-block" }}
                 />
-                {provider.cooling
-                  ? `resting ${provider.cooldownSeconds}s`
-                  : provider.demoted
-                    ? `last in line · ${provider.strikes} errors in a row`
-                    : "ready"}
+                {provider.needsAction
+                  ? provider.restartReason ?? "needs action"
+                  : waitUntil && waitUntil > now
+                    ? `${provider.restartReason ? `${provider.restartReason} · ` : "resting "}until ${formatRestartClock(waitUntil, now)} (${formatCountdown(waitUntil, now)})`
+                    : provider.demoted
+                      ? `last in line · ${provider.strikes} errors in a row`
+                      : "ready"}
               </span>
               {provider.lastError ? (
                 <span className="muted truncate" style={{ maxWidth: 320 }} title={provider.lastError}>
