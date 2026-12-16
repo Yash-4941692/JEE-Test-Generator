@@ -31,6 +31,13 @@ export interface SourceQuestion {
   correct_answer: string;
   solution_latex: string | null;
   solution_status: string | null;
+  diagram_urls?: string[] | null;
+}
+
+export function questionImages(q: Pick<SourceQuestion, "diagram_urls">): string[] {
+  return (q.diagram_urls ?? [])
+    .filter((u): u is string => typeof u === "string" && /^data:image\/|^https?:\/\//i.test(u.trim()))
+    .slice(0, 4);
 }
 
 export interface GeneratedSolution {
@@ -79,7 +86,7 @@ const SCRATCHPAD_RE =
   /\b(?:wait,?\s+(?:let us|let's|no,|actually|i\s+need|using)|let\s+us\s+re-?(?:evaluate|verify|solve|check|add)|let's\s+re-?(?:evaluate|verify|solve|check|add)|let\s+us\s+double[- ]?check|wait\s*[—-])\b/i;
 
 const KEY_FORCING_RE =
-  /\b(?:answer\s+key|key\s+says|official\s+(?:answer\s+)?key|printed\s+key|given\s+answer|using\s+correct\s+values|or\s+similar\s+gives|known\s+derivation|not\s+matching\s+the\s+options|does\s+not\s+match\s+any\s+option|doesn't\s+match\s+any\s+option|closest\s+option|assuming\s+a\s+typo|since\s+the\s+(?:official\s+)?answer\s+is)\b/i;
+  /\b(?:answer\s+key|key\s+says|official\s+(?:answer\s+)?key|printed\s+key|given\s+answer|using\s+correct\s+values|or\s+similar\s+gives|known\s+derivation|not\s+matching\s+the\s+options|does\s+not\s+match\s+any\s+option|doesn't\s+match\s+any\s+option|closest\s+option|assuming\s+a\s+typo|since\s+the\s+(?:official\s+)?answer\s+is|corresponding\s+to\s+the\s+given\s+options|(?:effective|required|correct)\s+\w+\s+for\s+option\s*\(?[A-D]\)?|looking\s+at\s+option\s*\(?[A-D]\)?|from\s+the\s+options,?\s+(?:we|the)|to\s+match\s+(?:the\s+)?option)\b/i;
 
 export function hasScratchpadChatter(text: string): boolean {
   return SCRATCHPAD_RE.test(text);
@@ -98,17 +105,18 @@ export function needsCondense(text: string, limit = MAX_CONCISE_CHARS): boolean 
 }
 
 /**
- * Stored Gemini solutions need cleanup only when they:
+ * Stored Gemini solutions need cleanup when they:
+ * - belong to a diagram question that was previously solved blind without its image,
  * - leak scratchpad chatter or force/cite the answer key (must be re-solved blind),
  * - are a single unbroken paragraph with zero line breaks, or
  * - exceed 1500 chars of padded prose.
- * Clean, multi-line solutions <= 1500 chars are left untouched — big problems
- * that genuinely need full steps keep them.
+ * Clean, multi-line solutions <= 1500 chars without diagrams are left untouched —
+ * big problems that genuinely need full steps keep them.
  */
-export function needsStoredCondense(text: string): boolean {
+export function needsStoredCondense(text: string, hasDiagrams = false): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  return isTaintedSolution(trimmed) || !trimmed.includes("\n") || trimmed.length > MAX_CONCISE_CHARS;
+  return hasDiagrams || isTaintedSolution(trimmed) || !trimmed.includes("\n") || trimmed.length > MAX_CONCISE_CHARS;
 }
 
 export function isCondensedImprovement(original: string, candidate: string): boolean {
@@ -145,11 +153,15 @@ function describe(q: SourceQuestion, includeKey = false): string {
     : includeKey
       ? `Official answer key: ${q.correct_answer}`
       : "";
+  const diagrams = questionImages(q).length
+    ? "Diagram(s) attached: read all geometry, labels, axes, circuit values, and graph coordinates directly from the attached image(s). Never invent or reverse-engineer missing values from the options."
+    : "";
   return [
     `Subject: ${q.subject}`,
     `Chapter: ${q.chapter}`,
     `Type: ${q.type === "MCQ" ? "single-correct MCQ with options A-D" : "numerical-value question (no options)"}`,
     `Question:\n${q.statement_latex}`,
+    diagrams,
     options ? `Options:\n${options}` : "",
     key,
   ]
@@ -280,6 +292,7 @@ async function writeDraft(
   q: SourceQuestion,
   previous?: { answer: string; wanted: string },
 ): Promise<{ latex: string; finalAnswer: string; provider: string; model: string } | null> {
+  const images = questionImages(q);
   const first = await generateJson<{ solution_latex: string; final_answer: string }>({
     prompt: solvePrompt(q, previous),
     schema: SOLUTION_SCHEMA,
@@ -290,6 +303,7 @@ async function writeDraft(
     // the same budget, and a truncated answer is a JSON error rather than a
     // short solution. The ceiling costs nothing unless it is used.
     maxOutputTokens: 8192,
+    images,
   });
 
   let latex = cleanSolutionText(first.data?.solution_latex ?? "");
@@ -309,6 +323,7 @@ async function writeDraft(
         temperature: 0,
         topP: 0.85,
         maxOutputTokens: 4096,
+        images,
       });
       const candidate = cleanSolutionText(condensed.data?.solution_latex ?? "");
       const candidateAnswer = (condensed.data?.final_answer ?? finalAnswer).trim();
@@ -335,6 +350,7 @@ async function writeDraft(
         temperature: 0,
         topP: 0.8,
         maxOutputTokens: 8192,
+        images,
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
       // Only accept the repair when it renders and preserves every digit: a
@@ -402,12 +418,14 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
   const draft = cleanSolutionText(q.solution_latex ?? "");
   if (!draft) return null;
 
+  const images = questionImages(q);
   const first = await generateJson<{ solution_latex: string; final_answer: string }>({
     prompt: reformatPrompt(q, draft, note),
     schema: SOLUTION_SCHEMA,
     temperature: 0,
     topP: 0.9,
     maxOutputTokens: 8192,
+    images,
   });
 
   let latex = cleanSolutionText(first.data?.solution_latex ?? "");
@@ -426,6 +444,7 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
         temperature: 0,
         topP: 0.8,
         maxOutputTokens: 8192,
+        images,
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
       if (!candidate || digitSequence(candidate) !== digitSequence(latex)) break;
@@ -466,19 +485,20 @@ export interface CondensedStoredResult {
  */
 export async function condenseStoredSolution(q: SourceQuestion): Promise<CondensedStoredResult | null> {
   const draft = cleanSolutionText(q.solution_latex ?? "");
-  if (!draft || !needsStoredCondense(draft)) {
+  const images = questionImages(q);
+  const hasDiagrams = images.length > 0;
+  if (!draft || !needsStoredCondense(draft, hasDiagrams)) {
     return { outcome: "kept", latex: draft, provider: "", model: "" };
   }
 
   const bonus = isBonusAnswer(q.correct_answer);
 
-  // Tainted drafts (scratchpad chatter or key-forcing) cannot be trusted by
-  // condensing them — re-solve honestly from scratch instead.
-  if (isTaintedSolution(draft)) {
+  // Tainted drafts or diagram questions previously solved without seeing the
+  // diagram cannot be trusted by condensing the old text — re-solve honestly
+  // from scratch with the image attached.
+  if (isTaintedSolution(draft) || hasDiagrams) {
     let solved = await writeDraft(q);
     if (!solved) {
-      // Only a blind solve error or tainted output — try once more only if
-      // the first blind attempt produced an answer we can correct honestly.
       return { outcome: "withhold", latex: "", provider: "", model: "" };
     }
     let verified =
@@ -508,6 +528,7 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
     temperature: 0,
     topP: 0.85,
     maxOutputTokens: 4096,
+    images,
   });
 
   let latex = cleanSolutionText(condensed.data?.solution_latex ?? "");
@@ -525,6 +546,7 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
         temperature: 0,
         topP: 0.8,
         maxOutputTokens: 8192,
+        images,
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
       if (!candidate || digitSequence(candidate) !== digitSequence(latex)) break;

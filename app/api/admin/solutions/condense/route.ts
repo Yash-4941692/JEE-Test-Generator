@@ -5,6 +5,7 @@ import {
   condenseStoredSolution,
   isTaintedSolution,
   needsStoredCondense,
+  questionImages,
   type SourceQuestion,
 } from "@/lib/solution-writer";
 import type { QuestionType } from "@/lib/types";
@@ -24,6 +25,7 @@ type Row = {
   correct_answer: string | null;
   solution_latex: string | null;
   solution_status: string | null;
+  diagram_urls: string[] | null;
 };
 
 async function allowed(request: Request): Promise<boolean> {
@@ -37,7 +39,9 @@ async function fetchUncondensedGeminiRows() {
   const client = createAdminClient();
   const { data, error } = await client
     .from("questions")
-    .select("id,type,subject,chapter,statement_latex,options_json,correct_answer,solution_latex,solution_status")
+    .select(
+      "id,type,subject,chapter,statement_latex,options_json,correct_answer,solution_latex,solution_status,diagram_urls",
+    )
     .is("solution_condensed_at", null)
     .neq("solution_status", "official")
     .not("solution_latex", "is", null)
@@ -47,13 +51,17 @@ async function fetchUncondensedGeminiRows() {
   return (data ?? []) as Row[];
 }
 
+function rowNeedsWork(row: Row): boolean {
+  return needsStoredCondense(String(row.solution_latex ?? ""), questionImages(row).length > 0);
+}
+
 export async function GET(request: Request) {
   if (!(await allowed(request))) {
     return NextResponse.json({ error: "Administrators only." }, { status: 403 });
   }
   try {
     const rows = await fetchUncondensedGeminiRows();
-    const remaining = rows.filter((row) => needsStoredCondense(String(row.solution_latex ?? ""))).length;
+    const remaining = rows.filter(rowNeedsWork).length;
     return NextResponse.json({ remaining }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return NextResponse.json(
@@ -79,9 +87,7 @@ export async function POST(request: Request) {
   const client = createAdminClient();
   try {
     const rows = await fetchUncondensedGeminiRows();
-    const alreadyShortIds = rows
-      .filter((row) => !needsStoredCondense(String(row.solution_latex ?? "")))
-      .map((row) => row.id);
+    const alreadyShortIds = rows.filter((row) => !rowNeedsWork(row)).map((row) => row.id);
 
     if (alreadyShortIds.length) {
       await client
@@ -91,13 +97,13 @@ export async function POST(request: Request) {
     }
 
     const verbose = rows
-      .filter((row) => needsStoredCondense(String(row.solution_latex ?? "")))
+      .filter(rowNeedsWork)
       .sort((a, b) => {
         const aText = String(a.solution_latex ?? "");
         const bText = String(b.solution_latex ?? "");
-        const aTainted = isTaintedSolution(aText) ? 1 : 0;
-        const bTainted = isTaintedSolution(bText) ? 1 : 0;
-        if (aTainted !== bTainted) return bTainted - aTainted;
+        const aPriority = isTaintedSolution(aText) || questionImages(a).length > 0 ? 1 : 0;
+        const bPriority = isTaintedSolution(bText) || questionImages(b).length > 0 ? 1 : 0;
+        if (aPriority !== bPriority) return bPriority - aPriority;
         return bText.length - aText.length;
       });
 
@@ -129,6 +135,7 @@ export async function POST(request: Request) {
             correct_answer: String(row.correct_answer ?? ""),
             solution_latex: oldText,
             solution_status: (row.solution_status as string | null) ?? null,
+            diagram_urls: Array.isArray(row.diagram_urls) ? row.diagram_urls : null,
           };
 
           try {

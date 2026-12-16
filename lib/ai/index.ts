@@ -40,6 +40,15 @@ export interface GenerateArgs {
   temperature?: number;
   topP?: number;
   maxOutputTokens?: number;
+  /** Question diagrams (data URIs or URLs). When non-empty, only vision models are called. */
+  images?: string[];
+}
+
+export function supportsVision(providerId: string, model: string): boolean {
+  if (providerId === "gemini") return true;
+  return /(-vl\b|vision|pixtral|gpt-4o|claude-3|claude-4|gemini|llama-4|scout|maverick|qwen.*vl|internvl|llava)/i.test(
+    model,
+  );
 }
 
 export interface GenerateResult<T> {
@@ -314,7 +323,7 @@ function parseJson(textIn: string): unknown {
 async function askProvider(
   config: ProviderConfig,
   model: string,
-  args: Required<GenerateArgs>,
+  args: Required<Omit<GenerateArgs, "images">> & { images: string[] },
 ): Promise<string> {
   const callArgs: CallArgs = {
     prompt: args.prompt,
@@ -322,6 +331,7 @@ async function askProvider(
     temperature: args.temperature,
     topP: args.topP,
     maxOutputTokens: args.maxOutputTokens,
+    images: args.images,
   };
   return config.kind === "gemini"
     ? callGemini(config, model, callArgs)
@@ -341,12 +351,14 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
     );
   }
 
-  const full: Required<GenerateArgs> = {
+  const images = (args.images ?? []).filter((img) => typeof img === "string" && img.trim().length > 0).slice(0, 4);
+  const full = {
     prompt: args.prompt,
     schema: args.schema,
     temperature: args.temperature ?? 0.2,
     topP: args.topP ?? 0.95,
     maxOutputTokens: args.maxOutputTokens ?? 4096,
+    images,
   };
 
   const attempts: string[] = [];
@@ -375,8 +387,13 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
   );
 
   for (const config of ordered) {
+    const candidateModels = modelsFor(config).filter((model) => !images.length || supportsVision(config.id, model));
+    // Text-only providers (such as Groq's GPT-OSS) cannot see question
+    // diagrams; skip them cleanly without adding failure strikes.
+    if (!candidateModels.length) continue;
+
     let answered = false;
-    for (const model of modelsFor(config)) {
+    for (const model of candidateModels) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const raw = await askProvider(config, model, full);
@@ -429,6 +446,12 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
     // Reached only when every model on this provider failed. One strike for the
     // provider, not one per model, and ten of them demote it behind the others.
     if (!answered && lastError) noteProviderFailure(config.id, text(lastError));
+  }
+
+  if (images.length && !attempts.length) {
+    throw new AiConfigError(
+      "No vision-capable AI provider is configured to inspect question diagrams (configure GEMINI_API_KEY or a vision model).",
+    );
   }
 
   // The provider's own sentence is the only thing that says *what to do*, so it
@@ -527,7 +550,7 @@ export async function probeProviders(): Promise<ProbeResult[]> {
     required: ["ok"],
   } as unknown as JsonSchema;
 
-  const args: Required<GenerateArgs> = {
+  const args = {
     prompt:
       'Reply with exactly this JSON and nothing else: {"ok":true}. ' +
       "This is a connectivity check for a study app; no other output is wanted.",
@@ -535,6 +558,7 @@ export async function probeProviders(): Promise<ProbeResult[]> {
     temperature: 0,
     topP: 1,
     maxOutputTokens: 512,
+    images: [] as string[],
   };
 
   return Promise.all(

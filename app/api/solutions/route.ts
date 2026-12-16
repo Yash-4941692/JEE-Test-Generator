@@ -10,7 +10,7 @@ export const maxDuration = 120;
 const MAX_PER_CALL = 3;
 
 const QUESTION_COLUMNS =
-  "id,type,subject,chapter,statement_latex,options_json,correct_answer,solution_latex,solution_status";
+  "id,type,subject,chapter,statement_latex,options_json,correct_answer,solution_latex,solution_status,diagram_urls";
 
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);
