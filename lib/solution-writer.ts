@@ -86,7 +86,7 @@ const SCRATCHPAD_RE =
   /\b(?:wait,?\s+(?:let us|let's|no,|actually|i\s+need|using)|let\s+us\s+re-?(?:evaluate|verify|solve|check|add)|let's\s+re-?(?:evaluate|verify|solve|check|add)|let\s+us\s+double[- ]?check|wait\s*[—-])\b/i;
 
 const KEY_FORCING_RE =
-  /\b(?:answer\s+key|key\s+says|official\s+(?:answer\s+)?key|printed\s+key|given\s+answer|using\s+correct\s+values|or\s+similar\s+gives|known\s+derivation|not\s+matching\s+the\s+options|does\s+not\s+match\s+any\s+option|doesn't\s+match\s+any\s+option|closest\s+option|assuming\s+a\s+typo|since\s+the\s+(?:official\s+)?answer\s+is|corresponding\s+to\s+the\s+given\s+options|(?:effective|required|correct)\s+\w+\s+for\s+option\s*\(?[A-D]\)?|looking\s+at\s+option\s*\(?[A-D]\)?|from\s+the\s+options,?\s+(?:we|the)|to\s+match\s+(?:the\s+)?option)\b/i;
+  /\b(?:answer\s+key|key\s+says|official\s+(?:answer\s+)?key|printed\s+key|given\s+answer|using\s+correct\s+values|or\s+similar\s+gives|known\s+derivation|not\s+matching\s+the\s+options|does\s+not\s+match\s+any\s+option|doesn't\s+match\s+any\s+option|closest\s+option|assuming\s+a\s+typo|since\s+the\s+(?:official\s+)?answer\s+is|corresponding\s+to\s+the\s+given\s+options|(?:effective|required|correct)\s+\w+\s+for\s+option\s*\(?[A-D]\)?|looking\s+at\s+option\s*\(?[A-D]\)?|to\s+match\s+(?:the\s+)?option)\b/i;
 
 export function hasScratchpadChatter(text: string): boolean {
   return SCRATCHPAD_RE.test(text);
