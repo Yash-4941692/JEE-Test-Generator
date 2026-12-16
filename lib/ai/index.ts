@@ -244,7 +244,16 @@ export function classifyFailure(error: unknown): FailureKind {
  */
 export function isDailyQuota(error: unknown): boolean {
   const message = text(error);
-  return /per\s*day|perday|\bdaily\b|\bRPD\b|requests per day|quota_exceeded.*day/i.test(message);
+  return /per\s*day|perday|\bdaily\b|\bRPD\b|\bTPD\b|requests per day|tokens per day|quota_exceeded.*day/i.test(
+    message,
+  );
+}
+
+/** True when a 429 applies to the entire account rather than one model (so trying sibling models cannot help). */
+export function isAccountWideQuota(error: unknown): boolean {
+  const message = text(error);
+  if (/for model\b/i.test(message)) return false;
+  return /free-models-per-day|account|organization|billing/i.test(message);
 }
 
 // ---------------------------------------------------------------------------
@@ -393,7 +402,10 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
     if (!candidateModels.length) continue;
 
     let answered = false;
+    let stopProvider = false;
+    let quotaError: unknown = null;
     for (const model of candidateModels) {
+      if (stopProvider) break;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const raw = await askProvider(config, model, full);
@@ -416,19 +428,24 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
           }
           if (kind === "auth") {
             cool(config.id, COOLDOWNS.auth, text(error));
-            attempt = 2; // stop this provider entirely
+            stopProvider = true;
             break;
           }
           if (kind === "policy") {
             cool(config.id, COOLDOWNS.policy, text(error));
             sawPolicy = true;
+            stopProvider = true;
             break; // every model on this account is refused the same way
           }
           if (kind === "quota") {
-            const daily = isDailyQuota(error);
-            cool(config.id, daily ? COOLDOWNS.quotaDaily : COOLDOWNS.quota, text(error));
             sawBusy = true;
-            break; // next provider: the quota is per account, not per model
+            quotaError = error;
+            if (isAccountWideQuota(error)) {
+              const daily = isDailyQuota(error);
+              cool(config.id, daily ? COOLDOWNS.quotaDaily : COOLDOWNS.quota, text(error));
+              stopProvider = true;
+            }
+            break; // try next model on per-model limits (e.g. gpt-oss-120b → gpt-oss-20b)
           }
           if (kind === "transient" || kind === "malformed") {
             cool(config.id, COOLDOWNS.transient, text(error));
@@ -442,6 +459,10 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
           break; // unknown: next model, but do not poison the provider's health
         }
       }
+    }
+    if (!answered && quotaError && !stopProvider) {
+      const daily = isDailyQuota(quotaError);
+      cool(config.id, daily ? COOLDOWNS.quotaDaily : COOLDOWNS.quota, text(quotaError));
     }
     // Reached only when every model on this provider failed. One strike for the
     // provider, not one per model, and ten of them demote it behind the others.

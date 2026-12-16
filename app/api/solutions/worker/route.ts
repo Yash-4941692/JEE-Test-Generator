@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { AiBusyError, AiConfigError } from "@/lib/ai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { buildSolution, type SourceQuestion } from "@/lib/solution-writer";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -107,6 +108,7 @@ export async function POST(request: Request) {
 
     for (let index = 0; index < ids.length; index += CONCURRENCY) {
       const slice = ids.slice(index, index + CONCURRENCY);
+      let quotaAbortError: Error | null = null;
       const results = await Promise.all(
         slice.map(async (id) => {
           const question = byId.get(id);
@@ -123,12 +125,26 @@ export async function POST(request: Request) {
             const result = await buildSolution(client, question, token);
             return { id, status: result.status, note: result.note || undefined };
           } catch (error) {
+            if (error instanceof AiBusyError || error instanceof AiConfigError) {
+              quotaAbortError = error;
+              return { id, status: "deferred" };
+            }
             const note = error instanceof Error ? error.message : "The solution writer failed.";
             await client.rpc("finish_solution_job", { p_token: token, p_id: id, p_ok: false, p_note: note });
             return { id, status: "unavailable", note };
           }
         }),
       );
+      if (quotaAbortError) {
+        const releaseIds = [
+          ...results.filter((r) => r.status === "deferred").map((r) => r.id),
+          ...ids.slice(index + CONCURRENCY),
+        ];
+        if (releaseIds.length) {
+          await client.rpc("release_solution_jobs", { p_token: token, p_ids: releaseIds });
+        }
+        throw quotaAbortError;
+      }
       processed.push(...results);
     }
 

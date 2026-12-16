@@ -87,7 +87,7 @@ import {
   needsCondense,
   needsStoredCondense,
 } from "../lib/solution-writer";
-import { supportsVision } from "../lib/ai";
+import { isAccountWideQuota, supportsVision } from "../lib/ai";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
 import type { MockAttempt, Question, QuestionResult, Subject } from "../lib/types";
 
@@ -1699,6 +1699,15 @@ function realPaper(
     hasKeyForcing(optionReverseEngineered) && isTaintedSolution(optionReverseEngineered),
   );
   check("diagram question with stored solution is flagged for vision re-solve", needsStoredCondense(multiLineShort, true));
+  check(
+    "Groq TPD error is recognized as daily per-model quota so sibling gpt-oss-20b is still tried",
+    isDailyQuota(new Error("429 Rate limit reached for model `openai/gpt-oss-120b` on tokens per day (TPD)")) &&
+      !isAccountWideQuota(new Error("429 Rate limit reached for model `openai/gpt-oss-120b` on tokens per day (TPD)")),
+  );
+  check(
+    "OpenRouter free-models-per-day is recognized as account-wide daily quota",
+    isAccountWideQuota(new Error("429 Rate limit exceeded: free-models-per-day")),
+  );
 }
 
 {
