@@ -204,22 +204,24 @@ export default function CreditsPage() {
 
         <section className="mt-10">
           <h2 className="text-xl font-bold tracking-tight">With thanks</h2>
-          <p className="mt-1 text-sm muted">Four third parties do real work inside this app.</p>
+          <p className="mt-1 text-sm muted">
+            The AI inference platforms and educational sources that do real work inside this app.
+          </p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <Thanks
               icon="sparkles"
               name="Google Gemini"
-              role="AI solutions engine — worked solutions"
+              role="AI solutions engine — worked solutions & diagram vision"
               href="https://deepmind.google/models/gemini/"
               hrefLabel="Google Gemini"
             >
               <p>
                 Gemini writes step-by-step worked solutions in LaTeX when a student asks &ldquo;how&rdquo; on a
-                question, taking the statement, the options and the printed answer key and returning a full derivation.
+                question, including inspecting attached question diagrams directly when solving figure-based problems.
               </p>
               <p className="mt-2">
-                What any model writes is never trusted blindly — a solution is shown only after it is verified against
-                the printed answer key. The writing is the model&rsquo;s; the standard it has to clear is the paper&rsquo;s.
+                What any model writes is never trusted blindly — a solution is shown only after it is derived honestly
+                and verified against the printed answer key.
               </p>
             </Thanks>
             <Thanks
@@ -231,8 +233,7 @@ export default function CreditsPage() {
             >
               <p>
                 Groq powers high-speed inference for open-weight reasoning models (such as GPT-OSS) under the same
-                LaTeX solution contract, writing step-by-step derivations and serving as the lead provider in the
-                worked-solutions chain.
+                LaTeX solution contract, writing crisp step-by-step derivations for text-based questions.
               </p>
               <p className="mt-2">
                 Just like every other model in the chain, every derivation Groq returns must pass the answer-key and
@@ -241,19 +242,80 @@ export default function CreditsPage() {
             </Thanks>
             <Thanks
               icon="sparkles"
+              name="GitHub Models"
+              role="AI model gateway — text & diagram vision"
+              href="https://github.com/marketplace/models"
+              hrefLabel="github.com/marketplace/models"
+            >
+              <p>
+                GitHub Models provides free-tier access to multimodal models (including GPT-4o / GPT-4.1 and Llama Vision)
+                so both text and diagram questions stay supported when primary quotas reset.
+              </p>
+              <p className="mt-2">
+                Every response follows the same blind first-pass rules, length discipline, LaTeX gate, and answer-key
+                verification.
+              </p>
+            </Thanks>
+            <Thanks
+              icon="sparkles"
+              name="SambaNova"
+              role="Fast AI inference — text & diagram vision"
+              href="https://cloud.sambanova.ai/"
+              hrefLabel="cloud.sambanova.ai"
+            >
+              <p>
+                SambaNova supplies fast inference for Llama 3.3 and multimodal Llama 4 Maverick / Scout models, helping
+                handle both step-by-step text derivations and diagram-based physics, chemistry, and maths questions.
+              </p>
+              <p className="mt-2">
+                All outputs pass through the same anti-key-forcing, KaTeX, and official answer verification pipeline.
+              </p>
+            </Thanks>
+            <Thanks
+              icon="sparkles"
+              name="Cloudflare Workers AI"
+              role="Edge AI inference — text & diagram vision"
+              href="https://developers.cloudflare.com/workers-ai/"
+              hrefLabel="developers.cloudflare.com/workers-ai"
+            >
+              <p>
+                Cloudflare Workers AI adds daily Neuron-backed free inference for Llama 4 Scout, Llama 3.2 Vision, and
+                Llama 3.3 models in the adaptive provider pool.
+              </p>
+              <p className="mt-2">
+                Every derivation is held to the exact same KaTeX typesetting and answer-key verification standard.
+              </p>
+            </Thanks>
+            <Thanks
+              icon="sparkles"
               name="OpenRouter"
-              role="AI model gateway — fallback worked solutions"
+              role="AI model gateway — fallback text & vision"
               href="https://openrouter.ai/"
               hrefLabel="openrouter.ai"
             >
               <p>
-                OpenRouter provides unified gateway access to curated free models when primary providers hit rate
-                limits or daily quotas, keeping the &ldquo;how&rdquo; button working without locking the app to a
-                single vendor.
+                OpenRouter provides unified gateway access to curated free text and vision models when primary
+                providers hit rate limits or daily quotas, keeping the &ldquo;how&rdquo; button working.
               </p>
               <p className="mt-2">
                 Every response routed through OpenRouter follows the same schema, LaTeX quality gate, and printed
                 answer-key verification as the rest of the chain.
+              </p>
+            </Thanks>
+            <Thanks
+              icon="sparkles"
+              name="NVIDIA NIM"
+              role="Developer AI inference — optional text & vision"
+              href="https://build.nvidia.com/"
+              hrefLabel="build.nvidia.com"
+            >
+              <p>
+                Supported in the adaptive AI router for Llama 3.3, Nemotron, and Llama 3.2 Vision models whenever an
+                NVIDIA developer key is configured.
+              </p>
+              <p className="mt-2">
+                Held to the same blind derivation, KaTeX rendering, and official answer-key checks as every other
+                provider.
               </p>
             </Thanks>
             <Thanks
@@ -351,8 +413,8 @@ export default function CreditsPage() {
           <p>
             <strong style={{ color: "var(--fg)" }}>Not affiliated.</strong> This is an independent study tool built by
             one student. It is not affiliated with, endorsed by, or connected to the National Testing Agency, JEE
-            Main, Examside, Google, Groq, or OpenRouter. All names and marks belong to their owners and are used only
-            to describe what a thing is.
+            Main, Examside, Google, Groq, GitHub, SambaNova, Cloudflare, OpenRouter, or NVIDIA. All names and marks
+            belong to their owners and are used only to describe what a thing is.
           </p>
         </section>
       </main>
