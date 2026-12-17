@@ -176,7 +176,7 @@ export default function AnalyticsPage() {
             <div className="flex flex-wrap items-end justify-between gap-2">
               <SectionHeader title="Chapter-wise availability" subtitle="Live counts from the questions table" />
               <input
-                className="input max-w-[220px] py-1.5 text-xs"
+                className="input w-full py-1.5 text-xs sm:max-w-[220px]"
                 placeholder="Filter chapters…"
                 value={chapterQuery}
                 onChange={(e) => setChapterQuery(e.target.value)}

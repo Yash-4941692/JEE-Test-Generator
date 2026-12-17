@@ -6,6 +6,7 @@ import { BrandLockup } from "@/components/brand";
 import { TOTAL_UNITS } from "@/lib/syllabus";
 import { ThemeToggle } from "@/components/theme-provider";
 import { RedirectIfSignedIn } from "@/components/redirect-if-signed-in";
+import { InstallAppButton } from "@/components/pwa-install";
 
 const FEATURES: { icon: IconName; title: string; body: string }[] = [
   {
@@ -47,9 +48,10 @@ export default async function LandingPage() {
   return (
     <div className="min-h-dvh">
       <RedirectIfSignedIn />
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-5 py-5">
+      <header className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-4 pt-[calc(1rem+env(safe-area-inset-top))] sm:px-5 sm:py-5">
         <BrandLockup size={36} subtitle="JEE Main · Physics · Chemistry · Mathematics" />
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <InstallAppButton compact />
           <Link href="/analytics" className="btn btn-ghost btn-sm hidden sm:inline-flex">
             Coverage
           </Link>
@@ -60,8 +62,8 @@ export default async function LandingPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-5 pb-20">
-        <section className="relative overflow-hidden rounded-3xl border px-7 py-14 sm:px-12 sm:py-20" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
+      <main className="mx-auto max-w-6xl px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-5">
+        <section className="relative overflow-hidden rounded-3xl border px-5 py-10 sm:px-12 sm:py-20" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
           <div
             className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full blur-3xl"
             style={{ background: "radial-gradient(circle, color-mix(in srgb, var(--primary) 28%, transparent), transparent 65%)" }}
@@ -69,7 +71,7 @@ export default async function LandingPage() {
           <span className="badge badge-primary">
             <Icon name="shield" size={12} /> Authentic PYQ pipeline
           </span>
-          <h1 className="mt-4 max-w-3xl text-4xl font-black leading-[1.08] tracking-tight sm:text-6xl">
+          <h1 className="mt-4 max-w-3xl text-3xl font-black leading-[1.1] tracking-tight sm:text-6xl sm:leading-[1.08]">
             Turn 20 years of JEE Main past papers into a{" "}
             <span style={{ color: "var(--primary)" }}>personal exam engine</span>.
           </h1>

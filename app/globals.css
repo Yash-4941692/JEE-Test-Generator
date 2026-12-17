@@ -60,16 +60,37 @@
 
 html,
 body {
-  max-width: 100vw;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 body {
   background-color: var(--bg);
   background-image: var(--bg-grad);
-  background-attachment: fixed;
   color: var(--fg);
   font-feature-settings: "cv02", "cv03", "cv04";
   -webkit-font-smoothing: antialiased;
+}
+
+@media (min-width: 1024px) {
+  body {
+    background-attachment: fixed;
+  }
+}
+
+button,
+a,
+[role="button"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Prevent iOS Safari from auto-zooming on inputs smaller than 16px */
+@media (max-width: 639px) {
+  input.input,
+  select.select,
+  textarea.textarea {
+    font-size: 16px;
+  }
 }
 
 ::selection {
@@ -251,14 +272,20 @@ body {
 }
 
 /* ---------------------------------------------------------------- KaTeX */
+.math-text {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .katex {
   font-size: 1.02em;
   line-height: 1.55;
 }
 .katex-display {
   margin: 0.35em 0;
+  max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   padding: 2px 0;
   /* A formula wider than the column still scrolls, but it must not draw a
      scrollbar across the page: on Windows that bar is a thick grey rule under

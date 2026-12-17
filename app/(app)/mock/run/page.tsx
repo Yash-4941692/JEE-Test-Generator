@@ -227,39 +227,39 @@ export default function MockRunPage() {
   const danger = remaining <= 15 * 60;
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col" style={{ backgroundColor: "var(--bg)" }}>
+    <div className="fixed inset-0 z-40 flex h-dvh flex-col pt-[env(safe-area-inset-top)]" style={{ backgroundColor: "var(--bg)" }}>
       {/* Header */}
       <header className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-5" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}>
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand-600 text-white">
             <Icon name="timer" size={16} />
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{state.title}</p>
-            <p className="text-[11px] muted">
+            <p className="truncate text-[11px] muted">
               {state.questions.length} Q · {state.is_partial ? "Partial syllabus" : "Full syllabus"} ·{" "}
               {marking.label}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <div
-            className="rounded-lg border px-3 py-1.5 text-center"
+            className="rounded-lg border px-2.5 py-1 text-center sm:px-3 sm:py-1.5"
             style={{
               borderColor: danger ? "var(--danger)" : "var(--border)",
               backgroundColor: danger ? "var(--danger-soft)" : "var(--surface-2)",
             }}
           >
             <p className="text-[9px] font-bold uppercase tracking-wider muted">Time left</p>
-            <p className="font-mono text-base font-bold tabular" style={{ color: danger ? "var(--danger)" : "var(--fg)" }}>
+            <p className="font-mono text-sm font-bold tabular sm:text-base" style={{ color: danger ? "var(--danger)" : "var(--fg)" }}>
               {formatClock(remaining)}
             </p>
           </div>
           <button className="btn btn-primary btn-sm" onClick={() => setConfirmSubmit(true)} disabled={submitting}>
             <Icon name="check" size={14} /> Submit
           </button>
-          <Link href="/mock" className="btn btn-ghost btn-sm" title="Exit — progress is saved">
+          <Link href="/mock" className="btn btn-ghost btn-sm p-2" title="Exit — progress is saved" aria-label="Exit mock">
             <Icon name="x" size={16} />
           </Link>
         </div>
@@ -272,32 +272,34 @@ export default function MockRunPage() {
       )}
 
       {/* Subject tabs */}
-      <div className="flex items-center gap-1 border-b px-3 py-1.5 sm:px-5" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}>
-        {SUBJECT_ORDER.map((s) => {
-          const items = state.questions.map((q, idx) => ({ q, idx })).filter((x) => x.q.subject === s);
-          if (!items.length) return null;
-          const active = s === subject;
-          return (
-            <button
-              key={s}
-              onClick={() => goto(items[0].idx)}
-              className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
-              style={{
-                backgroundColor: active ? "var(--primary-soft)" : "transparent",
-                color: active ? "var(--primary)" : "var(--muted)",
-              }}
-            >
-              {s}
-              <span className="ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] tabular" style={{ backgroundColor: "var(--surface-3)" }}>
-                {items.length}
-              </span>
-            </button>
-          );
-        })}
-        <span className="ml-auto text-[11px] muted">
+      <div className="flex items-center gap-2 border-b px-3 py-1.5 sm:px-5" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}>
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-thin">
+          {SUBJECT_ORDER.map((s) => {
+            const items = state.questions.map((q, idx) => ({ q, idx })).filter((x) => x.q.subject === s);
+            if (!items.length) return null;
+            const active = s === subject;
+            return (
+              <button
+                key={s}
+                onClick={() => goto(items[0].idx)}
+                className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors sm:px-3"
+                style={{
+                  backgroundColor: active ? "var(--primary-soft)" : "transparent",
+                  color: active ? "var(--primary)" : "var(--muted)",
+                }}
+              >
+                {s}
+                <span className="ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] tabular" style={{ backgroundColor: "var(--surface-3)" }}>
+                  {items.length}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <span className="hidden shrink-0 text-[11px] muted sm:inline">
           {saving ? "Saving…" : savedAt ? "Saved" : "Autosave on"}
         </span>
-        <button className="btn btn-secondary btn-sm ml-2 lg:hidden" onClick={() => setPaletteOpen(true)}>
+        <button className="btn btn-secondary btn-sm shrink-0 lg:hidden" onClick={() => setPaletteOpen(true)}>
           <Icon name="grid" size={14} /> Palette
         </button>
       </div>
@@ -332,7 +334,7 @@ export default function MockRunPage() {
                   <div className="mt-3 flex flex-wrap gap-2">
                     {current.diagram_urls.map((url) => (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img key={url} src={url} alt="Diagram" className="max-h-64 rounded-lg border bg-white p-1 object-contain" />
+                      <img key={url} src={url} alt="Diagram" className="max-h-64 max-w-full rounded-lg border bg-white p-1 object-contain" />
                     ))}
                   </div>
                 )}
@@ -348,7 +350,7 @@ export default function MockRunPage() {
                           <button
                             key={key}
                             onClick={() => update({ answers: { ...state.answers, [current.id]: selected ? null : key } })}
-                            className="flex w-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left text-sm transition-colors"
+                            className="flex min-h-[48px] w-full touch-manipulation items-start gap-3 rounded-xl border px-3.5 py-3 text-left text-sm transition-colors"
                             style={{
                               borderColor: selected ? "var(--primary)" : "var(--border)",
                               backgroundColor: selected ? "var(--primary-soft)" : "var(--surface)",
@@ -376,7 +378,7 @@ export default function MockRunPage() {
                       <label className="label" htmlFor="numeric-answer">Your answer (numerical value)</label>
                       <input
                         id="numeric-answer"
-                        className="input font-mono text-lg"
+                        className="input font-mono text-base sm:text-lg"
                         inputMode="decimal"
                         placeholder="e.g. 42"
                         value={answer ?? ""}
@@ -389,26 +391,30 @@ export default function MockRunPage() {
                   )}
                 </div>
 
-                <div className="sticky bottom-0 mt-6 -mx-4 flex flex-wrap items-center gap-2 border-t px-4 py-3 sm:-mx-6 sm:px-6" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}>
+                <div
+                  className="sticky bottom-0 -mx-4 mt-6 flex flex-wrap items-center gap-2 border-t px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:-mx-6 sm:px-6"
+                  style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
+                >
                   <button
-                    className="btn btn-secondary btn-sm"
+                    className="btn btn-secondary btn-sm min-h-[38px]"
                     onClick={() => update({ marked: { ...state.marked, [current.id]: !isMarked } })}
                   >
                     <Icon name="bookmark" size={14} />
-                    {isMarked ? "Unmark" : "Mark for review"}
+                    <span className="sm:hidden">{isMarked ? "Unmark" : "Review"}</span>
+                    <span className="hidden sm:inline">{isMarked ? "Unmark" : "Mark for review"}</span>
                   </button>
                   <button
-                    className="btn btn-ghost btn-sm"
+                    className="btn btn-ghost btn-sm min-h-[38px]"
                     onClick={() => update({ answers: { ...state.answers, [current.id]: null } })}
                   >
                     Clear
                   </button>
                   <div className="ml-auto flex gap-2">
-                    <button className="btn btn-secondary btn-sm" onClick={() => goto(currentIndex - 1)} disabled={currentIndex === 0}>
+                    <button className="btn btn-secondary btn-sm min-h-[38px]" onClick={() => goto(currentIndex - 1)} disabled={currentIndex === 0}>
                       <Icon name="arrowLeft" size={14} /> Prev
                     </button>
                     <button
-                      className="btn btn-primary btn-sm"
+                      className="btn btn-primary btn-sm min-h-[38px]"
                       onClick={() => goto(Math.min(state.questions.length - 1, currentIndex + 1))}
                     >
                       Save & Next <Icon name="arrowRight" size={14} />

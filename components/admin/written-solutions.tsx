@@ -46,6 +46,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   deepseek: "DeepSeek (China)",
   github: "GitHub Models",
   nvidia: "NVIDIA NIM",
+  sambanova: "SambaNova",
   cloudflare: "Cloudflare Workers AI",
   manual: "Edited by hand",
 };
