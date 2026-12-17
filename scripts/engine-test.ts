@@ -80,11 +80,12 @@ import {
   suggestChapters,
 } from "../lib/syllabus";
 import { normalizeMarkup } from "../lib/question-markup";
-import { collapseOverEscaped, splitMath, wrapStrayMath } from "../lib/math-segments";
+import { attachDisplayPunctuation, collapseOverEscaped, splitMath, wrapStrayMath } from "../lib/math-segments";
 import {
   cleanSolutionText,
   katexProblem,
   latexProblem,
+  solutionCompletenessProblem,
   solutionMarkupProblem,
 } from "../lib/solution-latex";
 import {
@@ -793,7 +794,7 @@ check(
     pinnedKnown.join("|"),
   );
 
-  // Free AI providers + vision support across Groq, GitHub Models, SambaNova, NVIDIA NIM & Cloudflare.
+  // Free AI providers + vision support across Groq, SambaNova, NVIDIA NIM & Cloudflare (GitHub Models sidelined unless opted in).
   const freeAll = providerConfigs({
     GROQ_API_KEY: "q",
     GITHUB_MODELS_TOKEN: "gh",
@@ -803,11 +804,19 @@ check(
     CLOUDFLARE_ACCOUNT_ID: "acc",
   } as unknown as NodeJS.ProcessEnv);
   check(
-    "GitHub Models and SambaNova activate when keyed",
-    freeAll.some((p) => p.id === "github") && freeAll.some((p) => p.id === "sambanova"),
+    "SambaNova activates when keyed while retired GitHub Models stays sidelined by default",
+    !freeAll.some((p) => p.id === "github") && freeAll.some((p) => p.id === "sambanova"),
     freeAll.map((p) => p.id).join(","),
   );
-  for (const id of ["github", "sambanova", "nvidia", "cloudflare"]) {
+  const githubOptIn = providerConfigs({
+    GITHUB_MODELS_TOKEN: "gh",
+    GITHUB_ENABLED: "1",
+  } as unknown as NodeJS.ProcessEnv);
+  check(
+    "GitHub Models still activates when explicitly opted in with GITHUB_ENABLED=1",
+    githubOptIn.some((p) => p.id === "github" && p.models.some((m) => supportsVision("github", m))),
+  );
+  for (const id of ["sambanova", "nvidia", "cloudflare"]) {
     const provider = freeAll.find((p) => p.id === id);
     check(
       `${id} includes at least one vision-capable model`,
@@ -1944,6 +1953,154 @@ function realPaper(
     notTooSmall = !(error instanceof PaperTooSmallError);
   }
   check("a paper that is not in the bank is refused", refused && notTooSmall);
+}
+
+{
+  // Solution completeness validation & display punctuation cleanup
+  const bareTherefore =
+    "Using Young's modulus $Y = \\frac{\\text{Stress}}{\\text{Strain}}$:\n$$Y = 2 \\times 10^{11} \\times 4$$\nTherefore";
+  check(
+    "rejects truncated solution ending in bare Therefore",
+    solutionCompletenessProblem(bareTherefore, { type: "NUMERICAL", finalAnswer: "8" }) !== null,
+  );
+
+  const danglingComma = "From kinematics, $v = u + at$.\nSubstituting values gives $v = 12,$";
+  check(
+    "rejects solution ending in trailing comma inside math",
+    solutionCompletenessProblem(danglingComma, { type: "NUMERICAL", finalAnswer: "12" }) !== null,
+  );
+
+  const missingConclusion = "Substitute $r = 2\\,\\mathrm{m}$ into the area formula.\n$$A = \\pi r^2 = 4\\pi$$";
+  check(
+    "rejects solution ending in bare equation with no concluding statement",
+    solutionCompletenessProblem(missingConclusion, { type: "MCQ", finalAnswer: "A" }) !== null,
+  );
+
+  const contradictingMcq =
+    "Integrate $f(x) = 2x$ from $0$ to $2$ to get $4$.\nTherefore, option (C) is correct.";
+  check(
+    "rejects MCQ solution whose conclusion contradicts final_answer",
+    solutionCompletenessProblem(contradictingMcq, { type: "MCQ", finalAnswer: "B" }) !== null,
+  );
+
+  const numericalWithoutDigits =
+    "Applying conservation of momentum along the horizontal axis.\nTherefore, the speed is found.";
+  check(
+    "rejects numerical solution whose concluding line omits the numerical answer",
+    solutionCompletenessProblem(numericalWithoutDigits, { type: "NUMERICAL", finalAnswer: "5" }) !== null,
+  );
+
+  const completeMcq =
+    "Using conservation of energy, $mgh = \\frac{1}{2}mv^2$.\n$$v = \\sqrt{2gh} = 10\\,\\mathrm{m/s}$$\nTherefore, option (B) is correct.";
+  check(
+    "accepts complete MCQ solution with Therefore line",
+    solutionCompletenessProblem(completeMcq, { type: "MCQ", finalAnswer: "B" }) === null,
+  );
+
+  const completeNumerical =
+    "Using Ohm's law, $V = IR$.\n$$V = 2 \\times 5 = 10\\,\\mathrm{V}$$\nTherefore, the voltage is $10$.";
+  check(
+    "accepts complete numerical solution with digit in conclusion",
+    solutionCompletenessProblem(completeNumerical, { type: "NUMERICAL", finalAnswer: "10" }) === null,
+  );
+
+  const completeBonus =
+    "Solving yields $x = 2$, which matches none of the printed choices.\nTherefore, the question was withdrawn (BONUS).";
+  check(
+    "accepts withdrawn BONUS solution",
+    solutionCompletenessProblem(completeBonus, { type: "MCQ", finalAnswer: "BONUS", isBonus: true }) === null,
+  );
+
+  // Display punctuation & empty $$ block cleanup
+  const withOrphanPunct = "We simplify:\n$$a = 0$$, where $a$ is acceleration.\n$$x = 5$$.";
+  const attached = attachDisplayPunctuation(withOrphanPunct);
+  check(
+    "attachDisplayPunctuation pulls trailing comma and period inside $$...$$ and keeps space before inline prose",
+    attached === "We simplify:\n$$a = 0,$$ where $a$ is acceleration.\n$$x = 5.$$",
+    attached,
+  );
+
+  const withEmptyBlocks = "Step 1:\n$$ $$\n$$x = 2$$.\n$$\n$$\nTherefore, $x = 2$.";
+  const cleaned = cleanSolutionText(withEmptyBlocks);
+  check(
+    "cleanSolutionText drops empty $$ blocks and attaches period inside display math",
+    cleaned === "Step 1:\n$$x = 2.$$\nTherefore, $x = 2$.",
+    cleaned,
+  );
+
+  const strayWithParen = "(using \\Delta U=q+w) and (20 J, \\Delta U = 5)";
+  const wrappedParen = wrapStrayMath(strayWithParen);
+  check(
+    "wrapStrayMath keeps unclosed leading ( outside $...$",
+    wrappedParen.startsWith("(using $\\Delta U=q+w$)") && !wrappedParen.includes("$("),
+    wrappedParen,
+  );
+
+  const unicodeWithPunct = normalizeMarkup("(using α = 30°, Δx = 2)");
+  check(
+    "normalizeMarkup keeps parentheses outside unicode-mathified runs",
+    unicodeWithPunct.startsWith("(using $") && unicodeWithPunct.endsWith(")"),
+    unicodeWithPunct,
+  );
+
+  // Provider model alignment: SambaNova gemma-4 vision & Cloudflare Llama 3.3 text-first
+  const configured = providerConfigs({
+    NODE_ENV: "test",
+    SAMBANOVA_API_KEY: "test",
+    CLOUDFLARE_API_TOKEN: "test",
+    CLOUDFLARE_ACCOUNT_ID: "test-account",
+    GITHUB_MODELS_TOKEN: "test-gh-token",
+  });
+  const samba = configured.find((p) => p.id === "sambanova");
+  const cf = configured.find((p) => p.id === "cloudflare");
+  check("GitHub Models is sidelined by default even when GITHUB_MODELS_TOKEN is set", !configured.some((p) => p.id === "github"));
+  check(
+    "SambaNova puts Meta-Llama-3.3-70B-Instruct first and gemma-4-31B-it for vision",
+    Boolean(
+      samba &&
+        samba.models[0] === "Meta-Llama-3.3-70B-Instruct" &&
+        samba.models.some((m) => supportsVision("sambanova", m)),
+    ),
+    samba?.models,
+  );
+  check(
+    "Cloudflare puts llama-3.3-70b-instruct-fp8-fast ahead of llama-4-scout for text-only questions",
+    Boolean(
+      cf &&
+        cf.models[0] === "@cf/meta/llama-3.3-70b-instruct-fp8-fast" &&
+        !supportsVision("cloudflare", cf.models[0]) &&
+        cf.models.some((m) => supportsVision("cloudflare", m)),
+    ),
+    cf?.models,
+  );
+
+  const cfAgreementErr = new Error(
+    "ProviderError: Cloudflare Workers AI @cf/meta/llama-3.2-11b-vision-instruct: 403 {\"errors\":[{\"message\":\"AiError: Model Agreement: Prior to using this model, you must submit the prompt 'agree'.\"}]}",
+  );
+  check(
+    "Cloudflare 403 Model Agreement is classified as model, not auth",
+    classifyFailure(cfAgreementErr) === "model",
+  );
+  const cfRestart = estimateProviderRestart(
+    {
+      id: "cloudflare",
+      label: "Cloudflare Workers AI",
+      supportsVision: true,
+      cooling: false,
+      cooldownSeconds: 0,
+      lastOkAt: null,
+      lastError: cfAgreementErr.message,
+      updatedAt: Date.now(),
+      strikes: 1,
+      demoted: false,
+    },
+    Date.now(),
+  );
+  check("Cloudflare 403 Model Agreement is not flagged as needsAction", !cfRestart.needsAction, cfRestart);
+  check(
+    "Out-of-contract completeness rejection is classified as malformed",
+    classifyFailure(new Error("Groq answered out of contract: incomplete solution")) === "malformed",
+  );
 }
 
 

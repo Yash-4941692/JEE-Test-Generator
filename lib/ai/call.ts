@@ -195,11 +195,28 @@ export async function callOpenAiCompatible(
     let response = await post(body);
 
     // Cloudflare Workers AI requires a one-time `'agree'` prompt on Meta Llama
-    // models before inference is unlocked (`403 Model Agreement`). Submit it
-    // automatically and retry the actual request once.
+    // models before inference is unlocked (`403 Model Agreement`). Cloudflare's
+    // docs specify posting `{"prompt":"agree"}` to `/ai/run/{model}` (some
+    // models also accept chat completions). Submit both and retry once.
     if (response.status === 403) {
       const text = await response.clone().text().catch(() => "");
-      if (/submit the prompt\s*['‘"]agree['’"]/i.test(text)) {
+      if (/model agreement|submit the prompt\s*['‘"]agree['’"]/i.test(text)) {
+        const headers = {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${config.apiKey}`,
+          ...(config.headers ?? {}),
+        };
+        const runUrl = config.baseUrl.endsWith("/v1")
+          ? `${config.baseUrl.slice(0, -3)}/run/${model}`
+          : null;
+        if (runUrl) {
+          await fetch(runUrl, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ prompt: "agree" }),
+            signal,
+          }).catch(() => undefined);
+        }
         await post({
           model,
           messages: [{ role: "user", content: "agree" }],

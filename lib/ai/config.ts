@@ -118,8 +118,9 @@ const SPECS: ProviderSpec[] = [
     label: "GitHub Models",
     kind: "openai",
     baseUrl: "https://models.github.ai/inference",
-    // Free tier for GitHub accounts via a Personal Access Token (models:read).
-    // Supports both text and vision (`gpt-4o-mini` / `gpt-4.1-mini` / `gpt-4o`).
+    // GitHub Models' free inference endpoint was retired in July 2026 and now
+    // returns non-JSON 200 OK HTML/empty responses. Keep it out of the chain
+    // unless explicitly enabled with GITHUB_ENABLED=1.
     models: [
       "openai/gpt-4o-mini",
       "openai/gpt-4.1-mini",
@@ -131,17 +132,19 @@ const SPECS: ProviderSpec[] = [
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
     },
+    sidelined:
+      "GitHub Models inference API was retired in July 2026 (non-JSON 200 OK). GITHUB_ENABLED=1 to use it.",
   },
   {
     id: "sambanova",
     label: "SambaNova",
     kind: "openai",
     baseUrl: "https://api.sambanova.ai/v1",
-    // Free developer tier with fast Llama 3.3 & Llama 4 Maverick / Scout vision models.
+    // Free developer tier: Llama 3.3 70B for text and Gemma 4 31B for vision
+    // (SambaNova retired Llama-4 Maverick/Scout in mid-2026).
     models: [
       "Meta-Llama-3.3-70B-Instruct",
-      "Llama-4-Maverick-17B-128E-Instruct",
-      "Llama-4-Scout-17B-16E-Instruct",
+      "gemma-4-31B-it",
     ],
   },
   {
@@ -151,10 +154,12 @@ const SPECS: ProviderSpec[] = [
     baseUrl: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
     // 10,000 Neurons a day on the free plan, resetting at 00:00 UTC, no card.
     // The account id is part of the URL, so both variables are needed.
+    // Prefer the 70B model on text-only questions (far stronger math and
+    // complete conclusions); vision calls automatically pick Llama 4 Scout / 3.2 Vision.
     models: [
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       "@cf/meta/llama-4-scout-17b-16e-instruct",
       "@cf/meta/llama-3.2-11b-vision-instruct",
-      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       "@cf/meta/llama-3.1-8b-instruct-fast",
     ],
     keyVars: ["CLOUDFLARE_API_TOKEN"],

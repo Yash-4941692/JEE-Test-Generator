@@ -120,6 +120,16 @@ const cases: Case[] = [
     name: "bank: equilibrium arrows",
     text: "$\\text{N}_2 + 3\\text{H}_2 \\rightleftharpoons 2\\text{NH}_3$",
   },
+  {
+    name: "display math trailing punctuation folds inside display block",
+    text: "We get\n$$a = 0$$, where $a$ is acceleration.\n$$x = 5$$.",
+    mustContain: ["where", "is acceleration."],
+  },
+  {
+    name: "unicode and stray math inside parentheses keep outer parentheses in prose",
+    text: "(using \\Delta U=q+w and α = 30°)",
+    mustContain: ["(using", ")"],
+  },
 
   // ---- the fallback itself, which must still read calmly ------------------
   {
@@ -163,6 +173,17 @@ for (const testCase of cases) {
   for (const fragment of testCase.mustContain ?? []) {
     check(`${testCase.name}: keeps "${fragment.replace(/<[^>]+>/g, "")}"`, html.includes(fragment), html.slice(0, 200));
   }
+}
+
+{
+  const displayPunctHtml = renderToStaticMarkup(
+    React.createElement(MathText, { text: "We get\n$$a = 0$$, where $a$ is acceleration.", as: "div" }),
+  );
+  check(
+    "display math comma is rendered inside katex-display, not orphaned after </span>",
+    !/<\/span>\s*,/.test(displayPunctHtml) && displayPunctHtml.includes("katex-display"),
+    displayPunctHtml,
+  );
 }
 
 // ---- every LaTeX command that appears anywhere in the question bank --------

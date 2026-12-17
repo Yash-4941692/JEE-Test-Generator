@@ -128,6 +128,7 @@ function isAuthOrPolicyError(message: string): boolean {
     return true;
   }
   if (isQuotaError(message)) return false;
+  if (/model agreement|submit the prompt\s*['‘"]?agree['’"]?/i.test(message)) return false;
   return /\b401\b|\b402\b|\b403\b|payment required|insufficient credit|no credits|billing_no_api_budget|invalid api key|unauthor|permission denied|forbidden/i.test(
     message,
   );

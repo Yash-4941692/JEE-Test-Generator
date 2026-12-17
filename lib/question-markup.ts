@@ -1,4 +1,4 @@
-import { collapseOverEscaped, wrapStrayMath } from "./math-segments";
+import { attachDisplayPunctuation, collapseOverEscaped, wrapStrayMath } from "./math-segments";
 
 /**
  * Cleans up the way imported questions are actually written before they reach
@@ -241,12 +241,14 @@ function mathifyUnicodeRuns(text: string): string {
     }
     const run = text.slice(start, end);
     const { body } = splitTrailing(run);
-    let trimmed = trimLeadingBrackets(body);
-    trimmed = trimmed.replace(/[.,:;!?]+$/, "");
+    const afterLeading = trimLeadingBrackets(body);
+    const leading = body.slice(0, body.length - afterLeading.length);
+    const trimmed = afterLeading.replace(/[.,:;!?]+$/, "");
+    const trailing = run.slice(leading.length + trimmed.length);
     const hasSymbol = [...trimmed].some(isMathSymbol);
     const isPlainNumber = /^[\d.,]+$/.test(trimmed);
     if (trimmed && hasSymbol && !isPlainNumber) {
-      out += `$${toLatex(trimmed)}$${run.slice(body.length)}`;
+      out += `${leading}$${toLatex(trimmed)}$${trailing}`;
     } else {
       out += run;
     }
@@ -321,5 +323,5 @@ export function normalizeMarkup(input: string): string {
   const text = input ?? "";
   if (!text) return "";
 
-  return normalizeInline(collapseOverEscaped(text));
+  return attachDisplayPunctuation(normalizeInline(collapseOverEscaped(text)));
 }
