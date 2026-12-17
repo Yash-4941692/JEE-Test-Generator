@@ -1,5 +1,5 @@
 import katex from "katex";
-import { KATEX_MACROS, collapseOverEscaped, splitMath, wrapStrayMath } from "./math-segments";
+import { attachDisplayPunctuation, KATEX_MACROS, collapseOverEscaped, splitMath, wrapStrayMath } from "./math-segments";
 
 /**
  * Structural checks on solution LaTeX.
@@ -70,6 +70,83 @@ export function solutionMarkupProblem(text: string): string | null {
 }
 
 /**
+ * Checks that a worked solution is actually finished — not truncated mid-thought
+ * at a bare "Therefore", ending in a trailing comma/operator, missing its final
+ * concluding statement, or contradicting its own `final_answer`.
+ */
+export function solutionCompletenessProblem(
+  text: string,
+  opts?: { type?: string; finalAnswer?: string; isBonus?: boolean },
+): string | null {
+  const trimmed = (text ?? "").trim();
+  if (trimmed.length < 20) return "empty";
+
+  const lines = trimmed
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const lastLine = lines[lines.length - 1] ?? "";
+
+  // 1. Dangling bare transition word / lead-in on the last line (e.g. "...\nTherefore").
+  const bareLast = lastLine
+    .replace(/^\$+|\$+$/g, "")
+    .replace(/[.,:;\-—=]+$/, "")
+    .trim();
+  if (
+    /^(?:therefore|hence|thus|so|consequently|finally|where|since|because|option|answer|result|the\s+(?:correct\s+)?(?:answer|option|value|ratio|result)\s*(?:is|will\s+be|equals)?|corresponds\s+to(?:\s+option)?|which\s+(?:is|gives)|we\s+(?:get|have|obtain)|gives|giving|equals)$/i.test(
+      bareLast,
+    )
+  ) {
+    return `solution ends abruptly at "${bareLast}" without stating the final answer`;
+  }
+
+  // 2. Trailing unfinished punctuation or operator at the end (either outside or just inside closing `$`).
+  const withoutTrailingDollars = trimmed.replace(/\$+$/, "").trim();
+  if (
+    /(?:[,;:(+\-×÷=]|\\(?:implies|Rightarrow|rightarrow|to|approx|times|cdot|div))$/.test(withoutTrailingDollars) ||
+    /\b(?:the\s+(?:correct\s+)?(?:answer|option|value|ratio|result)\s*(?:is|will\s+be|equals)?|corresponds\s+to\s+option|which\s+is|we\s+(?:get|have|obtain)|gives|giving|equals|equal\s+to)\s*[,:;\-—=]*$/i.test(
+      withoutTrailingDollars,
+    )
+  ) {
+    return "solution ends mid-sentence";
+  }
+
+  // 3. Must include a concluding statement at the end (not just an unfinished formula block).
+  const tail = lines.slice(-2).join(" ");
+  const hasConclusion =
+    /\b(?:therefore|hence|thus|consequently|so|answer|option|correct|required|we\s+(?:get|have|obtain|conclude|find)|gives|yields|comparing|rounding|bonus|withdrawn)\b/i.test(
+      tail,
+    ) ||
+    (opts?.type === "MCQ" && /(?:^|\s)\([A-D]\)\.?$/.test(lastLine));
+  if (!hasConclusion) {
+    return "solution is missing a concluding statement with the final answer";
+  }
+
+  // 4. Consistency between concluding line and `finalAnswer`.
+  const finalAnswer = (opts?.finalAnswer ?? "").trim();
+  if (finalAnswer && !opts?.isBonus) {
+    if (opts?.type === "MCQ") {
+      const expected = finalAnswer.toUpperCase().replace(/[^A-D]/g, "").slice(0, 1);
+      const optionMatches = [...lastLine.matchAll(/\b(?:option|answer(?:\s+is)?)\s*\(?([A-D])\b\)?/gi)];
+      const lastOptionMatch = optionMatches.length ? optionMatches[optionMatches.length - 1] : null;
+      const namedMatch = lastOptionMatch ?? lastLine.match(/\(([A-D])\)\.?$/);
+      const named = namedMatch?.[1]?.toUpperCase();
+      if (expected && named && named !== expected) {
+        return `concluding statement names option (${named}) which contradicts final_answer (${expected})`;
+      }
+    } else if (opts?.type === "NUMERICAL") {
+      const clauseMatch = tail.match(/(?:therefore|hence|thus|consequently|\banswer\b|\bvalue\b)[^]*$/i);
+      const clause = clauseMatch ? clauseMatch[0] : lastLine;
+      if (!/\d/.test(clause)) {
+        return "concluding statement for numerical question omits the numerical answer";
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * The fixes that need no model at all.
  *
  * Most formatting failures are one of a handful of shapes: Markdown that leaked
@@ -113,6 +190,12 @@ export function cleanSolutionText(input: string): string {
   text = text.replace(/^\s*#{1,6}\s+/gm, "");
   text = text.replace(/```[a-zA-Z]*\n?/g, "");
   text = text.replace(/\*\*([^*\n]+)\*\*/g, "$1");
+
+  // Drop empty display-math blocks that models occasionally emit between steps.
+  text = text.replace(/(?:^|\n)[ \t]*\$\$[ \t\n]*\$\$[ \t]*(?=\n|$)/g, "");
+
+  // Pull orphaned punctuation after display math (`$$x = 5$$.`) inside `$$...$$`.
+  text = attachDisplayPunctuation(text);
 
   text = text.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
   return text;

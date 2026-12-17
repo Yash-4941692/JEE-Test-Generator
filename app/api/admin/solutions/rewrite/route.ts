@@ -85,23 +85,23 @@ export async function POST(request: Request) {
   }
   if (!rewrite) {
     return NextResponse.json(
-      { error: "No provider answered, or the answer came back empty. Try again in a minute." },
+      { error: "No provider returned a complete, valid solution rewrite. Try again in a minute." },
       { status: 502 },
     );
   }
 
-  // Confirmed only when the numbers survived and the answer still matches the
-  // key; otherwise the row goes back to unverified so it is not shown as checked.
+  // Only preserve student-confirmed status when the row was ALREADY confirmed,
+  // every digit survived, and the answer still matches the printed key. Never
+  // auto-promote an unverified row to `ai_confirmed` without student votes.
   const letter = (value: string) => value.replace(/[^A-Da-d]/g, "").toUpperCase().slice(0, 1);
-  // A withdrawn question has no key to agree with, so the digits are the only
-  // thing a reformat can break — which is still checked.
   const agrees =
     !rewrite.digitsChanged &&
     (isBonusAnswer(question.correct_answer) ||
       (question.type === "MCQ"
         ? letter(rewrite.finalAnswer) === letter(question.correct_answer)
         : rewrite.finalAnswer.trim() === question.correct_answer.trim()));
-  const status = agrees ? "ai_confirmed" : "ai_unverified";
+  const wasConfirmed = (row.solution_status ?? "") === "ai_confirmed";
+  const status = wasConfirmed && agrees ? "ai_confirmed" : "ai_unverified";
 
   const writtenAt = new Date().toISOString();
   const { error: writeError } = await client
@@ -138,9 +138,11 @@ export async function POST(request: Request) {
       digitsChanged: rewrite.digitsChanged,
       note: rewrite.digitsChanged
         ? "The rewrite changed a digit, so it is stored as unverified — read it before trusting it."
-        : agrees
-          ? "Rewritten and confirmed against the printed key."
-          : "Rewritten, but the answer no longer matches the key — stored as unverified.",
+        : !agrees
+          ? "Rewritten, but the answer no longer matches the key — stored as unverified."
+          : wasConfirmed
+            ? "Rewritten cleanly and kept as confirmed."
+            : "Rewritten cleanly and stored as unverified (awaiting student confirmation).",
     },
     { headers: { "cache-control": "no-store" } },
   );

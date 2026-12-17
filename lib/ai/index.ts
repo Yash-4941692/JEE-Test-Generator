@@ -34,7 +34,7 @@ export type AiUsage = {
   totalTokens: number;
 };
 
-export interface GenerateArgs {
+export interface GenerateArgs<T = unknown> {
   /** The whole instruction, from the caller's prompt builder. */
   prompt: string;
   schema: JsonSchema;
@@ -43,11 +43,13 @@ export interface GenerateArgs {
   maxOutputTokens?: number;
   /** Question diagrams (data URIs or URLs). When non-empty, only vision models are called. */
   images?: string[];
+  /** Optional semantic/completeness check; returning a reason rejects the draft and moves to the next model/provider. */
+  validate?: (data: T) => string | null;
 }
 
 export function supportsVision(providerId: string, model: string): boolean {
   if (providerId === "gemini") return true;
-  return /(-vl\b|vision|pixtral|gpt-4o|claude-3|claude-4|gemini|llama-4|scout|maverick|qwen.*vl|internvl|llava)/i.test(
+  return /(-vl\b|vision|pixtral|gpt-4o|claude-3|claude-4|gemini|gemma-4|llama-4|scout|maverick|qwen.*vl|internvl|llava)/i.test(
     model,
   );
 }
@@ -130,7 +132,6 @@ function entry(id: string): Health {
 
 function cool(id: string, ms: number, reason: string): void {
   const state = entry(id);
-  state.failures += 1;
   state.lastError = reason.slice(0, 300);
   state.cooldownUntil = Math.max(state.cooldownUntil, Date.now() + ms);
   // Told to the other instances too: an account that has no API budget will still
@@ -150,13 +151,13 @@ function noteProviderFailure(id: string, reason: string): void {
   rememberHealth(id, { strikes: state.failures, lastError: state.lastError ?? null });
 }
 
-function noteSuccess(id: string, model: string): Promise<void> {
+function noteSuccess(id: string, model: string, hasImages = false): Promise<void> {
   const state = entry(id);
   state.failures = 0;
   state.cooldownUntil = 0;
   state.lastError = undefined;
   state.lastOkAt = Date.now();
-  workingModel.set(id, model);
+  workingModel.set(`${id}:${hasImages ? "vision" : "text"}`, model);
   return rememberHealth(id, { coolingUntil: 0, lastOkAt: state.lastOkAt, lastError: null, strikes: 0 });
 }
 
@@ -220,6 +221,9 @@ export function classifyFailure(error: unknown): FailureKind {
   if (code === 429 || /\b429\b|RESOURCE_EXHAUSTED|rate limit|exceeded your current quota|too many requests|\bquota\b/i.test(message)) {
     return "quota";
   }
+  if (/model agreement|submit the prompt\s*['‘"]?agree['’"]?/i.test(message)) {
+    return "model";
+  }
   if (code === 401 || code === 403 || /\b401\b|\b403\b|invalid api key|unauthor|permission denied|forbidden/i.test(message)) {
     return "auth";
   }
@@ -232,7 +236,7 @@ export function classifyFailure(error: unknown): FailureKind {
   if (code === 500 || code === 502 || code === 503 || /50[0234]|overloaded|high demand|unavailable|internal/i.test(message)) {
     return "transient";
   }
-  if (/JSON|Unexpected token|missing "|expected a JSON object/i.test(message)) {
+  if (/JSON|Unexpected token|missing "|expected a JSON object|answered out of contract/i.test(message)) {
     return "malformed";
   }
   return "unknown";
@@ -330,9 +334,9 @@ export function orderProviders(
   });
 }
 
-function modelsFor(config: ProviderConfig): string[] {
+function modelsFor(config: ProviderConfig, hasImages = false): string[] {
   const retired = health.get(config.id)?.retiredModels ?? new Set<string>();
-  const remembered = workingModel.get(config.id);
+  const remembered = workingModel.get(`${config.id}:${hasImages ? "vision" : "text"}`);
   const preferred = remembered ? [remembered, ...config.models.filter((m) => m !== remembered)] : config.models;
   const alive = preferred.filter((model) => !retired.has(model));
   // If every model is retired, try them all again: the list may have been wrong,
@@ -355,7 +359,7 @@ function parseJson(textIn: string): unknown {
 async function askProvider(
   config: ProviderConfig,
   model: string,
-  args: Required<Omit<GenerateArgs, "images">> & { images: string[] },
+  args: Required<Omit<GenerateArgs, "images" | "validate">> & { images: string[] },
 ): Promise<string> {
   const callArgs: CallArgs = {
     prompt: args.prompt,
@@ -374,7 +378,7 @@ async function askProvider(
  * Asks for one JSON object, walking providers until one answers something that
  * satisfies the contract.
  */
-export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResult<T>> {
+export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateResult<T>> {
   const configs = providerConfigs();
   if (!configs.length) {
     throw new AiConfigError(
@@ -424,7 +428,8 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
   );
 
   for (const config of ordered) {
-    const candidateModels = modelsFor(config).filter((model) => !images.length || supportsVision(config.id, model));
+    const hasImages = images.length > 0;
+    const candidateModels = modelsFor(config, hasImages).filter((model) => !hasImages || supportsVision(config.id, model));
     // Text-only providers (such as Groq's GPT-OSS) cannot see question
     // diagrams; skip them cleanly without adding failure strikes.
     if (!candidateModels.length) continue;
@@ -440,8 +445,10 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
           const data = parseJson(raw) as T;
           const problem = validateAgainstSchema(data, full.schema);
           if (problem) throw new ProviderError(`${config.label} answered out of contract: ${problem}`);
+          const customProblem = args.validate?.(data);
+          if (customProblem) throw new ProviderError(`${config.label} answered out of contract: ${customProblem}`);
 
-          noteSuccess(config.id, model);
+          noteSuccess(config.id, model, hasImages);
           answered = true;
           return { data, provider: config.id, providerLabel: config.label, model };
         } catch (error) {
@@ -526,8 +533,11 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
   }
 
   if (sawBusy) {
+    const scope = images.length
+      ? "Every vision-capable AI provider is busy or rate-limited for diagram questions right now."
+      : "Every AI provider is busy or rate-limited right now.";
     throw new AiBusyError(
-      "Every AI provider is busy or rate-limited right now. Tried: " +
+      `${scope} Tried: ` +
         `${attempts.join("; ")}.${detail} Wait a minute and press the button again — the next attempt ` +
         "starts with a different provider. Adding another free key (GROQ_API_KEY, OPENROUTER_API_KEY…) " +
         "makes this much rarer.",
@@ -576,7 +586,11 @@ export function providerStatus(): { providers: ProviderStatus[]; order: string[]
       cooling,
       cooldownSeconds: cooling ? Math.ceil((cooldownUntil - now) / 1000) : 0,
       coolingUntil: cooling ? cooldownUntil : null,
-      model: workingModel.get(config.id) ?? config.models[0] ?? null,
+      model:
+        workingModel.get(`${config.id}:text`) ??
+        workingModel.get(`${config.id}:vision`) ??
+        config.models[0] ??
+        null,
       lastOkAt: state?.lastOkAt ?? null,
       lastError: state?.lastError ?? null,
       updatedAt: null,

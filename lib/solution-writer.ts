@@ -2,7 +2,7 @@ import { Type } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateJson } from "./ai";
 import { answerMatches, isBonusAnswer, normalizeAnswer } from "./scoring";
-import { cleanSolutionText, digitSequence, solutionMarkupProblem } from "./solution-latex";
+import { cleanSolutionText, digitSequence, solutionCompletenessProblem, solutionMarkupProblem } from "./solution-latex";
 import { signSolution } from "./solution-signature";
 import type { QuestionType } from "./types";
 import { createAdminClient } from "./supabase/admin";
@@ -184,7 +184,7 @@ ${describe(q, Boolean(previous))}
 Solve the question honestly and match the solution length to the problem:
 1. Keep straightforward questions short and direct (3–6 crisp lines); use more lines only when a multi-step or multi-case derivation genuinely requires them.
 2. State the core concept or formula directly in one short line (do not restate the question), then show each key step on its own newline with display equations $$...$$ on their own lines. Skip narrating routine arithmetic.
-3. End with one short line beginning "Therefore" that states the answer you derived.
+3. End solution_latex with one complete concluding sentence starting with "Therefore," that states the exact answer you derived (for example: "Therefore, the value of $x$ is $2$." or "Therefore, option (B) is correct."). Never stop at a bare "Therefore" and never leave an unfinished expression or dangling comma at the end.
 
 Do all scratch work before writing the JSON. Never put false starts, self-checks, thinking out loud ("Wait", "Let us re-evaluate"), or references to an answer key inside solution_latex.
 
@@ -209,7 +209,8 @@ ${describe(q, false)}
 WHAT TO FIX:
 - Match the length to the problem: keep simple questions very short (3–6 lines), and for genuinely multi-step problems keep every necessary step while cutting filler prose, repeated formulas, and restated question text.
 - Remove any scratchpad thoughts ("Wait", "Let us re-evaluate", "Checking") or key mentions.
-- Put each step on its own newline (\\n) with display equations $$...$$ on their own lines.
+- Put each step on its own newline (\\n) with display equations $$...$$ on their own lines, and put trailing punctuation inside $$...$$ or after inline $...$ cleanly.
+- End with one complete concluding sentence starting with "Therefore," stating the final answer — never stop at a bare "Therefore" or an unfinished expression.
 - ${keepLine}
 
 DRAFT TO CLEAN UP:
@@ -280,6 +281,24 @@ Are these the same answer, allowing for equivalent written forms (0.5 vs 1/2, 2�
   }
 }
 
+function validateDraftPayload(
+  q: SourceQuestion,
+  data: { solution_latex?: string; final_answer?: string },
+  opts?: { allowScratchpad?: boolean },
+): string | null {
+  const latex = cleanSolutionText(data?.solution_latex ?? "");
+  if (!latex) return "solution_latex is empty";
+  if (hasKeyForcing(latex)) return "solution references the answer key or forces an answer";
+  if (!opts?.allowScratchpad && hasScratchpadChatter(latex)) return "solution leaks scratchpad chatter";
+  const incomplete = solutionCompletenessProblem(latex, {
+    type: q.type,
+    finalAnswer: data?.final_answer ?? "",
+    isBonus: isBonusAnswer(q.correct_answer),
+  });
+  if (incomplete) return `incomplete solution (${incomplete})`;
+  return null;
+}
+
 /**
  * One generation attempt, then up to two model repairs of anything KaTeX refuses.
  *
@@ -304,6 +323,7 @@ async function writeDraft(
     // short solution. The ceiling costs nothing unless it is used.
     maxOutputTokens: 8192,
     images,
+    validate: (data) => validateDraftPayload(q, data, { allowScratchpad: true }),
   });
 
   let latex = cleanSolutionText(first.data?.solution_latex ?? "");
@@ -324,6 +344,7 @@ async function writeDraft(
         topP: 0.85,
         maxOutputTokens: 4096,
         images,
+        validate: (data) => validateDraftPayload(q, data),
       });
       const candidate = cleanSolutionText(condensed.data?.solution_latex ?? "");
       const candidateAnswer = (condensed.data?.final_answer ?? finalAnswer).trim();
@@ -351,6 +372,7 @@ async function writeDraft(
         topP: 0.8,
         maxOutputTokens: 8192,
         images,
+        validate: (data) => validateDraftPayload(q, data),
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
       // Only accept the repair when it renders and preserves every digit: a
@@ -361,6 +383,16 @@ async function writeDraft(
     } catch {
       break;
     }
+  }
+
+  if (
+    solutionCompletenessProblem(latex, {
+      type: q.type,
+      finalAnswer,
+      isBonus: isBonusAnswer(q.correct_answer),
+    })
+  ) {
+    return null;
   }
 
   return { latex, finalAnswer, provider: writer.provider, model: writer.model };
@@ -404,7 +436,7 @@ ${describe(q, false)}
 
 ${instruction}
 
-WHAT IS WRONG WITH IT, IN GENERAL: every mathematical expression must sit inside $...$ (inline) or $$...$$ on its own line (display). A formula outside the delimiters is printed as literal backslashes and underscores. Units go in \\mathrm{} inside the maths. One step per line, no walls of text, no Markdown.
+WHAT IS WRONG WITH IT, IN GENERAL: every mathematical expression must sit inside $...$ (inline) or $$...$$ on its own line (display). A formula outside the delimiters is printed as literal backslashes and underscores. Units go in \\mathrm{} inside the maths. One step per line, no walls of text, no Markdown. Put trailing commas or periods inside $$...$$ or directly after inline $...$ without leaving punctuation orphaned on its own line. Keep or complete the concluding "Therefore, ..." line so the solution never stops at a bare "Therefore".
 
 SOLUTION TO REWRITE:
 ${draft}
@@ -426,6 +458,7 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
     topP: 0.9,
     maxOutputTokens: 8192,
     images,
+    validate: (data) => validateDraftPayload(q, data),
   });
 
   let latex = cleanSolutionText(first.data?.solution_latex ?? "");
@@ -445,6 +478,7 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
         topP: 0.8,
         maxOutputTokens: 8192,
         images,
+        validate: (data) => validateDraftPayload(q, data),
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
       if (!candidate || digitSequence(candidate) !== digitSequence(latex)) break;
@@ -454,6 +488,18 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
     } catch {
       break;
     }
+  }
+
+  if (
+    solutionMarkupProblem(latex) ||
+    isTaintedSolution(latex) ||
+    solutionCompletenessProblem(latex, {
+      type: q.type,
+      finalAnswer,
+      isBonus: isBonusAnswer(q.correct_answer),
+    })
+  ) {
+    return null;
   }
 
   return {
@@ -510,7 +556,16 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
         verified = bonus || answerAgrees(q, solved.finalAnswer) || (await judgeEquivalence(q, solved.finalAnswer));
       }
     }
-    if (!verified || solutionMarkupProblem(solved.latex) || isTaintedSolution(solved.latex)) {
+    if (
+      !verified ||
+      solutionMarkupProblem(solved.latex) ||
+      isTaintedSolution(solved.latex) ||
+      solutionCompletenessProblem(solved.latex, {
+        type: q.type,
+        finalAnswer: solved.finalAnswer,
+        isBonus: bonus,
+      })
+    ) {
       return { outcome: "withhold", latex: "", provider: "", model: "" };
     }
     return {
@@ -529,6 +584,7 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
     topP: 0.85,
     maxOutputTokens: 4096,
     images,
+    validate: (data) => validateDraftPayload(q, data),
   });
 
   let latex = cleanSolutionText(condensed.data?.solution_latex ?? "");
@@ -547,6 +603,7 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
         topP: 0.8,
         maxOutputTokens: 8192,
         images,
+        validate: (data) => validateDraftPayload(q, data),
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
       if (!candidate || digitSequence(candidate) !== digitSequence(latex)) break;
@@ -558,7 +615,13 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
     }
   }
 
-  if (solutionMarkupProblem(latex) || isTaintedSolution(latex)) return null;
+  if (
+    solutionMarkupProblem(latex) ||
+    isTaintedSolution(latex) ||
+    solutionCompletenessProblem(latex, { type: q.type, finalAnswer, isBonus: bonus })
+  ) {
+    return null;
+  }
 
   const agrees = bonus || answerAgrees(q, finalAnswer) || (await judgeEquivalence(q, finalAnswer));
   if (!agrees) return null;
@@ -683,6 +746,17 @@ export async function buildSolution(
   const problem = solutionMarkupProblem(draft.latex);
   if (problem) {
     const note = `The written solution would not render (${problem}), so it was withheld.`;
+    await recordJob(client, token, q.id, false, note);
+    return { id: q.id, status: "unavailable", solution_latex: "", note };
+  }
+
+  const incomplete = solutionCompletenessProblem(draft.latex, {
+    type: q.type,
+    finalAnswer: draft.finalAnswer,
+    isBonus: bonus,
+  });
+  if (incomplete) {
+    const note = `The written solution was incomplete (${incomplete}), so it was withheld.`;
     await recordJob(client, token, q.id, false, note);
     return { id: q.id, status: "unavailable", solution_latex: "", note };
   }

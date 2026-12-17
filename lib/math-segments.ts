@@ -95,20 +95,25 @@ function isFormulaWord(word: string): boolean {
 }
 
 /** Trailing punctuation belongs to the sentence, not to the formula. */
-function splitTrailingPunct(run: string): { body: string; trailing: string } {
+function splitTrailingPunct(run: string): { leading: string; body: string; trailing: string } {
   let body = run.replace(/[.,;:!?]+$/, "");
-  const trailing = run.slice(body.length);
-  // An unclosed bracket the run picked up on the way in is prose.
+  let trailing = run.slice(body.length);
+  let leading = "";
+  // An unclosed bracket the run picked up on either end is prose.
   for (const [open, close] of [
     ["(", ")"],
     ["[", "]"],
   ] as const) {
-    if (body.startsWith(open) && body.split(open).length > body.split(close).length) {
+    while (body.startsWith(open) && body.split(open).length > body.split(close).length) {
       body = body.slice(1);
-      return { body, trailing: open + trailing };
+      leading += open;
+    }
+    while (body.endsWith(close) && body.split(close).length > body.split(open).length) {
+      body = body.slice(0, -1);
+      trailing = close + trailing;
     }
   }
-  return { body, trailing };
+  return { leading, body, trailing };
 }
 
 function wrapProseChunk(chunk: string): string {
@@ -145,11 +150,11 @@ function wrapProseChunk(chunk: string): string {
     // short, unspaced equation, which prose never is, so it is worth typesetting.
     const flatEquation = !/\s/.test(group) && /[=<>]/.test(group) && /[A-Za-z0-9]/.test(group) && group.length <= 24;
     if (hasCommand || flatEquation) {
-      const { body, trailing } = splitTrailingPunct(group);
+      const { leading, body, trailing } = splitTrailingPunct(group);
       if (body) {
         // An alignment block is display maths; inline `$` around it is invalid.
         const delimiter = /\\begin\{/.test(body) ? "$$" : "$";
-        out += chunk.slice(cursor, words[first].start) + `${delimiter}${body}${delimiter}` + trailing;
+        out += chunk.slice(cursor, words[first].start) + leading + `${delimiter}${body}${delimiter}` + trailing;
         cursor = words[last].end;
       }
     }
@@ -225,5 +230,53 @@ export function collapseOverEscaped(input: string): string {
     last = index + match[0].length;
   }
   out += text.slice(last).replace(/\\{2,}/g, "\\");
+  return out;
+}
+
+/**
+ * Display math (`$$...$$` / `\[...\]`) renders as a block element, so trailing
+ * punctuation like `$$x = 5$$.` or `$$a = 0$$, where` pushes the comma or
+ * period onto the start of the next line on its own. Pulls that punctuation
+ * inside the display block where KaTeX typesets it at the end of the formula.
+ */
+export function attachDisplayPunctuation(input: string): string {
+  const text = input ?? "";
+  if (!text) return text;
+  const re = new RegExp(MATH_RE.source, "g");
+  let out = "";
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text))) {
+    const start = match.index;
+    if (start < cursor) continue;
+    out += text.slice(cursor, start);
+    const raw = match[0];
+    const isDisplay = raw.startsWith("$$") || raw.startsWith("\\[");
+    let end = start + raw.length;
+    if (isDisplay) {
+      const rest = text.slice(end);
+      const punctMatch = rest.match(/^[ \t]*([.,;:])(?=[ \t]*(?:\n|$|[^\d\s]))/);
+      if (punctMatch) {
+        const open = raw.slice(0, 2);
+        const close = raw.slice(-2);
+        const inner = raw.slice(2, -2);
+        const trimmedInner = inner.replace(/[ \t\n]+$/, "");
+        if (trimmedInner && !/[.,;:]$/.test(trimmedInner)) {
+          const trailingWs = inner.slice(trimmedInner.length);
+          out += `${open}${trimmedInner}${punctMatch[1]}${trailingWs}${close}`;
+        } else {
+          out += raw;
+        }
+        end += punctMatch[0].length;
+        const afterPunct = text.slice(end).match(/^[ \t]+(?=\n|$)/);
+        if (afterPunct) end += afterPunct[0].length;
+        cursor = end;
+        continue;
+      }
+    }
+    out += raw;
+    cursor = end;
+  }
+  out += text.slice(cursor);
   return out;
 }

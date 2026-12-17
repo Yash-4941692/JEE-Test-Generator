@@ -99,68 +99,100 @@ export async function POST(request: Request) {
     // has to remember to enqueue them.
     await client.rpc("enqueue_missing_solutions", { p_token: token, p_limit: 500 });
 
-    const { data: claimed, error: claimError } = await client.rpc("claim_solution_jobs", {
-      p_token: token,
-      p_limit: batch,
-    });
-    if (claimError) throw new Error(claimError.message);
+    const runBatch = async (
+      includeDiagrams: boolean,
+      limit: number,
+    ): Promise<{ processed: { id: string; status: string; note?: string }[]; claimedCount: number }> => {
+      const { data: claimed, error: claimError } = await client.rpc("claim_solution_jobs", {
+        p_token: token,
+        p_limit: limit,
+        p_include_diagrams: includeDiagrams,
+      });
+      if (claimError) throw new Error(claimError.message);
 
-    const ids = ((claimed ?? []) as { question_id: string }[]).map((row) => row.question_id);
-    if (!ids.length) {
-      const [stats, health] = await Promise.all([statsOf(), getAiHealthSummary().catch(() => null)]);
-      return NextResponse.json({ processed: [], stats, ...(health ? { restart: health.restart } : {}) });
-    }
+      const ids = ((claimed ?? []) as { question_id: string }[]).map((row) => row.question_id);
+      if (!ids.length) return { processed: [], claimedCount: 0 };
 
-    const { data: rows, error: readError } = await createAdminClient().from("questions").select(QUESTION_COLUMNS).in("id", ids);
-    if (readError) throw new Error(readError.message);
+      const { data: rows, error: readError } = await createAdminClient().from("questions").select(QUESTION_COLUMNS).in("id", ids);
+      if (readError) throw new Error(readError.message);
 
-    const byId = new Map(((rows ?? []) as SourceQuestion[]).map((row) => [row.id, row]));
-    const processed: { id: string; status: string; note?: string }[] = [];
+      const byId = new Map(((rows ?? []) as SourceQuestion[]).map((row) => [row.id, row]));
+      const processed: { id: string; status: string; note?: string }[] = [];
 
-    for (let index = 0; index < ids.length; index += CONCURRENCY) {
-      const slice = ids.slice(index, index + CONCURRENCY);
-      let quotaAbortError: Error | null = null;
-      const results = await Promise.all(
-        slice.map(async (id) => {
-          const question = byId.get(id);
-          if (!question) {
-            await client.rpc("finish_solution_job", {
-              p_token: token,
-              p_id: id,
-              p_ok: false,
-              p_note: "The question is no longer in the bank.",
-            });
-            return { id, status: "missing" };
-          }
-          try {
-            const result = await buildSolution(client, question, token);
-            return { id, status: result.status, note: result.note || undefined };
-          } catch (error) {
-            if (error instanceof AiBusyError || error instanceof AiConfigError) {
-              quotaAbortError = error;
-              return { id, status: "deferred" };
+      for (let index = 0; index < ids.length; index += CONCURRENCY) {
+        const slice = ids.slice(index, index + CONCURRENCY);
+        let quotaAbortError: Error | null = null;
+        const results = await Promise.all(
+          slice.map(async (id) => {
+            const question = byId.get(id);
+            if (!question) {
+              await client.rpc("finish_solution_job", {
+                p_token: token,
+                p_id: id,
+                p_ok: false,
+                p_note: "The question is no longer in the bank.",
+              });
+              return { id, status: "missing" };
             }
-            const note = error instanceof Error ? error.message : "The solution writer failed.";
-            await client.rpc("finish_solution_job", { p_token: token, p_id: id, p_ok: false, p_note: note });
-            return { id, status: "unavailable", note };
+            try {
+              const result = await buildSolution(client, question, token);
+              return { id, status: result.status, note: result.note || undefined };
+            } catch (error) {
+              if (error instanceof AiBusyError || error instanceof AiConfigError) {
+                quotaAbortError = error;
+                return { id, status: "deferred" };
+              }
+              const note = error instanceof Error ? error.message : "The solution writer failed.";
+              await client.rpc("finish_solution_job", { p_token: token, p_id: id, p_ok: false, p_note: note });
+              return { id, status: "unavailable", note };
+            }
+          }),
+        );
+        if (quotaAbortError) {
+          const releaseIds = [
+            ...results.filter((r) => r.status === "deferred").map((r) => r.id),
+            ...ids.slice(index + CONCURRENCY),
+          ];
+          if (releaseIds.length) {
+            await client.rpc("release_solution_jobs", { p_token: token, p_ids: releaseIds });
           }
-        }),
-      );
-      if (quotaAbortError) {
-        const releaseIds = [
-          ...results.filter((r) => r.status === "deferred").map((r) => r.id),
-          ...ids.slice(index + CONCURRENCY),
-        ];
-        if (releaseIds.length) {
-          await client.rpc("release_solution_jobs", { p_token: token, p_ids: releaseIds });
+          throw quotaAbortError;
         }
-        throw quotaAbortError;
+        processed.push(...results);
       }
-      processed.push(...results);
+
+      return { processed, claimedCount: ids.length };
+    };
+
+    const initialHealth = await getAiHealthSummary().catch(() => null);
+    const preferTextOnly = Boolean(initialHealth && !initialHealth.restart.visionReadyNow && initialHealth.restart.readyNow);
+    let usedDiagrams = !preferTextOnly;
+
+    let outcome: { processed: { id: string; status: string; note?: string }[]; claimedCount: number };
+    try {
+      outcome = await runBatch(usedDiagrams, batch);
+    } catch (error) {
+      if ((error instanceof AiBusyError || error instanceof AiConfigError) && usedDiagrams) {
+        const afterHealth = await getAiHealthSummary().catch(() => null);
+        if (afterHealth?.restart.readyNow) {
+          usedDiagrams = false;
+          outcome = await runBatch(false, batch);
+        } else {
+          throw error;
+        }
+      } else {
+        throw error;
+      }
     }
 
     const [stats, health] = await Promise.all([statsOf(), getAiHealthSummary().catch(() => null)]);
-    return NextResponse.json({ processed, stats, ...(health ? { restart: health.restart } : {}) });
+    if (outcome.claimedCount === 0 && !usedDiagrams && Number(stats?.pending ?? 0) > 0) {
+      throw new AiBusyError(
+        "Every vision-capable AI provider is busy or rate-limited for the remaining diagram questions right now.",
+      );
+    }
+
+    return NextResponse.json({ processed: outcome.processed, stats, ...(health ? { restart: health.restart } : {}) });
   } catch (error) {
     const health = await getAiHealthSummary().catch(() => null);
     return NextResponse.json(
