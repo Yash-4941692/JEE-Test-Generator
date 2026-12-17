@@ -193,9 +193,13 @@ export function estimateProviderRestart(
     }
 
     // Gemini daily quota resets at midnight Pacific Time unless it gave a short retry-in hint (< 1h).
+    // Note: Gemini's generic "exceeded your current quota" string appears on RPM/TPM limits too, so a
+    // single strike without "per day"/"RPD" uses `cooldownEnd` instead of locking UI to midnight PT.
     if (provider.id === "gemini" && (!delayMs || delayMs >= 3_600_000)) {
       const isDaily =
-        /per\s*day|perday|\bdaily\b|\bRPD\b|exceeded your current quota/i.test(err) || provider.strikes >= 5;
+        /per\s*day|perday|\bdaily\b|\bRPD\b/i.test(err) ||
+        (/exceeded your current quota/i.test(err) && provider.strikes >= 2) ||
+        provider.strikes >= 5;
       if (isDaily) {
         const resetAt = nextMidnightInTimeZone("America/Los_Angeles", updatedAt);
         if (resetAt > now) {

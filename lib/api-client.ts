@@ -638,6 +638,7 @@ export type SolutionWorkerResult = {
   recent?: SolutionJobRow[];
   processed?: { id: string; status: string; note?: string }[];
   retried?: number;
+  partial?: boolean;
   restart?: RestartSummary;
   error?: string;
 };
@@ -667,6 +668,7 @@ export async function runSolutionWorker(input: {
     recent: json.recent,
     processed: json.processed,
     retried: json.retried,
+    partial: json.partial,
     restart: json.restart,
   };
 }

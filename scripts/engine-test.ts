@@ -816,7 +816,7 @@ check(
     "GitHub Models still activates when explicitly opted in with GITHUB_ENABLED=1",
     githubOptIn.some((p) => p.id === "github" && p.models.some((m) => supportsVision("github", m))),
   );
-  for (const id of ["sambanova", "nvidia", "cloudflare"]) {
+  for (const id of ["nvidia", "cloudflare"]) {
     const provider = freeAll.find((p) => p.id === id);
     check(
       `${id} includes at least one vision-capable model`,
@@ -824,6 +824,12 @@ check(
       provider?.models.join("|"),
     );
   }
+  const sambaFree = freeAll.find((p) => p.id === "sambanova");
+  check(
+    "sambanova stays text-only on free tier so 402 on paid gemma-4-31B-it never blocks Llama 3.3",
+    Boolean(sambaFree && sambaFree.models.every((m) => !supportsVision("sambanova", m))),
+    sambaFree?.models.join("|"),
+  );
   const groqFree = freeAll.find((p) => p.id === "groq");
   check(
     "groq stays text-only so diagram runs do not hit retired 404 Llama models",
@@ -2055,13 +2061,27 @@ function realPaper(
   const cf = configured.find((p) => p.id === "cloudflare");
   check("GitHub Models is sidelined by default even when GITHUB_MODELS_TOKEN is set", !configured.some((p) => p.id === "github"));
   check(
-    "SambaNova puts Meta-Llama-3.3-70B-Instruct first and gemma-4-31B-it for vision",
+    "SambaNova puts Meta-Llama-3.3-70B-Instruct first and keeps gemma-4-31B-it out of default vision so 402 cannot poison free text",
     Boolean(
       samba &&
         samba.models[0] === "Meta-Llama-3.3-70B-Instruct" &&
-        samba.models.some((m) => supportsVision("sambanova", m)),
+        !samba.models.includes("gemma-4-31B-it"),
     ),
     samba?.models,
+  );
+  check(
+    "Gemini per-model 429 mentioning plan and billing details does not count as account-wide quota",
+    !isAccountWideQuota(
+      new Error(
+        '429 You exceeded your current quota, please check your plan and billing details. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, model: gemini-3.5-flash',
+      ),
+    ),
+  );
+  check(
+    "cleanSolutionText recovers JSON-unescaped \\f/\\b/\\r and \\\\nCondition before KaTeX",
+    cleanSolutionText("Consider \u000crac{1}{2} \\\\nCondition holds for \\\\beta.").includes("\\frac{1}{2}") &&
+      !cleanSolutionText("$$x = 1$$ \\\\nCondition").includes("\\nCondition"),
+    cleanSolutionText("Consider \u000crac{1}{2} \\\\nCondition holds."),
   );
   check(
     "Cloudflare puts llama-3.3-70b-instruct-fp8-fast ahead of llama-4-scout for text-only questions",

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { AiBusyError, AiConfigError, getAiHealthSummary } from "@/lib/ai";
+import { AiBusyError, AiConfigError, flushHealthWrites, getAiHealthSummary } from "@/lib/ai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { buildSolution, type SourceQuestion } from "@/lib/solution-writer";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -102,7 +102,11 @@ export async function POST(request: Request) {
     const runBatch = async (
       includeDiagrams: boolean,
       limit: number,
-    ): Promise<{ processed: { id: string; status: string; note?: string }[]; claimedCount: number }> => {
+    ): Promise<{
+      processed: { id: string; status: string; note?: string }[];
+      claimedCount: number;
+      abortedError: Error | null;
+    }> => {
       const { data: claimed, error: claimError } = await client.rpc("claim_solution_jobs", {
         p_token: token,
         p_limit: limit,
@@ -111,7 +115,7 @@ export async function POST(request: Request) {
       if (claimError) throw new Error(claimError.message);
 
       const ids = ((claimed ?? []) as { question_id: string }[]).map((row) => row.question_id);
-      if (!ids.length) return { processed: [], claimedCount: 0 };
+      if (!ids.length) return { processed: [], claimedCount: 0, abortedError: null };
 
       const { data: rows, error: readError } = await createAdminClient().from("questions").select(QUESTION_COLUMNS).in("id", ids);
       if (readError) throw new Error(readError.message);
@@ -149,6 +153,7 @@ export async function POST(request: Request) {
           }),
         );
         if (quotaAbortError) {
+          processed.push(...results.filter((r) => r.status !== "deferred"));
           const releaseIds = [
             ...results.filter((r) => r.status === "deferred").map((r) => r.id),
             ...ids.slice(index + CONCURRENCY),
@@ -156,45 +161,60 @@ export async function POST(request: Request) {
           if (releaseIds.length) {
             await client.rpc("release_solution_jobs", { p_token: token, p_ids: releaseIds });
           }
-          throw quotaAbortError;
+          return { processed, claimedCount: ids.length, abortedError: quotaAbortError };
         }
         processed.push(...results);
       }
 
-      return { processed, claimedCount: ids.length };
+      return { processed, claimedCount: ids.length, abortedError: null };
     };
 
-    const initialHealth = await getAiHealthSummary().catch(() => null);
+    const initialHealth = await getAiHealthSummary({ fresh: true }).catch(() => null);
     const preferTextOnly = Boolean(initialHealth && !initialHealth.restart.visionReadyNow && initialHealth.restart.readyNow);
     let usedDiagrams = !preferTextOnly;
 
-    let outcome: { processed: { id: string; status: string; note?: string }[]; claimedCount: number };
-    try {
-      outcome = await runBatch(usedDiagrams, batch);
-    } catch (error) {
-      if ((error instanceof AiBusyError || error instanceof AiConfigError) && usedDiagrams) {
-        const afterHealth = await getAiHealthSummary().catch(() => null);
-        if (afterHealth?.restart.readyNow) {
-          usedDiagrams = false;
-          outcome = await runBatch(false, batch);
-        } else {
-          throw error;
-        }
-      } else {
-        throw error;
+    let outcome = await runBatch(usedDiagrams, batch);
+    let combinedProcessed = [...outcome.processed];
+    let claimedCount = outcome.claimedCount;
+    let abortedError = outcome.abortedError;
+
+    // If a diagram batch hit vision limits, immediately continue with text-only
+    // questions in the same tick whenever a text-only provider (e.g. Groq / SambaNova) is ready.
+    if (abortedError && usedDiagrams) {
+      await flushHealthWrites();
+      const afterHealth = await getAiHealthSummary({ fresh: true }).catch(() => null);
+      if (afterHealth?.restart.readyNow) {
+        usedDiagrams = false;
+        const remainingLimit = Math.max(1, batch - combinedProcessed.length);
+        const textOutcome = await runBatch(false, remainingLimit);
+        combinedProcessed = [...combinedProcessed, ...textOutcome.processed];
+        claimedCount = textOutcome.claimedCount;
+        abortedError = textOutcome.abortedError;
       }
     }
 
-    const [stats, health] = await Promise.all([statsOf(), getAiHealthSummary().catch(() => null)]);
-    if (outcome.claimedCount === 0 && !usedDiagrams && Number(stats?.pending ?? 0) > 0) {
+    await flushHealthWrites();
+    const [stats, health] = await Promise.all([statsOf(), getAiHealthSummary({ fresh: true }).catch(() => null)]);
+
+    if (abortedError && combinedProcessed.length === 0) {
+      throw abortedError;
+    }
+
+    if (claimedCount === 0 && !usedDiagrams && combinedProcessed.length === 0 && Number(stats?.pending ?? 0) > 0) {
       throw new AiBusyError(
         "Every vision-capable AI provider is busy or rate-limited for the remaining diagram questions right now.",
       );
     }
 
-    return NextResponse.json({ processed: outcome.processed, stats, ...(health ? { restart: health.restart } : {}) });
+    return NextResponse.json({
+      processed: combinedProcessed,
+      ...(abortedError ? { partial: true } : {}),
+      stats,
+      ...(health ? { restart: health.restart } : {}),
+    });
   } catch (error) {
-    const health = await getAiHealthSummary().catch(() => null);
+    await flushHealthWrites();
+    const health = await getAiHealthSummary({ fresh: true }).catch(() => null);
     return NextResponse.json(
       {
         error: error instanceof Error ? error.message : "The solution pipeline could not run.",

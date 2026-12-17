@@ -78,14 +78,39 @@ export function SolutionPipeline() {
       return;
     }
     setAuto(true);
-    const timer = setTimeout(() => void drain(), 2500);
-    return () => clearTimeout(timer);
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void fetchSolutionPipeline()
+        .then((data) => {
+          if (cancelled || !mounted.current) return;
+          setStats(data.stats);
+          setRecent(data.recent);
+          if (data.restart) setRestart(data.restart);
+          if (!data.stats?.paused && Number(data.stats?.pending ?? 0) > 0) {
+            void drain();
+          }
+        })
+        .catch(() => {
+          if (!cancelled && mounted.current) void drain();
+        });
+    }, 2500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
     // drain is intentionally not a dependency: this runs once, on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const say = (line: string) =>
     setLog((prev) => [`${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} · ${line}`, ...prev].slice(0, 8));
+
+  const sleepWhileDraining = async (ms: number) => {
+    const deadline = Date.now() + ms;
+    while (drainRef.current && mounted.current && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(400, Math.max(50, deadline - Date.now()))));
+    }
+  };
 
   const tick = useCallback(async () => {
     const result = await runSolutionWorker({ action: "run", batch: BATCH });
@@ -94,8 +119,12 @@ export function SolutionPipeline() {
     const processed = result.processed ?? [];
     const done = processed.filter((item) => item.status === "cached" || item.status === "ai_verified").length;
     const failed = processed.filter((item) => item.status === "unavailable").length;
-    if (processed.length) say(`${done} written${failed ? `, ${failed} set aside` : ""} · ${result.stats?.pending ?? "?"} queued`);
-    return processed.length;
+    if (processed.length) {
+      say(
+        `${done} written${failed ? `, ${failed} set aside` : ""}${result.partial ? " (partial)" : ""} · ${result.stats?.pending ?? "?"} queued`,
+      );
+    }
+    return { took: processed.length, partial: Boolean(result.partial), restart: result.restart };
   }, []);
 
   async function workOnce() {
@@ -122,13 +151,59 @@ export function SolutionPipeline() {
     drainRef.current = true;
     setBusy("drain");
     setError(null);
+    let consecutiveReadyBusy = 0;
     try {
-      // Keep asking for the next batch until the queue is empty or the admin stops.
+      // Keep asking for the next batch until the queue is empty, the admin stops,
+      // or every configured provider needs a long wait (> 90s).
       for (let round = 0; round < 200 && drainRef.current; round += 1) {
-        const took = await tick();
-        if (took === 0) {
-          say("queue empty");
-          break;
+        try {
+          const outcome = await tick();
+          consecutiveReadyBusy = 0;
+          if (outcome.took === 0 && !outcome.partial) {
+            say("queue empty");
+            break;
+          }
+          if (outcome.partial && outcome.restart) {
+            const r = outcome.restart;
+            if (!r.readyNow && r.restartAt) {
+              const waitMs = r.restartAt - Date.now();
+              if (waitMs > 0 && waitMs <= 90_000) {
+                say(`waiting ${formatCountdown(r.restartAt)} for ${r.providerLabel ?? "provider"}`);
+                await sleepWhileDraining(waitMs + 500);
+                continue;
+              }
+              say(`paused until ${formatRestartClock(r.restartAt)} (${r.providerLabel ?? "limits"})`);
+              break;
+            }
+          }
+        } catch (e) {
+          if (e instanceof PipelineBusyError && e.restart) {
+            const r = e.restart;
+            setRestart(r);
+            if (r.readyNow && consecutiveReadyBusy < 2) {
+              consecutiveReadyBusy += 1;
+              continue;
+            }
+            const targetAt = r.readyNow ? r.visionRestartAt : r.restartAt;
+            const targetLabel = r.readyNow ? r.visionProviderLabel : r.providerLabel;
+            if (targetAt) {
+              const waitMs = targetAt - Date.now();
+              if (waitMs > 0 && waitMs <= 90_000) {
+                say(`waiting ${formatCountdown(targetAt)} for ${targetLabel ?? "provider"}`);
+                await sleepWhileDraining(waitMs + 500);
+                consecutiveReadyBusy = 0;
+                continue;
+              }
+              say(`paused until ${formatRestartClock(targetAt)} (${targetLabel ?? "limits"})`);
+              setError(
+                r.readyNow
+                  ? `Only diagram questions remain and vision providers rest until ${formatRestartClock(targetAt)}.`
+                  : `Providers are resting until ${formatRestartClock(targetAt)} (${targetLabel ?? "rate limit"}).`,
+              );
+              break;
+            }
+          }
+          throw e;
         }
       }
       await refresh();
