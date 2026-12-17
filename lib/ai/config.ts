@@ -56,8 +56,8 @@ const SPECS: ProviderSpec[] = [
     baseUrl: "https://api.groq.com/openai/v1",
     // Groq shut llama-3.3-70b-versatile and llama-3.1-8b-instant down for free
     // and developer keys on 16 August 2026 (they answer 404 now); the open
-    // GPT-OSS models are the replacements Groq itself names.
-    models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
+    // GPT-OSS models lead for text, with Llama 4 Scout available for vision.
+    models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "meta-llama/llama-4-scout-17b-16e-instruct"],
   },
   {
     id: "gemini",
@@ -105,9 +105,35 @@ const SPECS: ProviderSpec[] = [
     kind: "openai",
     baseUrl: "https://integrate.api.nvidia.com/v1",
     // Free for members of NVIDIA's developer program with no card, for
-    // prototyping; NVIDIA publishes no rate table, so treat it as a bonus.
-    models: ["meta/llama-3.3-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v5"],
+    // prototyping; includes a Llama 3.2 Vision model for diagrams.
+    models: [
+      "meta/llama-3.3-70b-instruct",
+      "nvidia/llama-3.3-nemotron-super-49b-v5",
+      "meta/llama-3.2-90b-vision-instruct",
+    ],
     keyVars: ["NVIDIA_NIM_API_KEY"],
+  },
+  {
+    id: "github",
+    label: "GitHub Models",
+    kind: "openai",
+    baseUrl: "https://models.github.ai/inference",
+    // Free tier for GitHub accounts via a Personal Access Token (models:read).
+    // Supports both text and vision (`gpt-4o-mini` / `Llama-3.2-90B-Vision-Instruct`).
+    models: ["openai/gpt-4o-mini", "meta/Llama-3.2-90B-Vision-Instruct", "openai/gpt-4o"],
+    keyVars: ["GITHUB_MODELS_TOKEN"],
+  },
+  {
+    id: "sambanova",
+    label: "SambaNova",
+    kind: "openai",
+    baseUrl: "https://api.sambanova.ai/v1",
+    // Free developer tier with fast Llama 3.3 & Llama 4 Maverick / 3.2 Vision models.
+    models: [
+      "Meta-Llama-3.3-70B-Instruct",
+      "Llama-4-Maverick-17B-128E-Instruct",
+      "Llama-3.2-90B-Vision-Instruct",
+    ],
   },
   {
     id: "cloudflare",
@@ -116,7 +142,11 @@ const SPECS: ProviderSpec[] = [
     baseUrl: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
     // 10,000 Neurons a day on the free plan, resetting at 00:00 UTC, no card.
     // The account id is part of the URL, so both variables are needed.
-    models: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"],
+    models: [
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "@cf/meta/llama-3.1-8b-instruct-fast",
+      "@cf/meta/llama-3.2-11b-vision-instruct",
+    ],
     keyVars: ["CLOUDFLARE_API_TOKEN"],
     headers: {},
   },

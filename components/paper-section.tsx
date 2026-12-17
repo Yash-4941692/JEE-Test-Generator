@@ -52,15 +52,15 @@ export function PaperSectionHeader<T>({ section }: { section: PaperSection<T> })
 export function SectionNav<T>({ sections }: { sections: PaperSection<T>[] }) {
   if (sections.length < 2) return null;
   return (
-    <nav className="flex flex-wrap items-center gap-1.5" aria-label="Paper sections">
-      <span className="text-[11px] font-semibold uppercase tracking-wider muted">Jump to</span>
+    <nav className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin sm:flex-wrap sm:overflow-visible sm:pb-0" aria-label="Paper sections">
+      <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider muted">Jump to</span>
       {sections.map((section) => {
         const accent = SUBJECT_ACCENT[section.subject] ?? SUBJECT_ACCENT.Physics;
         return (
           <a
             key={section.letter}
             href={`#section-${section.letter}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold sm:px-2 sm:py-1"
             style={{ borderColor: accent.color, color: accent.color, backgroundColor: accent.soft }}
           >
             <span className="tabular">{section.letter}</span>
@@ -71,7 +71,7 @@ export function SectionNav<T>({ sections }: { sections: PaperSection<T>[] }) {
       })}
       <a
         href={`#section-${sections[sections.length - 1].letter}`}
-        className="ml-auto inline-flex items-center gap-1 text-[11px] muted hover:underline"
+        className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] muted hover:underline"
       >
         Last section <Icon name="arrowRight" size={12} />
       </a>

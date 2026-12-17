@@ -63,13 +63,13 @@ export function Modal({
       <div
         ref={ref}
         className={cn(
-          "relative z-10 w-full animate-fade-in overflow-hidden rounded-t-2xl border shadow-2xl sm:rounded-2xl",
+          "relative z-10 w-full animate-fade-in overflow-hidden rounded-t-2xl border pb-[env(safe-area-inset-bottom)] shadow-2xl sm:rounded-2xl sm:pb-0",
           widths[size],
         )}
         style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
       >
         {(title || description) && (
-          <div className="flex items-start justify-between gap-4 border-b px-5 py-4">
+          <div className="flex items-start justify-between gap-4 border-b px-4 py-3.5 sm:px-5 sm:py-4">
             <div>
               {title && <h2 className="text-base font-semibold">{title}</h2>}
               {description && <p className="mt-1 text-sm muted">{description}</p>}
@@ -81,8 +81,8 @@ export function Modal({
             )}
           </div>
         )}
-        <div className="max-h-[70vh] overflow-y-auto px-5 py-4 scrollbar-thin">{children}</div>
-        {footer && <div className="flex flex-wrap justify-end gap-2 border-t px-5 py-3.5">{footer}</div>}
+        <div className="max-h-[75dvh] overflow-y-auto px-4 py-3.5 scrollbar-thin sm:max-h-[70vh] sm:px-5 sm:py-4">{children}</div>
+        {footer && <div className="flex flex-wrap justify-end gap-2 border-t px-4 py-3 sm:px-5 sm:py-3.5">{footer}</div>}
       </div>
     </div>
   );

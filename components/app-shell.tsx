@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { Icon, type IconName } from "./icons";
 import { BrandLockup } from "./brand";
 import { ThemeToggle } from "./theme-provider";
+import { InstallAppButton } from "./pwa-install";
 import { Modal, Notice, Spinner } from "./ui";
 import { SolutionPipelineDriver } from "./solution-pipeline-driver";
 import { OWNER_CLASS } from "./watermark";
@@ -145,8 +146,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     router.refresh();
   }
 
+  const pageTitle =
+    nav.find((n) => pathname === n.href || pathname.startsWith(n.href + "/"))?.label ??
+    (pathname.startsWith("/admin") ? "Admin Panel" : "Workspace");
+
   const sidebar = (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))] scrollbar-thin lg:pt-4">
       <Link href="/dashboard" className="px-1.5 py-1">
         <BrandLockup size={36} subtitle="JEE Main · PCM" />
       </Link>
@@ -171,6 +176,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
         )}
       </nav>
+
+      <InstallAppButton />
 
       <div className="rounded-xl border px-3 py-2.5 text-xs" style={{ borderColor: "var(--border)" }}>
         {profile ? (
@@ -227,7 +234,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="fixed inset-0 z-50 lg:hidden">
           <div className="absolute inset-0 bg-slate-950/50" onClick={() => setMobileOpen(false)} />
           <aside
-            className="absolute inset-y-0 left-0 w-72 border-r shadow-2xl"
+            className="absolute inset-y-0 left-0 w-72 max-w-[85vw] overscroll-contain border-r shadow-2xl"
             style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
           >
             {sidebar}
@@ -237,20 +244,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <div className="lg:pl-64">
         <header
-          className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b px-4 backdrop-blur-md sm:px-6"
+          className="sticky top-0 z-30 flex min-h-14 items-center justify-between gap-2 border-b px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md sm:gap-3 sm:px-6"
           style={{ backgroundColor: "color-mix(in srgb, var(--bg) 82%, transparent)", borderColor: "var(--border)" }}
         >
-          <div className="flex items-center gap-2">
-            <button className="btn btn-ghost btn-sm p-2 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Open menu">
+          <div className="flex min-w-0 items-center gap-2">
+            <button className="btn btn-ghost btn-sm -ml-1 p-2 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Open menu">
               <Icon name="grid" size={18} />
             </button>
-            <span className="hidden text-sm font-semibold sm:block">
-              {nav.find((n) => pathname === n.href || pathname.startsWith(n.href + "/"))?.label ??
-                (pathname.startsWith("/admin") ? "Admin Panel" : "Workspace")}
-            </span>
+            <span className="truncate text-sm font-semibold">{pageTitle}</span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <InstallAppButton compact className="btn btn-secondary btn-sm hidden sm:inline-flex" />
             {!user && (
               <Link href="/login" className="btn btn-primary btn-sm">
                 <Icon name="cloud" size={14} /> Sync
@@ -351,7 +356,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Mobile bottom nav */}
         <nav
-          className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t px-1 py-1.5 lg:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] lg:hidden"
           style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
         >
           {nav.slice(0, 5).map((item) => {
@@ -360,7 +365,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={cn("flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-medium")}
+                className={cn("flex min-h-[44px] flex-1 touch-manipulation flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium")}
                 style={{ color: active ? "var(--primary)" : "var(--muted)" }}
               >
                 <Icon name={item.icon} size={18} />
@@ -369,7 +374,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-        <div className="h-16 lg:hidden" />
+        <div className="h-[calc(4.25rem+env(safe-area-inset-bottom))] lg:hidden" />
       </div>
 
       <Modal

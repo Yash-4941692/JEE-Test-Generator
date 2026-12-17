@@ -117,7 +117,7 @@ export function QuestionCard({
               key={url}
               src={url}
               alt="Question diagram"
-              className="max-h-60 rounded-lg border bg-white object-contain p-1"
+              className="max-h-60 max-w-full rounded-lg border bg-white object-contain p-1"
               style={{ borderColor: "var(--border)" }}
               loading="lazy"
             />
@@ -135,7 +135,7 @@ export function QuestionCard({
             return (
               <li
                 key={key}
-                className="flex items-start gap-2.5 rounded-lg border px-2.5 py-1.5 text-sm"
+                className="flex items-start gap-2.5 rounded-lg border px-2.5 py-2 text-sm sm:py-1.5"
                 style={{
                   borderColor: isCorrect ? "var(--success)" : isChosen ? "var(--primary)" : "var(--border)",
                   backgroundColor: isCorrect

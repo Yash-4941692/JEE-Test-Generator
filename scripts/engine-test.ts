@@ -700,7 +700,9 @@ check(
   check("models can be preferred per provider", pinned.slice(0, 2).join("|") === "a|b", pinned.join("|"));
   check(
     "pinning a model keeps the built-in fallbacks behind it",
-    pinned.length > 2 && pinned.slice(2).every((model) => model.startsWith("openai/gpt-oss-")),
+    pinned.length > 2 &&
+      pinned.slice(2).includes("openai/gpt-oss-120b") &&
+      pinned.slice(2).includes("openai/gpt-oss-20b"),
     pinned.join("|"),
   );
   // The chain's shape is a decision, so it is asserted: Groq leads because it has
@@ -772,6 +774,29 @@ check(
     pinnedKnown[0] === "gemini-2.5-flash" && pinnedKnown.filter((m) => m === "gemini-2.5-flash").length === 1,
     pinnedKnown.join("|"),
   );
+
+  // Free AI providers + vision support across Groq, GitHub Models, SambaNova, NVIDIA NIM & Cloudflare.
+  const freeAll = providerConfigs({
+    GROQ_API_KEY: "q",
+    GITHUB_MODELS_TOKEN: "gh",
+    SAMBANOVA_API_KEY: "sb",
+    NVIDIA_NIM_API_KEY: "nv",
+    CLOUDFLARE_API_TOKEN: "cf",
+    CLOUDFLARE_ACCOUNT_ID: "acc",
+  } as unknown as NodeJS.ProcessEnv);
+  check(
+    "GitHub Models and SambaNova activate when keyed",
+    freeAll.some((p) => p.id === "github") && freeAll.some((p) => p.id === "sambanova"),
+    freeAll.map((p) => p.id).join(","),
+  );
+  for (const id of ["groq", "github", "sambanova", "nvidia", "cloudflare"]) {
+    const provider = freeAll.find((p) => p.id === id);
+    check(
+      `${id} includes at least one vision-capable model`,
+      Boolean(provider && provider.models.some((m) => supportsVision(id, m))),
+      provider?.models.join("|"),
+    );
+  }
 }
 
 const fatPool = makePool(4000);

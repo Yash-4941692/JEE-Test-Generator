@@ -123,7 +123,7 @@ export default function ChaptersPage() {
           const allSelected = info.selectedUnits === info.availableUnits && info.availableUnits > 0;
 
           return (
-            <section key={subject} className="card flex max-h-[68vh] flex-col overflow-hidden">
+            <section key={subject} className="card flex flex-col overflow-hidden lg:max-h-[68vh]">
               <div className="border-b p-4" style={{ borderColor: "var(--border)" }}>
                 <div className="flex items-start justify-between gap-2">
                   <div>
