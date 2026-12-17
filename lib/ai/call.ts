@@ -123,8 +123,24 @@ export async function callGemini(
 // ---------------------------------------------------------------------------
 
 interface ChatResponse {
-  choices?: Array<{ message?: { content?: string | null }; finish_reason?: string }>;
+  choices?: Array<{
+    message?: { content?: string | Array<{ type?: string; text?: string }> | null };
+    finish_reason?: string;
+  }>;
   error?: { message?: string; type?: string; code?: string | number };
+}
+
+function extractChoiceText(json: unknown): string | null {
+  const content = (json as ChatResponse | null)?.choices?.[0]?.message?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    const joined = content
+      .map((part) => (typeof part?.text === "string" ? part.text : ""))
+      .join("")
+      .trim();
+    return joined || null;
+  }
+  return null;
 }
 
 function errorMessage(json: unknown, fallback: string): string {
@@ -178,13 +194,31 @@ export async function callOpenAiCompatible(
 
     let response = await post(body);
 
-    // Some gateways reject `response_format` outright, or Groq fails strict
-    // JSON-mode validation (`json_validate_failed`) on LaTeX backslashes.
-    // Ask again plainly; the schema contract is already in the prompt, and
-    // `parseJson` extracts and validates the object.
-    if (response.status === 400) {
+    // Cloudflare Workers AI requires a one-time `'agree'` prompt on Meta Llama
+    // models before inference is unlocked (`403 Model Agreement`). Submit it
+    // automatically and retry the actual request once.
+    if (response.status === 403) {
       const text = await response.clone().text().catch(() => "");
-      if (/response_format|json_object|json mode|failed to validate json|json_validate_failed/i.test(text)) {
+      if (/submit the prompt\s*['‘"]agree['’"]/i.test(text)) {
+        await post({
+          model,
+          messages: [{ role: "user", content: "agree" }],
+          max_tokens: 16,
+        }).catch(() => undefined);
+        response = await post(body);
+      }
+    }
+
+    // Some gateways reject `response_format` outright (or on vision calls), or
+    // Groq fails strict JSON-mode validation (`json_validate_failed`) on LaTeX
+    // backslashes. Ask again plainly; `parseJson` validates the JSON object.
+    if (response.status === 400 || response.status === 422) {
+      const text = await response.clone().text().catch(() => "");
+      if (
+        /response_format|json_object|json_schema|json mode|failed to validate json|json_validate_failed|structured|not supported.*(image|vision)|vision.*not supported/i.test(
+          text,
+        )
+      ) {
         const { response_format: _ignored, ...plain } = body;
         response = await post(plain);
       }
@@ -206,9 +240,21 @@ export async function callOpenAiCompatible(
       );
     }
 
-    const content = (json as ChatResponse | null)?.choices?.[0]?.message?.content;
-    if (typeof content !== "string") {
-      throw new ProviderError(`${config.label} ${model}: empty response`, 502);
+    if (!json) {
+      throw new ProviderError(
+        `${config.label} ${model}: non-JSON ${response.status} (${raw.replace(/\s+/g, " ").slice(0, 180) || "empty body"})`,
+        502,
+      );
+    }
+
+    const content = extractChoiceText(json);
+    if (typeof content !== "string" || !content.trim()) {
+      const finish = (json as ChatResponse | null)?.choices?.[0]?.finish_reason;
+      const snippet = raw.replace(/\s+/g, " ").slice(0, 180);
+      throw new ProviderError(
+        `${config.label} ${model}: empty response${finish ? ` (${finish})` : ""} ${snippet ? `— ${snippet}` : ""}`.trim(),
+        502,
+      );
     }
     return content;
   });
