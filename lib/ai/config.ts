@@ -54,10 +54,10 @@ const SPECS: ProviderSpec[] = [
     label: "Groq",
     kind: "openai",
     baseUrl: "https://api.groq.com/openai/v1",
-    // Groq shut llama-3.3-70b-versatile and llama-3.1-8b-instant down for free
-    // and developer keys on 16 August 2026 (they answer 404 now); the open
-    // GPT-OSS models lead for text, with Llama 4 Scout available for vision.
-    models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "meta-llama/llama-4-scout-17b-16e-instruct"],
+    // Groq shut llama-3.3-70b-versatile, llama-3.1-8b-instant, and Meta Llama
+    // 4 models down for free/developer keys in 2026 (they answer 404 now);
+    // the open GPT-OSS models are the replacements Groq serves for text.
+    models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
   },
   {
     id: "gemini",
@@ -119,20 +119,29 @@ const SPECS: ProviderSpec[] = [
     kind: "openai",
     baseUrl: "https://models.github.ai/inference",
     // Free tier for GitHub accounts via a Personal Access Token (models:read).
-    // Supports both text and vision (`gpt-4o-mini` / `Llama-3.2-90B-Vision-Instruct`).
-    models: ["openai/gpt-4o-mini", "meta/Llama-3.2-90B-Vision-Instruct", "openai/gpt-4o"],
+    // Supports both text and vision (`gpt-4o-mini` / `gpt-4.1-mini` / `gpt-4o`).
+    models: [
+      "openai/gpt-4o-mini",
+      "openai/gpt-4.1-mini",
+      "openai/gpt-4o",
+      "meta/Llama-3.2-90B-Vision-Instruct",
+    ],
     keyVars: ["GITHUB_MODELS_TOKEN"],
+    headers: {
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
   },
   {
     id: "sambanova",
     label: "SambaNova",
     kind: "openai",
     baseUrl: "https://api.sambanova.ai/v1",
-    // Free developer tier with fast Llama 3.3 & Llama 4 Maverick / 3.2 Vision models.
+    // Free developer tier with fast Llama 3.3 & Llama 4 Maverick / Scout vision models.
     models: [
       "Meta-Llama-3.3-70B-Instruct",
       "Llama-4-Maverick-17B-128E-Instruct",
-      "Llama-3.2-90B-Vision-Instruct",
+      "Llama-4-Scout-17B-16E-Instruct",
     ],
   },
   {
@@ -143,9 +152,10 @@ const SPECS: ProviderSpec[] = [
     // 10,000 Neurons a day on the free plan, resetting at 00:00 UTC, no card.
     // The account id is part of the URL, so both variables are needed.
     models: [
+      "@cf/meta/llama-4-scout-17b-16e-instruct",
+      "@cf/meta/llama-3.2-11b-vision-instruct",
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       "@cf/meta/llama-3.1-8b-instruct-fast",
-      "@cf/meta/llama-3.2-11b-vision-instruct",
     ],
     keyVars: ["CLOUDFLARE_API_TOKEN"],
     headers: {},

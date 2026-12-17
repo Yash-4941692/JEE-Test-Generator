@@ -677,9 +677,27 @@ check(
   const staleBeatsNever = orderProviders(list, now, () => 0, (id) => (id === "a" ? 5 : id === "c" ? 9 : 0)).map((p) => p.id);
   check("the most recent success wins, not the first in the list", staleBeatsNever.join(",") === "c,a,b", staleBeatsNever.join(","));
 
-  // The owner's rule: ten errors in a row and it goes to the back of the queue.
-  const nineStrikes = orderProviders(list, now, () => 0, (id) => (id === "a" ? 100 : 1), (id) => (id === "a" ? 9 : 0)).map((p) => p.id);
-  check("nine errors do not demote a provider", nineStrikes[0] === "a", nineStrikes.join(","));
+  // Result-driven ordering: proven healthy providers (strikes=0, lastOkAt>0) lead
+  // before fresh/untried providers, which lead before any provider that has had
+  // recent errors, which lead before demoted (>=10) and resting providers.
+  const failingDropped = orderProviders(
+    list,
+    now,
+    () => 0,
+    (id) => (id === "a" ? 100 : 1),
+    (id) => (id === "a" ? 1 : 0),
+  ).map((p) => p.id);
+  check("a recent failure drops behind healthy working providers", failingDropped[0] === "b", failingDropped.join(","));
+
+  const freshBeforeFailing = orderProviders(
+    list,
+    now,
+    () => 0,
+    (id) => (id === "a" ? 100 : 0),
+    (id) => (id === "a" ? 2 : 0),
+  ).map((p) => p.id);
+  check("a fresh untried provider is tried before one that just failed", freshBeforeFailing[0] === "b", freshBeforeFailing.join(","));
+
   const tenStrikes = orderProviders(list, now, () => 0, (id) => (id === "a" ? 100 : 1), (id) => (id === "a" ? 10 : 0)).map((p) => p.id);
   check("ten errors in a row put it last, even with the freshest success", tenStrikes[2] === "a", tenStrikes.join(","));
   check("a demoted provider is still in the chain, not dropped", tenStrikes.length === 3, String(tenStrikes.length));
@@ -789,7 +807,7 @@ check(
     freeAll.some((p) => p.id === "github") && freeAll.some((p) => p.id === "sambanova"),
     freeAll.map((p) => p.id).join(","),
   );
-  for (const id of ["groq", "github", "sambanova", "nvidia", "cloudflare"]) {
+  for (const id of ["github", "sambanova", "nvidia", "cloudflare"]) {
     const provider = freeAll.find((p) => p.id === id);
     check(
       `${id} includes at least one vision-capable model`,
@@ -797,6 +815,12 @@ check(
       provider?.models.join("|"),
     );
   }
+  const groqFree = freeAll.find((p) => p.id === "groq");
+  check(
+    "groq stays text-only so diagram runs do not hit retired 404 Llama models",
+    Boolean(groqFree && groqFree.models.every((m) => !supportsVision("groq", m))),
+    groqFree?.models.join("|"),
+  );
 }
 
 const fatPool = makePool(4000);

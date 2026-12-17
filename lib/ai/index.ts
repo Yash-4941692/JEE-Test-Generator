@@ -150,14 +150,14 @@ function noteProviderFailure(id: string, reason: string): void {
   rememberHealth(id, { strikes: state.failures, lastError: state.lastError ?? null });
 }
 
-function noteSuccess(id: string, model: string): void {
+function noteSuccess(id: string, model: string): Promise<void> {
   const state = entry(id);
   state.failures = 0;
   state.cooldownUntil = 0;
   state.lastError = undefined;
   state.lastOkAt = Date.now();
   workingModel.set(id, model);
-  rememberHealth(id, { coolingUntil: 0, lastOkAt: state.lastOkAt, lastError: null, strikes: 0 });
+  return rememberHealth(id, { coolingUntil: 0, lastOkAt: state.lastOkAt, lastError: null, strikes: 0 });
 }
 
 /** Test hook. Nothing in the app calls this. */
@@ -279,20 +279,20 @@ function quotaCooldownMs(error: unknown): number {
 // ---------------------------------------------------------------------------
 
 /**
- * Providers in the order they should be tried *now*.
+ * Providers in the order they should be tried *now*, driven by live results.
  *
- * Three tiers, and within a tier:
+ * Five tiers, so whichever vendor is actually answering right now leads:
  *
- *  0. **Working.** The one that answered most recently goes first, so a run that
- *     Groq has already answered stays on Groq instead of paying for a
- *     quota-exhausted Gemini on every single question.
- *  1. **Demoted.** Ten errors in a row while its neighbours were answering: still
- *     in the chain, but behind every working provider, and the fewer strikes the
- *     sooner it is reached.
- *  2. **Resting.** Cooling down; the one that comes back soonest is tried first.
+ *  0. **Giving results.** `strikes === 0` and has answered (`lastOkAt > 0`),
+ *     ordered by most recent success first (`lastOkAt` descending).
+ *  1. **Fresh / untried.** `strikes === 0` with no recorded success yet —
+ *     tried before providers that recently failed.
+ *  2. **Had recent errors.** `1 <= strikes < DEMOTE_AFTER`, ordered by fewest
+ *     strikes first, then most recent success.
+ *  3. **Demoted.** `strikes >= DEMOTE_AFTER`, ordered by fewest strikes first.
+ *  4. **Resting.** Cooling down (`cooldownUntil > now`); soonest to recover first.
  *
- * With no history at all the configured order is kept, so a cold start is
- * predictable. Pure, so it can be tested.
+ * Pure, so it can be tested.
  */
 export function orderProviders(
   configs: ProviderConfig[],
@@ -302,8 +302,11 @@ export function orderProviders(
   getStrikes: (id: string) => number = (id) => health.get(id)?.failures ?? 0,
 ): ProviderConfig[] {
   const tier = (id: string): number => {
-    if (getCooldown(id) > now) return 2;
-    return getStrikes(id) >= DEMOTE_AFTER ? 1 : 0;
+    if (getCooldown(id) > now) return 4;
+    const strikes = getStrikes(id);
+    if (strikes >= DEMOTE_AFTER) return 3;
+    if (strikes > 0) return 2;
+    return getLastOk(id) > 0 ? 0 : 1;
   };
 
   return [...configs].sort((a, b) => {
@@ -311,13 +314,15 @@ export function orderProviders(
     const tierB = tier(b.id);
     if (tierA !== tierB) return tierA - tierB;
 
-    if (tierA === 2) {
+    if (tierA === 4) {
       const delta = getCooldown(a.id) - getCooldown(b.id);
       if (delta !== 0) return delta;
-    } else if (tierA === 1) {
+    } else if (tierA === 2 || tierA === 3) {
       const strikes = getStrikes(a.id) - getStrikes(b.id);
       if (strikes !== 0) return strikes;
-    } else {
+      const recency = getLastOk(b.id) - getLastOk(a.id);
+      if (recency !== 0) return recency;
+    } else if (tierA === 0) {
       const recency = getLastOk(b.id) - getLastOk(a.id);
       if (recency !== 0) return recency;
     }
@@ -401,9 +406,14 @@ export async function generateJson<T>(args: GenerateArgs): Promise<GenerateResul
   } catch {
     /* a hint that cannot be read is no hint */
   }
-  const sharedCooldown = (id: string) => shared.get(id)?.coolingUntil ?? 0;
+  const localIsNewer = (id: string) => {
+    const localOk = health.get(id)?.lastOkAt ?? 0;
+    const sharedUpd = shared.get(id)?.updatedAt ?? 0;
+    return localOk > 0 && localOk >= sharedUpd;
+  };
+  const sharedCooldown = (id: string) => (localIsNewer(id) ? 0 : (shared.get(id)?.coolingUntil ?? 0));
   const sharedLastOk = (id: string) => shared.get(id)?.lastOkAt ?? 0;
-  const sharedStrikes = (id: string) => shared.get(id)?.strikes ?? 0;
+  const sharedStrikes = (id: string) => (localIsNewer(id) ? 0 : (shared.get(id)?.strikes ?? 0));
 
   const ordered = orderProviders(
     configs,
@@ -586,12 +596,17 @@ export async function getAiHealthSummary(): Promise<{
   order: string[];
   restart: RestartSummary;
 }> {
-  const { providers: memoryProviders, order } = providerStatus();
+  const configs = providerConfigs();
+  const { providers: memoryProviders } = providerStatus();
   const shared = await loadSharedHealth();
   const now = Date.now();
   const merged = memoryProviders.map((provider) => {
     const known = shared.get(provider.id);
     if (!known) return provider;
+    // If this instance just recorded a fresh success newer than the shared
+    // snapshot, keep the clean post-success state instead of stale strikes.
+    const localSuccessNewer = Boolean(provider.lastOkAt && provider.lastOkAt >= known.updatedAt);
+    if (localSuccessNewer) return provider;
     const coolingUntil = Math.max(provider.coolingUntil ?? 0, known.coolingUntil);
     const cooling = coolingUntil > now;
     return {
@@ -607,9 +622,20 @@ export async function getAiHealthSummary(): Promise<{
     };
   });
 
+  const byConfigId = new Map(merged.map((item) => [item.id, item]));
+  const orderedConfigs = orderProviders(
+    configs,
+    now,
+    (id) => byConfigId.get(id)?.coolingUntil ?? 0,
+    (id) => byConfigId.get(id)?.lastOkAt ?? 0,
+    (id) => byConfigId.get(id)?.strikes ?? 0,
+  );
+  const order = orderedConfigs.map((config) => config.id);
+
   const restart = summarizeRestart(merged, now);
   const byId = new Map(restart.perProvider.map((item) => [item.id, item]));
-  const providers = merged.map((provider) => {
+  const providers = orderedConfigs.map((config) => {
+    const provider = byConfigId.get(config.id)!;
     const info = byId.get(provider.id);
     return {
       ...provider,
@@ -638,11 +664,8 @@ export interface ProbeResult {
  * Ask every configured provider the smallest possible question and report what
  * each one said.
  *
- * This exists because a key being *present* proves nothing: Groq retired the
- * Llama ids, OpenRouter refuses free models until a privacy box is ticked, and
- * Mistral's free mode answers 402 for every call. All three looked identical
- * from the outside — "providers ready, every solution failed". The probe turns
- * that into one line per vendor, in the admin panel, without reading logs.
+ * Updates live health so a working key immediately clears stale strikes and
+ * moves to the front of the result-driven order.
  */
 export async function probeProviders(): Promise<ProbeResult[]> {
   const schema: JsonSchema = {
@@ -664,21 +687,38 @@ export async function probeProviders(): Promise<ProbeResult[]> {
 
   return Promise.all(
     providerConfigs().map(async (config): Promise<ProbeResult> => {
-      const model = config.models[0] ?? "";
-      if (!model) return { id: config.id, label: config.label, model, ok: false, error: "No model configured." };
-      try {
-        await askProvider(config, model, args);
-        return { id: config.id, label: config.label, model, ok: true };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return {
-          id: config.id,
-          label: config.label,
-          model,
-          ok: false,
-          error: `${classifyFailure(error)}: ${message.replace(/\s+/g, " ").slice(0, 300)}`,
-        };
+      const models = modelsFor(config);
+      if (!models.length) {
+        return { id: config.id, label: config.label, model: "", ok: false, error: "No model configured." };
       }
+      const errors: string[] = [];
+      for (const model of models) {
+        try {
+          await askProvider(config, model, args);
+          await noteSuccess(config.id, model);
+          return { id: config.id, label: config.label, model, ok: true };
+        } catch (error) {
+          const kind = classifyFailure(error);
+          if (kind === "model") entry(config.id).retiredModels.add(model);
+          const message = error instanceof Error ? error.message : String(error);
+          errors.push(`${model}: ${kind}: ${message.replace(/\s+/g, " ").slice(0, 180)}`);
+          if (kind === "auth" || kind === "policy" || (kind === "quota" && isAccountWideQuota(error))) {
+            if (kind === "quota") cool(config.id, quotaCooldownMs(error), message);
+            else if (kind === "policy") cool(config.id, COOLDOWNS.policy, message);
+            else cool(config.id, COOLDOWNS.auth, message);
+            break;
+          }
+        }
+      }
+      const summary = errors.join(" | ").slice(0, 300);
+      noteProviderFailure(config.id, summary);
+      return {
+        id: config.id,
+        label: config.label,
+        model: models[0],
+        ok: false,
+        error: summary,
+      };
     }),
   );
 }

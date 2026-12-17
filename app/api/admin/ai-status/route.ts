@@ -25,6 +25,7 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const wantsProbe = url.searchParams.get("probe") === "1";
+  const probes = wantsProbe ? await probeProviders() : undefined;
 
   const { providers, order, restart } = await getAiHealthSummary();
 
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
       // why is it silent" is a fair question, and the answer belongs here.
       sidelined: sidelinedReasons(),
       configured: providers.length,
-      ...(wantsProbe ? { probes: await probeProviders() } : {}),
+      ...(probes ? { probes } : {}),
     },
     { headers: { "cache-control": "no-store" } },
   );

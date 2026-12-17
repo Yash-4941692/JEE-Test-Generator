@@ -86,37 +86,39 @@ export async function loadSharedHealth(): Promise<Map<string, SharedHealth>> {
 export function rememberHealth(
   provider: string,
   patch: { coolingUntil?: number; lastOkAt?: number; lastError?: string | null; strikes?: number },
-): void {
+): Promise<void> {
   const nowIso = new Date().toISOString();
+  const prev = cache?.rows.get(provider);
   const next: SharedHealth = {
-    coolingUntil: patch.coolingUntil ?? cache?.rows.get(provider)?.coolingUntil ?? 0,
-    lastOkAt: patch.lastOkAt ?? cache?.rows.get(provider)?.lastOkAt ?? 0,
-    lastError: patch.lastError !== undefined ? patch.lastError : (cache?.rows.get(provider)?.lastError ?? null),
-    strikes: patch.strikes ?? cache?.rows.get(provider)?.strikes ?? 0,
+    coolingUntil: patch.coolingUntil ?? prev?.coolingUntil ?? 0,
+    lastOkAt: patch.lastOkAt ?? prev?.lastOkAt ?? 0,
+    lastError: patch.lastError !== undefined ? patch.lastError : (prev?.lastError ?? null),
+    strikes: patch.strikes ?? prev?.strikes ?? 0,
     updatedAt: Date.now(),
   };
   cache?.rows.set(provider, next);
 
   const supabase = client();
-  if (!supabase) return;
+  if (!supabase) return Promise.resolve();
 
-  void supabase
-    .from("ai_provider_health")
-    .upsert(
-      {
-        provider,
-        cooling_until: next.coolingUntil > Date.now() ? new Date(next.coolingUntil).toISOString() : null,
-        last_ok_at: next.lastOkAt ? new Date(next.lastOkAt).toISOString() : null,
-        last_error: next.lastError ? next.lastError.slice(0, 300) : null,
-        consecutive_failures: next.strikes,
-        updated_at: nowIso,
-      },
-      { onConflict: "provider" },
-    )
-    .then(
-      () => undefined,
-      () => undefined,
-    );
+  return Promise.resolve(
+    supabase
+      .from("ai_provider_health")
+      .upsert(
+        {
+          provider,
+          cooling_until: next.coolingUntil > Date.now() ? new Date(next.coolingUntil).toISOString() : null,
+          last_ok_at: next.lastOkAt ? new Date(next.lastOkAt).toISOString() : null,
+          last_error: next.lastError ? next.lastError.slice(0, 300) : null,
+          consecutive_failures: next.strikes,
+          updated_at: nowIso,
+        },
+        { onConflict: "provider" },
+      ),
+  ).then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 /** Test hook. Nothing in the app calls this. */
