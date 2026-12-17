@@ -140,14 +140,15 @@ const SPECS: ProviderSpec[] = [
     label: "SambaNova",
     kind: "openai",
     baseUrl: "https://api.sambanova.ai/v1",
-    // Free developer tier: Llama 3.3 70B & GPT-OSS 120B for text.
-    // SambaNova's gemma-4-31B-it is text-only in docs and returns 402 ("A payment
-    // method is required") on free keys, which would poison the whole provider
-    // during diagram batches if kept in the default list.
+    // SambaNova's free tier started returning 402 ("A payment method is required")
+    // on un-carded accounts. Keep it sidelined by default like Cerebras/Mistral;
+    // SAMBANOVA_ENABLED=1 puts it back in the chain.
     models: [
       "Meta-Llama-3.3-70B-Instruct",
       "gpt-oss-120b",
     ],
+    sidelined:
+      "SambaNova now answers 402 (A payment method is required) without a card on file. SAMBANOVA_ENABLED=1 to use it.",
   },
   {
     id: "cloudflare",

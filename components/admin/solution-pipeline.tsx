@@ -119,9 +119,12 @@ export function SolutionPipeline() {
     const processed = result.processed ?? [];
     const done = processed.filter((item) => item.status === "cached" || item.status === "ai_verified").length;
     const failed = processed.filter((item) => item.status === "unavailable").length;
+    const requeued = result.partial ? Math.max(0, BATCH - processed.length) : 0;
     if (processed.length) {
       say(
-        `${done} written${failed ? `, ${failed} set aside` : ""}${result.partial ? " (partial)" : ""} · ${result.stats?.pending ?? "?"} queued`,
+        `${done} written${failed ? `, ${failed} set aside` : ""}${
+          result.partial ? (requeued > 0 ? `, ${requeued} re-queued` : ", rest re-queued") : ""
+        } · ${result.stats?.pending ?? "?"} queued`,
       );
     }
     return { took: processed.length, partial: Boolean(result.partial), restart: result.restart };
@@ -306,7 +309,11 @@ export function SolutionPipeline() {
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 font-semibold">
-              <Icon name="timer" size={14} style={{ color: "var(--warn)" }} />
+              <Icon
+                name={restart.readyNow ? "check" : "timer"}
+                size={14}
+                style={{ color: restart.readyNow ? "var(--success)" : "var(--warn)" }}
+              />
               {!restart.readyNow
                 ? restart.restartAt
                   ? restart.restartAt > now
@@ -314,19 +321,22 @@ export function SolutionPipeline() {
                     : "Cooldown finished — ready to restart now"
                   : "Action needed before restarting"
                 : restart.visionRestartAt && restart.visionRestartAt > now
-                  ? `Text-only ready (${restart.providerLabel}) · Vision (diagrams) restarts at ${formatRestartClock(restart.visionRestartAt, now)} (in ${formatCountdown(restart.visionRestartAt, now)})`
-                  : `Text-only ready (${restart.providerLabel}) · Vision ready to retry`}
+                  ? `Writing text questions via ${restart.providerLabel} · Diagram questions wait until ${formatRestartClock(restart.visionRestartAt, now)} (${formatCountdown(restart.visionRestartAt, now)})`
+                  : `Writing text questions via ${restart.providerLabel} · Vision ready to retry`}
             </span>
-            {(restart.readyNow ? restart.visionProviderLabel : restart.providerLabel) ? (
+            {!restart.readyNow && restart.providerLabel ? (
               <span className="badge badge-warn">
-                {restart.readyNow ? restart.visionProviderLabel : restart.providerLabel}
-                {(restart.readyNow ? restart.visionReason : restart.reason)
-                  ? ` · ${restart.readyNow ? restart.visionReason : restart.reason}`
-                  : ""}
+                {restart.providerLabel}
+                {restart.reason ? ` · ${restart.reason}` : ""}
+              </span>
+            ) : restart.readyNow && restart.visionProviderLabel ? (
+              <span className="badge">
+                vision: {restart.visionProviderLabel}
+                {restart.visionReason ? ` · ${restart.visionReason}` : ""}
               </span>
             ) : null}
           </div>
-          {restart.perProvider.some((p) => !p.readyNow) ? (
+          {!restart.readyNow && restart.perProvider.some((p) => !p.readyNow) ? (
             <p className="mt-1 text-[11px] muted">
               {restart.perProvider
                 .filter((p) => !p.readyNow)

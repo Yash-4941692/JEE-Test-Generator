@@ -794,7 +794,7 @@ check(
     pinnedKnown.join("|"),
   );
 
-  // Free AI providers + vision support across Groq, SambaNova, NVIDIA NIM & Cloudflare (GitHub Models sidelined unless opted in).
+  // Free AI providers + vision support across Groq, NVIDIA NIM & Cloudflare (GitHub Models & SambaNova sidelined unless opted in).
   const freeAll = providerConfigs({
     GROQ_API_KEY: "q",
     GITHUB_MODELS_TOKEN: "gh",
@@ -804,8 +804,8 @@ check(
     CLOUDFLARE_ACCOUNT_ID: "acc",
   } as unknown as NodeJS.ProcessEnv);
   check(
-    "SambaNova activates when keyed while retired GitHub Models stays sidelined by default",
-    !freeAll.some((p) => p.id === "github") && freeAll.some((p) => p.id === "sambanova"),
+    "retired GitHub Models and paid SambaNova stay sidelined by default",
+    !freeAll.some((p) => p.id === "github") && !freeAll.some((p) => p.id === "sambanova"),
     freeAll.map((p) => p.id).join(","),
   );
   const githubOptIn = providerConfigs({
@@ -824,11 +824,14 @@ check(
       provider?.models.join("|"),
     );
   }
-  const sambaFree = freeAll.find((p) => p.id === "sambanova");
+  const sambaOptIn = providerConfigs({
+    SAMBANOVA_API_KEY: "sb",
+    SAMBANOVA_ENABLED: "1",
+  } as unknown as NodeJS.ProcessEnv).find((p) => p.id === "sambanova");
   check(
-    "sambanova stays text-only on free tier so 402 on paid gemma-4-31B-it never blocks Llama 3.3",
-    Boolean(sambaFree && sambaFree.models.every((m) => !supportsVision("sambanova", m))),
-    sambaFree?.models.join("|"),
+    "sambanova activates when SAMBANOVA_ENABLED=1 and stays text-only on free model ids",
+    Boolean(sambaOptIn && sambaOptIn.models.every((m) => !supportsVision("sambanova", m))),
+    sambaOptIn?.models.join("|"),
   );
   const groqFree = freeAll.find((p) => p.id === "groq");
   check(
@@ -2053,6 +2056,7 @@ function realPaper(
   const configured = providerConfigs({
     NODE_ENV: "test",
     SAMBANOVA_API_KEY: "test",
+    SAMBANOVA_ENABLED: "1",
     CLOUDFLARE_API_TOKEN: "test",
     CLOUDFLARE_ACCOUNT_ID: "test-account",
     GITHUB_MODELS_TOKEN: "test-gh-token",
@@ -2061,7 +2065,7 @@ function realPaper(
   const cf = configured.find((p) => p.id === "cloudflare");
   check("GitHub Models is sidelined by default even when GITHUB_MODELS_TOKEN is set", !configured.some((p) => p.id === "github"));
   check(
-    "SambaNova puts Meta-Llama-3.3-70B-Instruct first and keeps gemma-4-31B-it out of default vision so 402 cannot poison free text",
+    "SambaNova (when SAMBANOVA_ENABLED=1) puts Meta-Llama-3.3-70B-Instruct first and keeps gemma-4-31B-it out of default vision",
     Boolean(
       samba &&
         samba.models[0] === "Meta-Llama-3.3-70B-Instruct" &&

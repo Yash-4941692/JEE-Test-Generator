@@ -122,10 +122,15 @@ export function AiProvidersCard() {
                 <span className="badge badge-warn">{status.restart.reason ?? "action needed"}</span>
               )
             ) : !status.restart.visionReadyNow && status.restart.visionRestartAt && status.restart.visionRestartAt > now ? (
-              <span className="badge badge-warn">
-                text ready · vision restarts {formatRestartClock(status.restart.visionRestartAt, now)} (
-                {formatCountdown(status.restart.visionRestartAt, now)})
-              </span>
+              <>
+                <span className="badge badge-success">
+                  {status.restart.providerLabel ? `${status.restart.providerLabel} active (text)` : "text active"}
+                </span>
+                <span className="badge">
+                  diagrams at {formatRestartClock(status.restart.visionRestartAt, now)} (
+                  {formatCountdown(status.restart.visionRestartAt, now)})
+                </span>
+              </>
             ) : (
               <span className="badge badge-success">ready now</span>
             )
