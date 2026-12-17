@@ -160,6 +160,16 @@ export function cleanSolutionText(input: string): string {
   let text = (input ?? "").replace(/\r\n/g, "\n").trim();
   if (!text) return text;
 
+  // Recover LaTeX commands whose first letter was decoded as a JSON control
+  // character when a model emitted `\frac` (`\f` = U+000C), `\beta` (`\b` =
+  // U+0008), or `\rightarrow` (`\r` = U+000D) without double-escaping.
+  text = text.replace(/\u000c/g, "\\f").replace(/\u0008/g, "\\b").replace(/\r/g, "\\r");
+
+  // Models occasionally emit `\\nCondition` in JSON expecting a newline before
+  // a prose sentence; turning `\\n` followed by uppercase/whitespace into `\n`
+  // prevents `collapseOverEscaped` from producing an invalid `\nCondition` command.
+  text = text.replace(/\\\\n(?=[A-Z\s])/g, "\n");
+
   // Delimiters the renderer understands.
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_m, inner: string) => `$${inner.trim()}$`);
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_m, inner: string) => `$$\n${inner.trim()}\n$$`);

@@ -140,11 +140,13 @@ const SPECS: ProviderSpec[] = [
     label: "SambaNova",
     kind: "openai",
     baseUrl: "https://api.sambanova.ai/v1",
-    // Free developer tier: Llama 3.3 70B for text and Gemma 4 31B for vision
-    // (SambaNova retired Llama-4 Maverick/Scout in mid-2026).
+    // Free developer tier: Llama 3.3 70B & GPT-OSS 120B for text.
+    // SambaNova's gemma-4-31B-it is text-only in docs and returns 402 ("A payment
+    // method is required") on free keys, which would poison the whole provider
+    // during diagram batches if kept in the default list.
     models: [
       "Meta-Llama-3.3-70B-Instruct",
-      "gemma-4-31B-it",
+      "gpt-oss-120b",
     ],
   },
   {

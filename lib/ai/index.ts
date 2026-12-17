@@ -1,9 +1,11 @@
 import { providerConfigs, type ProviderConfig } from "./config";
-import { loadSharedHealth, rememberHealth, type SharedHealth } from "./health";
+import { flushHealthWrites, loadSharedHealth, rememberHealth, type SharedHealth } from "./health";
 import { ProviderError, callGemini, callOpenAiCompatible, type CallArgs } from "./call";
-import { parseRetryDelayMs, summarizeRestart, type RestartSummary } from "./restart";
+import { estimateProviderRestart, nextUtcMidnight, parseRetryDelayMs, summarizeRestart, type RestartSummary } from "./restart";
 import type { JsonSchema } from "./schema";
 import { validateAgainstSchema } from "./schema";
+
+export { flushHealthWrites };
 
 /**
  * One door to every model.
@@ -259,20 +261,40 @@ export function isDailyQuota(error: unknown): boolean {
 /** True when a 429 applies to the entire account rather than one model (so trying sibling models cannot help). */
 export function isAccountWideQuota(error: unknown): boolean {
   const message = text(error);
-  if (/for model\b/i.test(message)) return false;
-  return /free-models-per-day|account|organization|billing/i.test(message);
+  if (/free-models-per-day/i.test(message)) return true;
+  if (/for model\b|\bmodel\s*:|generativelanguage\.googleapis\.com/i.test(message)) return false;
+  const cleaned = message.replace(/(?:check\s+your\s+)?plan\s+and\s+billing\s+details/gi, "");
+  return /account|organization|billing|insufficient_quota/i.test(cleaned);
 }
 
-function quotaCooldownMs(error: unknown): number {
+function quotaCooldownMs(error: unknown, providerId?: string): number {
+  const msg = text(error);
   const daily = isDailyQuota(error);
   const headerMs = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;
-  const parsedMs = typeof headerMs === "number" && headerMs > 0 ? headerMs : parseRetryDelayMs(text(error));
+  const parsedMs = typeof headerMs === "number" && headerMs > 0 ? headerMs : parseRetryDelayMs(msg);
+
+  // Explicit short retry window (e.g. Groq "Please try again in 3.937s" or Gemini "retry in 34s"):
+  // honor it plus a 1s buffer instead of inflating a 4s burst limit to 60s.
+  if (parsedMs && parsedMs > 0 && parsedMs < 3_600_000) {
+    return Math.min(Math.max(parsedMs + 1000, 3_000), 600_000);
+  }
+
+  // Daily free caps that reset at 00:00 UTC (OpenRouter free-models-per-day, Cloudflare neurons).
+  if (
+    (providerId === "openrouter" && /free-models-per-day|daily/i.test(msg)) ||
+    (providerId === "cloudflare" && /neurons|00:00\s*utc|daily/i.test(msg))
+  ) {
+    const untilMidnight = nextUtcMidnight(Date.now()) - Date.now();
+    if (untilMidnight > 0) return Math.min(Math.max(untilMidnight, COOLDOWNS.quota), 24 * 3_600_000);
+  }
+
   if (parsedMs && parsedMs > 0) {
     const cap = daily ? 4 * 3_600_000 : 600_000;
     return Math.min(Math.max(parsedMs, COOLDOWNS.quota), cap);
   }
+
   // Gemini "exceeded your current quota" without a short retry delay is daily too.
-  if (daily || /exceeded your current quota/i.test(text(error))) {
+  if (daily || /exceeded your current quota/i.test(msg)) {
     return COOLDOWNS.quotaDaily;
   }
   return COOLDOWNS.quota;
@@ -400,6 +422,8 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
   const attempts: string[] = [];
   let sawBusy = false;
   let sawPolicy = false;
+  let sawVisionProvider = false;
+  let sleptShortCooldown = false;
   let lastError: unknown;
 
   // What the other instances learned, cached for a few seconds. Reading it costs
@@ -418,11 +442,12 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
   const sharedCooldown = (id: string) => (localIsNewer(id) ? 0 : (shared.get(id)?.coolingUntil ?? 0));
   const sharedLastOk = (id: string) => shared.get(id)?.lastOkAt ?? 0;
   const sharedStrikes = (id: string) => (localIsNewer(id) ? 0 : (shared.get(id)?.strikes ?? 0));
+  const effectiveCooldown = (id: string) => Math.max(health.get(id)?.cooldownUntil ?? 0, sharedCooldown(id));
 
   const ordered = orderProviders(
     configs,
     Date.now(),
-    (id) => Math.max(health.get(id)?.cooldownUntil ?? 0, sharedCooldown(id)),
+    effectiveCooldown,
     (id) => Math.max(health.get(id)?.lastOkAt ?? 0, sharedLastOk(id)),
     (id) => Math.max(health.get(id)?.failures ?? 0, sharedStrikes(id)),
   );
@@ -433,10 +458,34 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
     // Text-only providers (such as Groq's GPT-OSS) cannot see question
     // diagrams; skip them cleanly without adding failure strikes.
     if (!candidateModels.length) continue;
+    sawVisionProvider = true;
+
+    const nowMs = Date.now();
+    const waitUntil = effectiveCooldown(config.id);
+    if (waitUntil > nowMs) {
+      const waitMs = waitUntil - nowMs;
+      if (waitMs <= 6_000 && !sleptShortCooldown) {
+        sleptShortCooldown = true;
+        await new Promise((resolve) => setTimeout(resolve, waitMs + 250));
+        const local = health.get(config.id);
+        if (local && local.cooldownUntil <= Date.now()) local.cooldownUntil = 0;
+      } else {
+        const knownErr = health.get(config.id)?.lastError ?? shared.get(config.id)?.lastError ?? "";
+        const reasonKind = classifyFailure(knownErr);
+        if (reasonKind === "policy") sawPolicy = true;
+        else sawBusy = true;
+        if (!lastError && knownErr) lastError = new Error(knownErr);
+        const label = `${config.label} · resting (${Math.ceil(waitMs / 1000)}s)`;
+        if (!attempts.includes(label)) attempts.push(label);
+        continue;
+      }
+    }
 
     let answered = false;
     let stopProvider = false;
     let quotaError: unknown = null;
+    let authError: unknown = null;
+    const modelQuotaWaits: number[] = [];
     for (const model of candidateModels) {
       if (stopProvider) break;
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -448,7 +497,7 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
           const customProblem = args.validate?.(data);
           if (customProblem) throw new ProviderError(`${config.label} answered out of contract: ${customProblem}`);
 
-          noteSuccess(config.id, model, hasImages);
+          await noteSuccess(config.id, model, hasImages);
           answered = true;
           return { data, provider: config.id, providerLabel: config.label, model };
         } catch (error) {
@@ -462,8 +511,15 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
             break; // next model, never this one again
           }
           if (kind === "auth") {
-            cool(config.id, COOLDOWNS.auth, text(error));
-            stopProvider = true;
+            authError = error;
+            const accountAuth =
+              /invalid api key|unauthor|billing_no_api_budget/i.test(text(error)) || candidateModels.length <= 1;
+            if (accountAuth) {
+              cool(config.id, COOLDOWNS.auth, text(error));
+              stopProvider = true;
+            } else {
+              entry(config.id).retiredModels.add(model);
+            }
             break;
           }
           if (kind === "policy") {
@@ -475,11 +531,13 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
           if (kind === "quota") {
             sawBusy = true;
             quotaError = error;
+            const waitMs = quotaCooldownMs(error, config.id);
+            modelQuotaWaits.push(waitMs);
             if (isAccountWideQuota(error)) {
-              cool(config.id, quotaCooldownMs(error), text(error));
+              cool(config.id, waitMs, text(error));
               stopProvider = true;
             }
-            break; // try next model on per-model limits (e.g. gpt-oss-120b → gpt-oss-20b)
+            break; // try next model on per-model limits (e.g. gpt-oss-120b → gpt-oss-20b, or gemini-3.5-flash → flash-lite)
           }
           if (kind === "transient") {
             if (!quotaError) cool(config.id, COOLDOWNS.transient, text(error));
@@ -503,16 +561,20 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
         }
       }
     }
-    if (!answered && quotaError && !stopProvider) {
-      cool(config.id, quotaCooldownMs(quotaError), text(quotaError));
+    if (!answered && modelQuotaWaits.length && quotaError && !stopProvider) {
+      cool(config.id, Math.min(...modelQuotaWaits), text(quotaError));
+    } else if (!answered && authError && !stopProvider && !quotaError) {
+      cool(config.id, COOLDOWNS.auth, text(authError));
     }
     // Reached only when every model on this provider failed. One strike for the
     // provider, not one per model, and ten of them demote it behind the others.
-    const recordedError = quotaError ?? lastError;
+    const recordedError = quotaError ?? authError ?? lastError;
     if (!answered && recordedError) noteProviderFailure(config.id, text(recordedError));
   }
 
-  if (images.length && !attempts.length) {
+  await flushHealthWrites();
+
+  if (images.length && !sawVisionProvider) {
     throw new AiConfigError(
       "No vision-capable AI provider is configured to inspect question diagrams (configure GEMINI_API_KEY or a vision model).",
     );
@@ -605,14 +667,15 @@ export function providerStatus(): { providers: ProviderStatus[]; order: string[]
  * Combines in-memory instance health with the shared Supabase table and computes
  * an honest restart time when all configured providers are waiting on limits.
  */
-export async function getAiHealthSummary(): Promise<{
+export async function getAiHealthSummary(options?: { fresh?: boolean }): Promise<{
   providers: ProviderStatus[];
   order: string[];
   restart: RestartSummary;
 }> {
+  await flushHealthWrites();
   const configs = providerConfigs();
   const { providers: memoryProviders } = providerStatus();
-  const shared = await loadSharedHealth();
+  const shared = await loadSharedHealth({ fresh: options?.fresh ?? true });
   const now = Date.now();
   const merged = memoryProviders.map((provider) => {
     const known = shared.get(provider.id);
@@ -623,17 +686,26 @@ export async function getAiHealthSummary(): Promise<{
     if (localSuccessNewer) return provider;
     const coolingUntil = Math.max(provider.coolingUntil ?? 0, known.coolingUntil);
     const cooling = coolingUntil > now;
-    return {
+    const strikes = Math.max(provider.strikes, known.strikes);
+    const rawError = provider.lastError ?? known.lastError;
+    const mergedRow: ProviderStatus = {
       ...provider,
       cooling,
       cooldownSeconds: cooling ? Math.ceil((coolingUntil - now) / 1000) : 0,
       coolingUntil: cooling ? coolingUntil : null,
-      lastError: provider.lastError ?? known.lastError,
+      lastError: rawError,
       lastOkAt: provider.lastOkAt ?? (known.lastOkAt || null),
       updatedAt: known.updatedAt || null,
-      strikes: Math.max(provider.strikes, known.strikes),
-      demoted: Math.max(provider.strikes, known.strikes) >= DEMOTE_AFTER,
+      strikes,
+      demoted: strikes >= DEMOTE_AFTER,
     };
+    // Clear expired transient/rate-limit errors once the cooldown ended and strikes are 0
+    // so healthy providers don't display stale "429 Rate limit reached" messages.
+    if (!cooling && strikes === 0 && rawError) {
+      const check = estimateProviderRestart(mergedRow, now);
+      if (check.readyNow) mergedRow.lastError = null;
+    }
+    return mergedRow;
   });
 
   const byConfigId = new Map(merged.map((item) => [item.id, item]));
@@ -699,13 +771,15 @@ export async function probeProviders(): Promise<ProbeResult[]> {
     images: [] as string[],
   };
 
-  return Promise.all(
+  const results = await Promise.all(
     providerConfigs().map(async (config): Promise<ProbeResult> => {
       const models = modelsFor(config);
       if (!models.length) {
         return { id: config.id, label: config.label, model: "", ok: false, error: "No model configured." };
       }
       const errors: string[] = [];
+      const quotaWaits: number[] = [];
+      let stopCooldown = false;
       for (const model of models) {
         try {
           await askProvider(config, model, args);
@@ -716,15 +790,20 @@ export async function probeProviders(): Promise<ProbeResult[]> {
           if (kind === "model") entry(config.id).retiredModels.add(model);
           const message = error instanceof Error ? error.message : String(error);
           errors.push(`${model}: ${kind}: ${message.replace(/\s+/g, " ").slice(0, 180)}`);
+          if (kind === "quota") quotaWaits.push(quotaCooldownMs(error, config.id));
           if (kind === "auth" || kind === "policy" || (kind === "quota" && isAccountWideQuota(error))) {
-            if (kind === "quota") cool(config.id, quotaCooldownMs(error), message);
+            if (kind === "quota") cool(config.id, quotaCooldownMs(error, config.id), message);
             else if (kind === "policy") cool(config.id, COOLDOWNS.policy, message);
             else cool(config.id, COOLDOWNS.auth, message);
+            stopCooldown = true;
             break;
           }
         }
       }
       const summary = errors.join(" | ").slice(0, 300);
+      if (!stopCooldown && quotaWaits.length) {
+        cool(config.id, Math.min(...quotaWaits), summary);
+      }
       noteProviderFailure(config.id, summary);
       return {
         id: config.id,
@@ -735,4 +814,6 @@ export async function probeProviders(): Promise<ProbeResult[]> {
       };
     }),
   );
+  await flushHealthWrites();
+  return results;
 }

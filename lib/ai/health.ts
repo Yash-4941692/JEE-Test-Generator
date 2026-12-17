@@ -32,6 +32,7 @@ export interface SharedHealth {
 const TTL_MS = 10_000;
 
 let cache: { at: number; rows: Map<string, SharedHealth> } | null = null;
+const pendingWrites = new Set<Promise<void>>();
 
 const toMs = (value: unknown): number => {
   if (!value) return 0;
@@ -47,9 +48,9 @@ function client() {
   }
 }
 
-/** What the other instances know, at most a few seconds out of date. */
-export async function loadSharedHealth(): Promise<Map<string, SharedHealth>> {
-  if (cache && Date.now() - cache.at < TTL_MS) return cache.rows;
+/** What the other instances know, at most a few seconds out of date unless `fresh` is set. */
+export async function loadSharedHealth(options?: { fresh?: boolean }): Promise<Map<string, SharedHealth>> {
+  if (!options?.fresh && cache && Date.now() - cache.at < TTL_MS) return cache.rows;
 
   const rows = new Map<string, SharedHealth>();
   const supabase = client();
@@ -79,9 +80,8 @@ export async function loadSharedHealth(): Promise<Map<string, SharedHealth>> {
 /**
  * Record what just happened to one provider.
  *
- * Deliberately not awaited by the caller: an upsert that lands a moment after
- * the answer does is still right, and one that never lands only costs the next
- * instance a wasted attempt.
+ * Tracked in `pendingWrites` so route handlers can flush before returning 503
+ * (preventing Vercel from freezing the lambda before the upsert lands).
  */
 export function rememberHealth(
   provider: string,
@@ -96,12 +96,15 @@ export function rememberHealth(
     strikes: patch.strikes ?? prev?.strikes ?? 0,
     updatedAt: Date.now(),
   };
-  cache?.rows.set(provider, next);
+  if (cache) {
+    cache.rows.set(provider, next);
+    cache.at = Date.now();
+  }
 
   const supabase = client();
   if (!supabase) return Promise.resolve();
 
-  return Promise.resolve(
+  const write = Promise.resolve(
     supabase
       .from("ai_provider_health")
       .upsert(
@@ -115,13 +118,27 @@ export function rememberHealth(
         },
         { onConflict: "provider" },
       ),
-  ).then(
-    () => undefined,
-    () => undefined,
-  );
+  )
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .finally(() => {
+      pendingWrites.delete(write);
+    });
+
+  pendingWrites.add(write);
+  return write;
+}
+
+/** Waits for all queued `rememberHealth` upserts to reach Supabase. */
+export async function flushHealthWrites(): Promise<void> {
+  if (!pendingWrites.size) return;
+  await Promise.allSettled([...pendingWrites]);
 }
 
 /** Test hook. Nothing in the app calls this. */
 export function __resetSharedHealth(): void {
   cache = null;
+  pendingWrites.clear();
 }

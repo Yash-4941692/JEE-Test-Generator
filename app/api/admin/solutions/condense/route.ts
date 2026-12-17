@@ -222,7 +222,7 @@ export async function POST(request: Request) {
               const { error: clearError } = await client
                 .from("questions")
                 .update({
-                  solution_latex: null,
+                  solution_latex: "",
                   solution_status: "none",
                   solution_provider: null,
                   solution_model: null,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchAiStatus, type AiStatus, type AiProbe } from "@/lib/api-client";
 import { formatCountdown, formatRestartClock } from "@/lib/ai/restart";
 import { Icon } from "@/components/icons";
@@ -20,6 +20,7 @@ export function AiProvidersCard() {
   const [probing, setProbing] = useState(false);
   const [probes, setProbes] = useState<AiProbe[] | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const lastAutoRefreshRef = useRef(0);
 
   const load = useCallback(async () => {
     try {
@@ -60,6 +61,21 @@ export function AiProvidersCard() {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [status]);
+
+  // Auto-refresh once when an active cooldown/restart countdown reaches 0 so
+  // expired rate-limit badges clear without requiring a manual Refresh click.
+  useEffect(() => {
+    if (!status) return;
+    const expired = status.providers.some(
+      (p) =>
+        (p.coolingUntil && p.coolingUntil <= now) ||
+        (!p.needsAction && p.restartAt && p.restartAt <= now),
+    );
+    if (expired && now - lastAutoRefreshRef.current > 5000) {
+      lastAutoRefreshRef.current = now;
+      void load();
+    }
+  }, [now, status, load]);
 
   if (error) {
     return (
@@ -156,7 +172,7 @@ export function AiProvidersCard() {
                       ? `last in line · ${provider.strikes} errors in a row`
                       : "ready"}
               </span>
-              {provider.lastError ? (
+              {provider.lastError && (waiting || provider.demoted || provider.strikes > 0) ? (
                 <span className="muted truncate" style={{ maxWidth: 320 }} title={provider.lastError}>
                   · {provider.lastError}
                 </span>
