@@ -147,11 +147,16 @@ export default function MockPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Sunday Full-Length Mock</h1>
-        <p className="mt-1 text-sm muted">
-          Official NTA CBT structure — {MOCK_STRUCTURE.questionsTotal} questions · {MOCK_STRUCTURE.marksTotal} marks · 3 hours ({MOCK_STRUCTURE.mcqPerSubject} MCQ + {MOCK_STRUCTURE.numericalPerSubject} numerical per subject).
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Sunday Full-Length Mock</h1>
+          <p className="mt-1 text-sm muted">
+            Official NTA CBT structure — {MOCK_STRUCTURE.questionsTotal} questions · {MOCK_STRUCTURE.marksTotal} marks · 3 hours ({MOCK_STRUCTURE.mcqPerSubject} MCQ + {MOCK_STRUCTURE.numericalPerSubject} numerical per subject).
+          </p>
+        </div>
+        <a href="#real-papers" className="btn btn-secondary btn-sm">
+          <Icon name="file" size={14} /> Real date papers (2025–2026)
+        </a>
       </div>
 
       {activeMock && activeRemaining > 0 && (

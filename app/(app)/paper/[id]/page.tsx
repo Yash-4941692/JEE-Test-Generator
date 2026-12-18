@@ -31,6 +31,7 @@ const MODE_LABEL: Record<string, string> = {
   practice: "Practice",
   challenge: "Challenge",
   weak: "Weak Chapter",
+  real_paper: "Real JEE Main Paper",
 };
 
 export default function PaperPage() {
@@ -112,6 +113,7 @@ export default function PaperPage() {
     }
   };
 
+  const isRealPaper = paper?.mode === "real_paper";
   const marks = questions.length * 4;
   const sections = paperSections(questions);
   // Starting a run from the header button must not look like nothing happened:
@@ -178,7 +180,7 @@ export default function PaperPage() {
   return (
     <div className="space-y-5">
       <div>
-        <Link href="/generate" className="btn btn-ghost btn-sm -ml-2 mb-1">
+        <Link href={isRealPaper ? "/generate?tab=real" : "/generate"} className="btn btn-ghost btn-sm -ml-2 mb-1">
           <Icon name="arrowLeft" size={14} /> Back to generator
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -250,7 +252,11 @@ export default function PaperPage() {
             Numbering runs straight through the paper.
           </li>
           <li>Marking scheme: {MARKING[marking].description}</li>
-          <li>All questions are verbatim previous-year questions from the chapters you selected. Source year, date and shift are kept hidden so you can attempt the paper blind.</li>
+          <li>
+            {isRealPaper
+              ? `All questions are verbatim from ${paper.title}, in official section order with no questions mixed from other dates.`
+              : "All questions are verbatim previous-year questions from the chapters you selected. Source year, date and shift are kept hidden so you can attempt the paper blind."}
+          </li>
           <li>Use the PDF exports for a printable exam layout (no question is split across pages).</li>
         </ul>
       </div>
@@ -435,6 +441,7 @@ export default function PaperPage() {
           markingLabel={MARKING[marking].description}
           solutions={solutions}
           viewerLabel={profile ? displayName(user, profile) : null}
+          isRealPaper={isRealPaper}
         />
       </div>
     </div>

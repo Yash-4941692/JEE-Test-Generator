@@ -189,6 +189,7 @@ export function PaperPdfDocs({
   markingLabel,
   solutions,
   viewerLabel,
+  isRealPaper = false,
 }: {
   paperTitle: string;
   modeLabel: string;
@@ -200,6 +201,8 @@ export function PaperPdfDocs({
   solutions?: Record<string, PaperSolution>;
   /** Whose copy this is, stamped into the printed watermark. */
   viewerLabel?: string | null;
+  /** True when the paper is a verbatim single-date JEE Main shift paper. */
+  isRealPaper?: boolean;
 }) {
   // Quoted into the printed stylesheet, so it must not be able to break out of
   // a CSS string. A name is a name; quotes and backslashes are not.
@@ -217,12 +220,16 @@ export function PaperPdfDocs({
   const meta = [`${questions.length} questions`, `${totalMarks} marks`, subjectScope, `Generated ${generatedAt}`];
 
   const instructions = [
-    `This paper contains ${questions.length} previous-year questions drawn exclusively from your selected chapters.`,
+    isRealPaper
+      ? `This paper contains ${questions.length} official questions from ${paperTitle}, with no questions mixed from any other date.`
+      : `This paper contains ${questions.length} previous-year questions drawn exclusively from your selected chapters.`,
     `The paper has ${sections.length} section${sections.length === 1 ? "" : "s"}: ${sections
       .map((section) => `Section ${section.letter} ${section.subject} (${section.items.length})`)
       .join(", ")}. Numbering runs straight through.`,
     `Each question carries 4 marks. Marking scheme: ${markingLabel}.`,
-    "All questions are reproduced verbatim from official JEE Main papers. Options are as printed in the original.",
+    isRealPaper
+      ? "All questions and options are reproduced verbatim from this shift's official JEE Main paper."
+      : "All questions are reproduced verbatim from official JEE Main papers. Options are as printed in the original.",
     "Diagrams, wherever present, are the original figures recovered from the source PDFs.",
   ];
 

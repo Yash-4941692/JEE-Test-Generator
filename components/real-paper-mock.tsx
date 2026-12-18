@@ -13,6 +13,7 @@ import {
 import { createMockState } from "@/lib/mock";
 import { MOCK_STRUCTURE } from "@/lib/generator";
 import { SUBJECTS, type MarkingPattern, type MockState } from "@/lib/types";
+import { uid } from "@/lib/utils";
 import { Icon } from "@/components/icons";
 import { Notice, SectionHeader, Spinner } from "@/components/ui";
 
@@ -38,10 +39,20 @@ function formatDuration(seconds: number): string {
  * Real date-and-shift papers from JEE Main 2025 and 2026 only.
  *
  * Dates are ordered by how many questions the bank holds (most first), and
- * never mixed across dates. A date becomes launchable once it holds at least
+ * never mixed across dates. A date becomes available once it holds at least
  * 25 questions, and becomes a full 75-question replica once all 75 are held.
+ *
+ * Works both for sitting a timed CBT mock (`/mock/run`) and for opening the
+ * paper to export Question Paper, Answer Key, and Detailed Solutions PDFs
+ * (`/paper/[id]`).
  */
-export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
+export function RealPaperMock({
+  marking,
+  primaryAction = "mock",
+}: {
+  marking: MarkingPattern;
+  primaryAction?: "mock" | "paper";
+}) {
   const router = useRouter();
   const { store } = useAuth();
 
@@ -50,7 +61,7 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
   const [year, setYear] = useState<"all" | number>("all");
   const [session, setSession] = useState<"all" | string>("all");
   const [key, setKey] = useState<string | null>(null);
-  const [launching, setLaunching] = useState(false);
+  const [launching, setLaunching] = useState<"mock" | "paper" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -125,7 +136,7 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
 
   async function start() {
     if (!selected || !selected.available) return;
-    setLaunching(true);
+    setLaunching("mock");
     setError(null);
     try {
       const built = await selectRealPaper(selected.key);
@@ -154,7 +165,36 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start that paper.");
     } finally {
-      setLaunching(false);
+      setLaunching(null);
+    }
+  }
+
+  async function openAsPaper() {
+    if (!selected || !selected.available) return;
+    setLaunching("paper");
+    setError(null);
+    try {
+      const built = await selectRealPaper(selected.key);
+      if (!built.ids.length) {
+        setError("The bank cannot build this paper yet.");
+        return;
+      }
+      const paper = await store.savePaper({
+        id: uid(),
+        title: built.complete
+          ? `JEE Main ${selected.label}`
+          : `JEE Main ${selected.label} · ${built.total}/75`,
+        mode: "real_paper",
+        subject_scope: `${sessionLabel(selected.session)} · PCM`,
+        question_ids: built.ids,
+        question_sig: built.sig,
+        created_at: new Date().toISOString(),
+      });
+      router.push(`/paper/${paper.id}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open that paper.");
+    } finally {
+      setLaunching(null);
     }
   }
 
@@ -166,7 +206,7 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
   const estimatedDurationSec = selected ? Math.round((selected.total * MOCK_STRUCTURE.durationSec) / MOCK_STRUCTURE.questionsTotal) : 0;
 
   return (
-    <section className="card p-5">
+    <section id="real-papers" className="card p-5">
       <SectionHeader
         title="Real date & shift papers (2025–2026)"
         subtitle={`Full 75/75 replicas are ordered by date & shift; incomplete dates follow by most questions first — no mixing across dates. Minimum ${minQuestions} questions to sit a date.`}
@@ -305,10 +345,12 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
 
               <p className="mt-2 text-xs muted">
                 {selected.complete
-                  ? `All ${MOCK_STRUCTURE.questionsTotal} questions of this shift are in the bank. This launches the full replica of that JEE Main paper, with no questions from any other date.`
+                  ? primaryAction === "paper"
+                    ? `All ${MOCK_STRUCTURE.questionsTotal} questions of this shift are in the bank. Open this exact JEE Main paper to view or export Question Paper, Answer Key, and Detailed Solutions PDFs, with no questions from any other date.`
+                    : `All ${MOCK_STRUCTURE.questionsTotal} questions of this shift are in the bank. This launches the full replica of that JEE Main paper, with no questions from any other date.`
                   : selected.available
-                    ? `${selected.total} of the ${MOCK_STRUCTURE.questionsTotal} questions from this shift are in the bank. This mock uses only those ${selected.total} real questions — no mixing from other dates. Full replica unlocks once all 75 are in the bank (${selected.missing} left).`
-                    : `Only ${selected.total} questions from this shift are in the bank so far. Dates become launchable at ${minQuestions} questions, and full replica unlocks at 75.`}
+                    ? `${selected.total} of the ${MOCK_STRUCTURE.questionsTotal} questions from this shift are in the bank. This ${primaryAction === "paper" ? "paper" : "mock"} uses only those ${selected.total} real questions — no mixing from other dates. Full replica unlocks once all 75 are in the bank (${selected.missing} left).`
+                    : `Only ${selected.total} questions from this shift are in the bank so far. Dates become available at ${minQuestions} questions, and full replica unlocks at 75.`}
               </p>
 
               {!selected.complete && fullest && fullest.key !== selected.key && (
@@ -332,30 +374,73 @@ export function RealPaperMock({ marking }: { marking: MarkingPattern }) {
 
           {error && (
             <div className="mt-4">
-              <Notice tone="danger" icon="alert" title="Could not start that paper">
+              <Notice tone="danger" icon="alert" title={primaryAction === "paper" ? "Could not open that paper" : "Could not start that paper"}>
                 {error}
               </Notice>
             </div>
           )}
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button
-              className="btn btn-primary"
-              disabled={launching || !selected || !selected.available}
-              onClick={start}
-            >
-              {launching ? <Spinner size={15} /> : <Icon name="play" size={15} />}
-              {!selected
-                ? "Pick a date"
-                : selected.complete
-                  ? "Start full replica (75 Q)"
-                  : selected.available
-                    ? `Start ${selected.total}-question mock`
-                    : `Needs ${minQuestions}+ questions to start`}
-            </button>
+            {primaryAction === "paper" ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={launching !== null || !selected || !selected.available}
+                  onClick={openAsPaper}
+                >
+                  {launching === "paper" ? <Spinner size={15} /> : <Icon name="file" size={15} />}
+                  {!selected
+                    ? "Pick a date"
+                    : selected.complete
+                      ? "Open Paper & PDF (75 Q)"
+                      : selected.available
+                        ? `Open ${selected.total}-Q Paper & PDF`
+                        : `Needs ${minQuestions}+ questions`}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={launching !== null || !selected || !selected.available}
+                  onClick={start}
+                >
+                  {launching === "mock" ? <Spinner size={15} /> : <Icon name="play" size={15} />}
+                  Start CBT Mock
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={launching !== null || !selected || !selected.available}
+                  onClick={start}
+                >
+                  {launching === "mock" ? <Spinner size={15} /> : <Icon name="play" size={15} />}
+                  {!selected
+                    ? "Pick a date"
+                    : selected.complete
+                      ? "Start full replica (75 Q)"
+                      : selected.available
+                        ? `Start ${selected.total}-question mock`
+                        : `Needs ${minQuestions}+ questions to start`}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={launching !== null || !selected || !selected.available}
+                  onClick={openAsPaper}
+                >
+                  {launching === "paper" ? <Spinner size={15} /> : <Icon name="file" size={15} />}
+                  Open Paper & PDF
+                </button>
+              </>
+            )}
             {selected && (
               <span className="text-xs muted">
-                {selected.total} questions · {formatDuration(estimatedDurationSec)} timer · no mixing from other dates
+                {primaryAction === "paper"
+                  ? `${selected.total} questions · ${selected.total * 4} marks · Question Paper, Answer Key & Solutions PDF`
+                  : `${selected.total} questions · ${formatDuration(estimatedDurationSec)} timer · no mixing from other dates`}
               </span>
             )}
           </div>

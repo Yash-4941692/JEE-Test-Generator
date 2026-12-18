@@ -17,8 +17,9 @@ import { chapterKey } from "@/lib/types";
 import { SUBJECT_ORDER } from "@/lib/syllabus";
 import { uid } from "@/lib/utils";
 import { Icon, type IconName } from "@/components/icons";
-import { Notice, SectionHeader, Spinner, SubjectDot } from "@/components/ui";
+import { Notice, SectionHeader, Spinner, SubjectDot, Tabs } from "@/components/ui";
 import { cn } from "@/lib/utils";
+import { RealPaperMock } from "@/components/real-paper-mock";
 
 const MODES: { id: PaperMode; label: string; icon: IconName; blurb: string; detail: string }[] = [
   {
@@ -59,6 +60,7 @@ export default function GeneratePage() {
   const paperCap = owner ? Number.POSITIVE_INFINITY : MAX_PAPER_QUESTIONS;
   const chapters = useChapterData();
 
+  const [source, setSource] = useState<"chapters" | "real_paper">("chapters");
   const [mode, setMode] = useState<PaperMode>("practice");
   const [scope, setScope] = useState<"combined" | Subject>("combined");
   const [pattern, setPattern] = useState<"custom" | "jee">("custom");
@@ -71,6 +73,11 @@ export default function GeneratePage() {
   const [generating, setGenerating] = useState(false);
   const [stage, setStage] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab === "real") setSource("real_paper");
+  }, []);
 
   useEffect(() => {
     if (authLoading) return;
@@ -289,24 +296,57 @@ export default function GeneratePage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Intelligent Paper Generator</h1>
-        <p className="mt-1 text-sm muted">
-          Every question is a real previous-year question from your selected chapters — never generated
-          content.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Intelligent Paper Generator</h1>
+          <p className="mt-1 text-sm muted">
+            {source === "real_paper"
+              ? "Open any real JEE Main 2025–2026 date & shift paper to export Question Paper, Answer Key, and Detailed Solutions PDFs."
+              : "Every question is a real previous-year question from your selected chapters — never generated content."}
+          </p>
+        </div>
+        <Tabs
+          value={source}
+          onChange={setSource}
+          tabs={[
+            { id: "chapters", label: "Custom from Chapters", icon: "sparkles" },
+            { id: "real_paper", label: "Real Date & Shift Paper", icon: "file" },
+          ]}
+        />
       </div>
 
-      {chapters.totalSelectedQuestions === 0 && (
-        <Notice tone="warn" icon="alert" title="No eligible questions yet">
-          {chapters.availability.some((a) => a.availableUnits > 0)
-            ? "Your selected chapters have no published questions. "
-            : "The library has no published questions yet. "}
-          <Link href="/chapters" className="link">Open chapters →</Link>
-        </Notice>
-      )}
+      {source === "real_paper" ? (
+        <div className="space-y-4">
+          <RealPaperMock marking={marking} primaryAction="paper" />
+          <div className="card p-4 text-xs muted">
+            <p className="font-semibold" style={{ color: "var(--fg)" }}>
+              What you get on the Paper page
+            </p>
+            <ul className="mt-1.5 list-inside list-disc space-y-0.5">
+              <li>
+                <strong>Question Paper PDF</strong> — clean NTA-ordered sections (Physics, Chemistry, Mathematics) with no answers shown.
+              </li>
+              <li>
+                <strong>Official Answer Key PDF</strong> — compact Q1–Q75 key grid matching the paper numbering.
+              </li>
+              <li>
+                <strong>Detailed Solutions PDF</strong> — worked step-by-step solutions (automatically writes any missing ones before printing).
+              </li>
+            </ul>
+          </div>
+        </div>
+      ) : (
+        <>
+          {chapters.totalSelectedQuestions === 0 && (
+            <Notice tone="warn" icon="alert" title="No eligible questions yet">
+              {chapters.availability.some((a) => a.availableUnits > 0)
+                ? "Your selected chapters have no published questions. "
+                : "The library has no published questions yet. "}
+              <Link href="/chapters" className="link">Open chapters →</Link>
+            </Notice>
+          )}
 
-      <div className="grid gap-4 lg:grid-cols-3">
+          <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           <section className="card p-5">
             <SectionHeader title="1 · Choose a mode" subtitle="Each mode changes how questions are weighted." />
@@ -520,6 +560,8 @@ export default function GeneratePage() {
           </div>
         </aside>
       </div>
+        </>
+      )}
     </div>
   );
 }
