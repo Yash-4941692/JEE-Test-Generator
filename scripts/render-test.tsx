@@ -399,6 +399,24 @@ check(
 );
 check("the solutions export says where to report a wrong solution", solutionsDoc.includes("fuxjee.vercel.app/feedback"), "");
 
+const realPaperDoc = renderToStaticMarkup(
+  React.createElement(PaperPdfDocs, {
+    paperTitle: "JEE Main 28 Jan 2026 · Evening",
+    modeLabel: "Real JEE Main Paper",
+    subjectScope: "January session · PCM",
+    questions: [bankQuestion, writtenQuestion],
+    generatedAt: "18 Dec 2026",
+    markingLabel: "2025–2026 pattern",
+    isRealPaper: true,
+  }),
+);
+check(
+  "real paper PDF says questions come from that shift with no mixing from other dates",
+  realPaperDoc.includes("official questions from JEE Main 28 Jan 2026 · Evening") &&
+    !realPaperDoc.includes("drawn exclusively from your selected chapters"),
+  "",
+);
+
 if (failures) {
   console.log(`\n${failures} RENDER TEST(S) FAILED`);
   process.exit(1);
