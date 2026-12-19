@@ -12,7 +12,18 @@ import {
 } from "@/lib/data";
 import { createMockState } from "@/lib/mock";
 import { MOCK_STRUCTURE } from "@/lib/generator";
-import { SUBJECTS, type MarkingPattern, type MockState } from "@/lib/types";
+import {
+  findMatchingActiveRealMock,
+  findSavedRealAttempt,
+  findSavedRealPaper,
+} from "@/lib/real-paper-match";
+import {
+  SUBJECTS,
+  type GeneratedPaper,
+  type MarkingPattern,
+  type MockAttempt,
+  type MockState,
+} from "@/lib/types";
 import { uid } from "@/lib/utils";
 import { Icon } from "@/components/icons";
 import { Notice, SectionHeader, Spinner } from "@/components/ui";
@@ -49,12 +60,14 @@ function formatDuration(seconds: number): string {
 export function RealPaperMock({
   marking,
   primaryAction = "mock",
+  activeMockId,
 }: {
   marking: MarkingPattern;
   primaryAction?: "mock" | "paper";
+  activeMockId?: string | null;
 }) {
   const router = useRouter();
-  const { store } = useAuth();
+  const { store, loading: authLoading } = useAuth();
 
   const [catalogue, setCatalogue] = useState<RealPaperCatalogue | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -63,6 +76,27 @@ export function RealPaperMock({
   const [key, setKey] = useState<string | null>(null);
   const [launching, setLaunching] = useState<"mock" | "paper" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [savedPapers, setSavedPapers] = useState<GeneratedPaper[]>([]);
+  const [savedAttempts, setSavedAttempts] = useState<MockAttempt[]>([]);
+  const [activeMock, setActiveMock] = useState<MockState | null>(null);
+
+  useEffect(() => {
+    if (authLoading) return;
+    let cancelled = false;
+    Promise.all([
+      store.listPapers().catch(() => [] as GeneratedPaper[]),
+      store.listAttempts().catch(() => [] as MockAttempt[]),
+      store.getActiveMock().catch(() => null),
+    ]).then(([papers, attempts, active]) => {
+      if (cancelled) return;
+      setSavedPapers(papers);
+      setSavedAttempts(attempts);
+      setActiveMock(active);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, store, activeMockId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,6 +138,19 @@ export function RealPaperMock({
   );
 
   const selected: RealPaperSummary | null = options.find((paper) => paper.key === key) ?? options[0] ?? null;
+  const savedPaper = useMemo(
+    () => (selected ? findSavedRealPaper(savedPapers, selected.label, selected.total) : null),
+    [savedPapers, selected],
+  );
+  const matchingActiveMock = useMemo(
+    () => (selected ? findMatchingActiveRealMock(activeMock, selected.label) : null),
+    [activeMock, selected],
+  );
+  const savedAttempt = useMemo(
+    () => (selected ? findSavedRealAttempt(savedAttempts, selected.label) : null),
+    [savedAttempts, selected],
+  );
+
   const minQuestions = catalogue?.minQuestions ?? 25;
   const availableCount = useMemo(
     () => (catalogue?.papers ?? []).filter((paper) => paper.available).length,
@@ -134,11 +181,28 @@ export function RealPaperMock({
     setKey(first?.key ?? null);
   }
 
-  async function start() {
+  async function start(forceNew = false) {
     if (!selected || !selected.available) return;
     setLaunching("mock");
     setError(null);
     try {
+      if (!forceNew) {
+        const liveActive =
+          matchingActiveMock ??
+          findMatchingActiveRealMock(await store.getActiveMock().catch(() => null), selected.label);
+        if (liveActive) {
+          router.push("/mock/run");
+          return;
+        }
+        const liveAttempt =
+          savedAttempt ??
+          findSavedRealAttempt(await store.listAttempts().catch(() => []), selected.label);
+        if (liveAttempt) {
+          router.push(`/mock/report/${liveAttempt.id}`);
+          return;
+        }
+      }
+
       const built = await selectRealPaper(selected.key);
       if (!built.ids.length) {
         setError("The bank cannot build this paper yet.");
@@ -174,6 +238,18 @@ export function RealPaperMock({
     setLaunching("paper");
     setError(null);
     try {
+      const existing =
+        savedPaper ??
+        findSavedRealPaper(
+          await store.listPapers().catch(() => [] as GeneratedPaper[]),
+          selected.label,
+          selected.total,
+        );
+      if (existing) {
+        router.push(`/paper/${existing.id}`);
+        return;
+      }
+
       const built = await selectRealPaper(selected.key);
       if (!built.ids.length) {
         setError("The bank cannot build this paper yet.");
@@ -353,6 +429,26 @@ export function RealPaperMock({
                     : `Only ${selected.total} questions from this shift are in the bank so far. Dates become available at ${minQuestions} questions, and full replica unlocks at 75.`}
               </p>
 
+              {(savedPaper || matchingActiveMock || savedAttempt) && (
+                <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                  {savedPaper && (
+                    <span className="badge badge-primary">
+                      Saved in My Papers · opens existing paper &amp; PDF
+                    </span>
+                  )}
+                  {matchingActiveMock && (
+                    <span className="badge badge-info">
+                      CBT mock in progress · resumes your attempt
+                    </span>
+                  )}
+                  {!matchingActiveMock && savedAttempt && (
+                    <span className="badge badge-success">
+                      Attempted ({savedAttempt.total_marks}/{savedAttempt.max_marks}) · opens saved report
+                    </span>
+                  )}
+                </div>
+              )}
+
               {!selected.complete && fullest && fullest.key !== selected.key && (
                 <p className="mt-1.5 text-xs muted">
                   Most complete paper right now: <strong>{fullest.label}</strong> ({fullest.total}/75).{" "}
@@ -392,21 +488,37 @@ export function RealPaperMock({
                   {launching === "paper" ? <Spinner size={15} /> : <Icon name="file" size={15} />}
                   {!selected
                     ? "Pick a date"
-                    : selected.complete
-                      ? "Open Paper & PDF (75 Q)"
-                      : selected.available
-                        ? `Open ${selected.total}-Q Paper & PDF`
-                        : `Needs ${minQuestions}+ questions`}
+                    : savedPaper
+                      ? `Open Saved Paper & PDF (${savedPaper.question_ids.length} Q)`
+                      : selected.complete
+                        ? "Open Paper & PDF (75 Q)"
+                        : selected.available
+                          ? `Open ${selected.total}-Q Paper & PDF`
+                          : `Needs ${minQuestions}+ questions`}
                 </button>
                 <button
                   type="button"
                   className="btn btn-secondary"
                   disabled={launching !== null || !selected || !selected.available}
-                  onClick={start}
+                  onClick={() => start(false)}
                 >
                   {launching === "mock" ? <Spinner size={15} /> : <Icon name="play" size={15} />}
-                  Start CBT Mock
+                  {matchingActiveMock
+                    ? "Resume CBT Mock"
+                    : savedAttempt
+                      ? "Open Saved Report"
+                      : "Start CBT Mock"}
                 </button>
+                {!matchingActiveMock && savedAttempt && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={launching !== null || !selected || !selected.available}
+                    onClick={() => start(true)}
+                  >
+                    Retake fresh
+                  </button>
+                )}
               </>
             ) : (
               <>
@@ -414,17 +526,31 @@ export function RealPaperMock({
                   type="button"
                   className="btn btn-primary"
                   disabled={launching !== null || !selected || !selected.available}
-                  onClick={start}
+                  onClick={() => start(false)}
                 >
                   {launching === "mock" ? <Spinner size={15} /> : <Icon name="play" size={15} />}
                   {!selected
                     ? "Pick a date"
-                    : selected.complete
-                      ? "Start full replica (75 Q)"
-                      : selected.available
-                        ? `Start ${selected.total}-question mock`
-                        : `Needs ${minQuestions}+ questions to start`}
+                    : matchingActiveMock
+                      ? "Resume CBT Mock"
+                      : savedAttempt
+                        ? "Open Saved Report"
+                        : selected.complete
+                          ? "Start full replica (75 Q)"
+                          : selected.available
+                            ? `Start ${selected.total}-question mock`
+                            : `Needs ${minQuestions}+ questions to start`}
                 </button>
+                {!matchingActiveMock && savedAttempt && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={launching !== null || !selected || !selected.available}
+                    onClick={() => start(true)}
+                  >
+                    Retake
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -432,7 +558,7 @@ export function RealPaperMock({
                   onClick={openAsPaper}
                 >
                   {launching === "paper" ? <Spinner size={15} /> : <Icon name="file" size={15} />}
-                  Open Paper & PDF
+                  {savedPaper ? "Open Saved Paper & PDF" : "Open Paper & PDF"}
                 </button>
               </>
             )}

@@ -332,7 +332,7 @@ export default function MockPage() {
         />
       )}
 
-      <RealPaperMock marking={marking} />
+      <RealPaperMock marking={marking} activeMockId={activeMock?.id ?? null} />
 
       <ConfirmModal
         open={confirmPartial}

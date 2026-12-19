@@ -7,6 +7,12 @@ import {
   type PoolQuestion,
 } from "../lib/generator";
 import { paperSections, sectionLetter, sectionRangeLabel } from "../lib/sections";
+import {
+  findMatchingActiveRealMock,
+  findSavedRealAttempt,
+  findSavedRealPaper,
+  isRealPaperTitleForDate,
+} from "../lib/real-paper-match";
 import { questionIdsSignatureValid, signQuestionIds } from "../lib/question-signature";
 import { allowRequest, limitKey } from "../lib/rate-limit";
 import { drawPreferringFresh } from "../lib/pool-select";
@@ -2177,6 +2183,105 @@ function realPaper(
   check(
     "Out-of-contract completeness rejection is classified as malformed",
     classifyFailure(new Error("Groq answered out of contract: incomplete solution")) === "malformed",
+  );
+
+  // ---- Reusing user's saved real paper / mock instead of regenerating ------
+  check(
+    "isRealPaperTitleForDate matches full and partial real-paper titles without shift collisions",
+    isRealPaperTitleForDate("JEE Main 28 Jan 2026 · Evening", "28 Jan 2026 · Evening") &&
+      isRealPaperTitleForDate("JEE Main 28 Jan 2026 · Evening · 74/75", "28 Jan 2026 · Evening") &&
+      isRealPaperTitleForDate("JEE Main 28 Jan 2026 · Evening · full replica", "28 Jan 2026 · Evening") &&
+      !isRealPaperTitleForDate("JEE Main 28 Jan 2026 · Morning", "28 Jan 2026 · Evening") &&
+      !isRealPaperTitleForDate("Sunday Full-Length Mock · 75 Q", "28 Jan 2026 · Evening"),
+  );
+
+  const savedPapersList = [
+    {
+      id: "p-custom",
+      user_id: null,
+      title: "JEE Main 28 Jan 2026 · Evening",
+      mode: "practice",
+      subject_scope: "Combined PCM",
+      question_ids: ["q1", "q2"],
+      created_at: "2026-12-18T10:00:00Z",
+    },
+    {
+      id: "p-real",
+      user_id: null,
+      title: "JEE Main 28 Jan 2026 · Evening",
+      mode: "real_paper",
+      subject_scope: "January session · PCM",
+      question_ids: Array.from({ length: 75 }, (_, i) => `q-${i}`),
+      created_at: "2026-12-18T11:00:00Z",
+    },
+  ];
+  check(
+    "findSavedRealPaper reuses the user's real_paper entry and ignores custom chapter papers",
+    findSavedRealPaper(savedPapersList, "28 Jan 2026 · Evening", 75)?.id === "p-real" &&
+      findSavedRealPaper(savedPapersList, "28 Jan 2026 · Morning", 75) === null,
+  );
+
+  const nowMs = Date.parse("2026-12-19T03:00:00Z");
+  const liveRealMock = {
+    id: "m-1",
+    title: "JEE Main 28 Jan 2026 · Evening · full replica",
+    started_at: "2026-12-19T02:30:00Z",
+    duration_sec: 10_800,
+    marking_pattern: "2025_2026" as const,
+    is_partial: false,
+    questions: [],
+    answers: {},
+    marked: {},
+    visited: {},
+    current_index: 0,
+    updated_at: "2026-12-19T02:45:00Z",
+  };
+  check(
+    "findMatchingActiveRealMock resumes an in-progress real paper mock and skips expired or chapter mocks",
+    findMatchingActiveRealMock(liveRealMock, "28 Jan 2026 · Evening", nowMs)?.id === "m-1" &&
+      findMatchingActiveRealMock(liveRealMock, "28 Jan 2026 · Morning", nowMs) === null &&
+      findMatchingActiveRealMock({ ...liveRealMock, title: "Sunday Full-Length Mock · 75 Q" }, "28 Jan 2026 · Evening", nowMs) === null &&
+      findMatchingActiveRealMock({ ...liveRealMock, duration_sec: 600 }, "28 Jan 2026 · Evening", nowMs) === null,
+  );
+
+  const savedAttemptsList = [
+    {
+      id: "att-sunday",
+      user_id: null,
+      title: "Sunday Full-Length Mock · 75 Q",
+      is_partial: false,
+      total_marks: 180,
+      max_marks: 300,
+      correct: 48,
+      incorrect: 12,
+      unattempted: 15,
+      accuracy: 80,
+      time_spent_sec: 9000,
+      subject_scores: {},
+      question_results: [],
+      created_at: "2026-12-18T12:00:00Z",
+    },
+    {
+      id: "att-real",
+      user_id: null,
+      title: "JEE Main 28 Jan 2026 · Evening · full replica",
+      is_partial: false,
+      total_marks: 210,
+      max_marks: 300,
+      correct: 55,
+      incorrect: 10,
+      unattempted: 10,
+      accuracy: 85,
+      time_spent_sec: 9500,
+      subject_scores: {},
+      question_results: [],
+      created_at: "2026-12-18T13:00:00Z",
+    },
+  ];
+  check(
+    "findSavedRealAttempt returns the user's saved report for that date and ignores chapter mocks",
+    findSavedRealAttempt(savedAttemptsList, "28 Jan 2026 · Evening")?.id === "att-real" &&
+      findSavedRealAttempt(savedAttemptsList, "28 Jan 2026 · Morning") === null,
   );
 }
 
