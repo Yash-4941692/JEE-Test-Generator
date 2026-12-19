@@ -347,7 +347,7 @@ export default function GeneratePage() {
           )}
 
           <div className="grid gap-4 lg:grid-cols-3">
-        <div className="space-y-4 lg:col-span-2">
+        <div className="min-w-0 space-y-4 lg:col-span-2">
           <section className="card p-5">
             <SectionHeader title="1 · Choose a mode" subtitle="Each mode changes how questions are weighted." />
             <div className="grid gap-2.5 sm:grid-cols-2">
@@ -499,8 +499,8 @@ export default function GeneratePage() {
           {error && <Notice tone="danger" icon="alert" title="Generation failed">{error}</Notice>}
         </div>
 
-        <aside className="space-y-4">
-          <section className="card sticky top-20 p-5">
+        <aside className="min-w-0 space-y-4">
+          <section className="card p-5 lg:sticky lg:top-20">
             <h3 className="text-sm font-semibold">Paper summary</h3>
 
             <dl className="mt-3 space-y-2 text-sm">

@@ -128,7 +128,7 @@ export default function AnalyticsPage() {
             />
           </div>
 
-          <section className="card p-5">
+          <section className="card min-w-0 p-5">
             <SectionHeader
               title="Year-wise & session-wise coverage"
               subtitle="Question counts per exam session (2002–2026). Darker cells hold more questions."
@@ -172,7 +172,7 @@ export default function AnalyticsPage() {
             </p>
           </section>
 
-          <section className="card p-5">
+          <section className="card min-w-0 p-5">
             <div className="flex flex-wrap items-end justify-between gap-2">
               <SectionHeader title="Chapter-wise availability" subtitle="Live counts from the questions table" />
               <input
@@ -224,7 +224,7 @@ export default function AnalyticsPage() {
             </div>
           </section>
 
-          <section className="card p-5">
+          <section className="card min-w-0 p-5">
             <SectionHeader
               title="Recurring concept clusters"
               subtitle="Every row is backed by actual questions — years listed are the years those questions appeared."

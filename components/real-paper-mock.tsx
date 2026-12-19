@@ -319,10 +319,10 @@ export function RealPaperMock({
           </div>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            <label className="block">
+            <label className="block min-w-0">
               <span className="label">Year</span>
               <select
-                className="select"
+                className="select min-w-0 max-w-full"
                 value={year === "all" ? "all" : String(year)}
                 onChange={(e) => chooseYear(e.target.value === "all" ? "all" : Number(e.target.value))}
               >
@@ -334,10 +334,10 @@ export function RealPaperMock({
                 ))}
               </select>
             </label>
-            <label className="block">
+            <label className="block min-w-0">
               <span className="label">Session</span>
               <select
-                className="select"
+                className="select min-w-0 max-w-full"
                 value={session}
                 onChange={(e) => chooseSession(e.target.value)}
               >
@@ -349,11 +349,11 @@ export function RealPaperMock({
                 ))}
               </select>
             </label>
-            <label className="block">
+            <label className="block min-w-0">
               <span className="label">
                 {completeCount > 0 ? "Date & shift (replicas by date & shift)" : "Date & shift (most questions first)"}
               </span>
-              <select className="select" value={selected?.key ?? ""} onChange={(e) => setKey(e.target.value)}>
+              <select className="select min-w-0 max-w-full" value={selected?.key ?? ""} onChange={(e) => setKey(e.target.value)}>
                 {completeOptions.length > 0 ? (
                   <>
                     <optgroup label="Full 75/75 replicas (by date & shift)">

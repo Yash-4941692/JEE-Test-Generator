@@ -256,7 +256,7 @@ export default function DashboardPage() {
       ) : null}
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <section className="card p-5 lg:col-span-3">
+        <section className="card min-w-0 p-5 lg:col-span-3">
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="font-semibold">Syllabus completion</h2>
@@ -321,7 +321,7 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        <section className="card p-5 lg:col-span-2">
+        <section className="card min-w-0 p-5 lg:col-span-2">
           <div className="mb-1 flex items-center justify-between">
             <div>
               <h2 className="font-semibold">Weekly score progression</h2>
@@ -348,7 +348,7 @@ export default function DashboardPage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <section className="card p-5">
+        <section className="card min-w-0 p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold">Weakest chapters</h2>
             <span className="badge badge-danger">Focus</span>
@@ -370,7 +370,7 @@ export default function DashboardPage() {
           )}
         </section>
 
-        <section className="card p-5">
+        <section className="card min-w-0 p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold">Strongest chapters</h2>
             <span className="badge badge-success">Hold</span>
@@ -392,7 +392,7 @@ export default function DashboardPage() {
           )}
         </section>
 
-        <section className="card p-5">
+        <section className="card min-w-0 p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold">Recent activity</h2>
             <Link href="/activity" className="btn btn-ghost btn-sm">

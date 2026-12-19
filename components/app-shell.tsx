@@ -242,7 +242,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      <div className="lg:pl-64">
+      <div className="min-w-0 overflow-x-clip lg:pl-64">
         <header
           className="sticky top-0 z-30 flex min-h-14 items-center justify-between gap-2 border-b px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md sm:gap-3 sm:px-6"
           style={{ backgroundColor: "color-mix(in srgb, var(--bg) 82%, transparent)", borderColor: "var(--border)" }}
@@ -349,7 +349,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+        <main className="mx-auto w-full min-w-0 max-w-7xl px-3.5 py-5 sm:px-6 sm:py-8">{children}</main>
 
         {/* Invisible: drains the solution backlog while the admin uses the site. */}
         <SolutionPipelineDriver />
@@ -365,16 +365,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={cn("flex min-h-[44px] flex-1 touch-manipulation flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium")}
+                className={cn("flex min-h-[44px] min-w-0 flex-1 touch-manipulation flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1 text-[10px] font-medium")}
                 style={{ color: active ? "var(--primary)" : "var(--muted)" }}
               >
                 <Icon name={item.icon} size={18} />
-                {item.short}
+                <span className="max-w-full truncate">{item.short}</span>
               </Link>
             );
           })}
         </nav>
-        <div className="h-[calc(4.25rem+env(safe-area-inset-bottom))] lg:hidden" />
+        <div className="h-[calc(5.25rem+env(safe-area-inset-bottom))] lg:hidden" />
       </div>
 
       <Modal

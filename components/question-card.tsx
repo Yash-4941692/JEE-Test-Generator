@@ -59,7 +59,7 @@ export function QuestionCard({
       // `wm` paints the site mark over this card and nothing else: statement,
       // options, diagram and solution all sit under it, and there is no element
       // to delete because it is a pseudo-element of the card.
-      className={cn("card wm p-4 sm:p-5", compact && "p-3.5")}
+      className={cn("card wm min-w-0 p-4 sm:p-5", compact && "p-3.5")}
       id={`q-${question.id}`}
       style={accent ? { borderLeftWidth: 3, borderLeftColor: accent } : undefined}
     >
@@ -154,7 +154,7 @@ export function QuestionCard({
                 >
                   {key}
                 </span>
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 flex-1 overflow-x-auto py-0.5 scrollbar-none">
                   <MathText text={text} />
                 </span>
                 {isCorrect && <Icon name="check" size={14} className="mt-0.5" style={{ color: "var(--success)" }} />}
