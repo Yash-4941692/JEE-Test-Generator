@@ -195,7 +195,7 @@ export default function MockPage() {
       </section>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <section className="card p-5 lg:col-span-2">
+        <section className="card min-w-0 p-5 lg:col-span-2">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="font-semibold">Paper readiness</h2>
@@ -280,7 +280,7 @@ export default function MockPage() {
           )}
         </section>
 
-        <aside className="space-y-4">
+        <aside className="min-w-0 space-y-4">
           <div className="card p-5">
             <h3 className="text-sm font-semibold">Marking scheme</h3>
             <p className="mt-1 text-xs muted">{MARKING[marking].description}</p>

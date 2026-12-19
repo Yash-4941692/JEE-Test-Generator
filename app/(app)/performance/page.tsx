@@ -141,8 +141,8 @@ export default function PerformancePage() {
           </div>
 
           <div className="grid gap-4 lg:grid-cols-3">
-            <section className="card p-5 lg:col-span-2">
-              <div className="mb-3 flex items-center justify-between">
+            <section className="card min-w-0 p-5 lg:col-span-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <SectionHeader title="Score & accuracy trend" subtitle="Chronological mock attempts" />
                 <Tabs<Range>
                   tabs={[
@@ -164,7 +164,7 @@ export default function PerformancePage() {
               />
             </section>
 
-            <section className="card p-5">
+            <section className="card min-w-0 p-5">
               <SectionHeader
                 title="Subjects — latest vs previous"
                 subtitle="Your most recent mock beside the one before it, never an average of both"
@@ -219,7 +219,7 @@ export default function PerformancePage() {
             </section>
           </div>
 
-          <section className="card p-5">
+          <section className="card min-w-0 p-5">
             <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
               <SectionHeader
                 title="Chapter performance, mock by mock"
@@ -308,7 +308,7 @@ export default function PerformancePage() {
             )}
           </section>
 
-          <section className="card p-5">
+          <section className="card min-w-0 p-5">
             <SectionHeader
               title="Attempt history"
               subtitle="Every attempt is kept as its own exam — open one for the full report, or delete the ones you do not want to keep."

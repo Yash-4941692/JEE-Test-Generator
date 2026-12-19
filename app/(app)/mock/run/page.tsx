@@ -227,7 +227,7 @@ export default function MockRunPage() {
   const danger = remaining <= 15 * 60;
 
   return (
-    <div className="fixed inset-0 z-40 flex h-dvh flex-col pt-[env(safe-area-inset-top)]" style={{ backgroundColor: "var(--bg)" }}>
+    <div className="fixed inset-0 z-40 flex flex-col overflow-x-hidden pt-[env(safe-area-inset-top)]" style={{ backgroundColor: "var(--bg)" }}>
       {/* Header */}
       <header className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-5" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}>
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -306,95 +306,103 @@ export default function MockRunPage() {
 
       <div className="flex min-h-0 flex-1">
         {/* Question area */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto scrollbar-thin">
-          <div className="wm mx-auto w-full max-w-3xl flex-1 px-4 py-5 sm:px-6">
-            {current && (
-              <>
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="badge badge-primary">Question {currentIndex + 1} of {state.questions.length}</span>
-                  <span className="badge">{current.type === "MCQ" ? "MCQ" : "Numerical"}</span>
-                  <span className="badge">{current.subject}</span>
-                  <span className="badge">{current.chapter}</span>
-                  <span className="badge" style={{ color: "var(--success)" }}>
-                    +{current.type === "MCQ" ? marking.mcqCorrect : marking.numericalCorrect}
-                  </span>
-                  {(current.type === "MCQ" ? marking.mcqWrong : marking.numericalWrong) !== 0 && (
-                    <span className="badge" style={{ color: "var(--danger)" }}>
-                      {current.type === "MCQ" ? marking.mcqWrong : marking.numericalWrong}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
+            <div className="wm mx-auto w-full max-w-3xl px-4 py-4 sm:px-6 sm:py-5">
+              {current && (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="badge badge-primary">Question {currentIndex + 1} of {state.questions.length}</span>
+                    <span className="badge">{current.type === "MCQ" ? "MCQ" : "Numerical"}</span>
+                    <span className="badge">{current.subject}</span>
+                    <span className="badge max-w-full truncate">{current.chapter}</span>
+                    <span className="badge" style={{ color: "var(--success)" }}>
+                      +{current.type === "MCQ" ? marking.mcqCorrect : marking.numericalCorrect}
                     </span>
-                  )}
-                  {isMarked && <span className="badge badge-primary"><Icon name="bookmark" size={10} /> Marked</span>}
-                </div>
-
-                <div className="mt-4 text-[15px] leading-relaxed sm:text-base">
-                  <MathText text={current.statement_latex} as="div" />
-                </div>
-
-                {current.diagram_urls.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {current.diagram_urls.map((url) => (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img key={url} src={url} alt="Diagram" className="max-h-64 max-w-full rounded-lg border bg-white p-1 object-contain" />
-                    ))}
+                    {(current.type === "MCQ" ? marking.mcqWrong : marking.numericalWrong) !== 0 && (
+                      <span className="badge" style={{ color: "var(--danger)" }}>
+                        {current.type === "MCQ" ? marking.mcqWrong : marking.numericalWrong}
+                      </span>
+                    )}
+                    {isMarked && <span className="badge badge-primary"><Icon name="bookmark" size={10} /> Marked</span>}
                   </div>
-                )}
 
-                <div className="mt-5">
-                  {current.type === "MCQ" ? (
-                    <div className="space-y-2">
-                      {OPTION_KEYS.map((key) => {
-                        const text = current.options_json?.[key];
-                        if (!text) return null;
-                        const selected = answer === key;
-                        return (
-                          <button
-                            key={key}
-                            onClick={() => update({ answers: { ...state.answers, [current.id]: selected ? null : key } })}
-                            className="flex min-h-[48px] w-full touch-manipulation items-start gap-3 rounded-xl border px-3.5 py-3 text-left text-sm transition-colors"
-                            style={{
-                              borderColor: selected ? "var(--primary)" : "var(--border)",
-                              backgroundColor: selected ? "var(--primary-soft)" : "var(--surface)",
-                            }}
-                          >
-                            <span
-                              className="grid h-7 w-7 shrink-0 place-items-center rounded-full border text-xs font-bold"
+                  <div className="mt-4 text-[15px] leading-relaxed sm:text-base">
+                    <MathText text={current.statement_latex} as="div" />
+                  </div>
+
+                  {current.diagram_urls.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {current.diagram_urls.map((url) => (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img key={url} src={url} alt="Diagram" className="max-h-64 max-w-full rounded-lg border bg-white p-1 object-contain" />
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="mt-5">
+                    {current.type === "MCQ" ? (
+                      <div className="space-y-2">
+                        {OPTION_KEYS.map((key) => {
+                          const text = current.options_json?.[key];
+                          if (!text) return null;
+                          const selected = answer === key;
+                          return (
+                            <button
+                              key={key}
+                              onClick={() => update({ answers: { ...state.answers, [current.id]: selected ? null : key } })}
+                              className="flex min-h-[48px] w-full min-w-0 touch-manipulation items-start gap-3 rounded-xl border px-3.5 py-3 text-left text-sm transition-colors"
                               style={{
-                                borderColor: selected ? "var(--primary)" : "var(--border-strong)",
-                                backgroundColor: selected ? "var(--primary)" : "transparent",
-                                color: selected ? "var(--primary-fg)" : "var(--fg-soft)",
+                                borderColor: selected ? "var(--primary)" : "var(--border)",
+                                backgroundColor: selected ? "var(--primary-soft)" : "var(--surface)",
                               }}
                             >
-                              {key}
-                            </span>
-                            <span className="min-w-0 flex-1 pt-1">
-                              <MathText text={text} />
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="max-w-xs">
-                      <label className="label" htmlFor="numeric-answer">Your answer (numerical value)</label>
-                      <input
-                        id="numeric-answer"
-                        className="input font-mono text-base sm:text-lg"
-                        inputMode="decimal"
-                        placeholder="e.g. 42"
-                        value={answer ?? ""}
-                        onChange={(e) => update({ answers: { ...state.answers, [current.id]: e.target.value } })}
-                      />
-                      <p className="mt-1.5 text-[11px] muted">
-                        Enter the value as per NTA instructions (nearest integer).
-                      </p>
-                    </div>
-                  )}
-                </div>
+                              <span
+                                className="grid h-7 w-7 shrink-0 place-items-center rounded-full border text-xs font-bold"
+                                style={{
+                                  borderColor: selected ? "var(--primary)" : "var(--border-strong)",
+                                  backgroundColor: selected ? "var(--primary)" : "transparent",
+                                  color: selected ? "var(--primary-fg)" : "var(--fg-soft)",
+                                }}
+                              >
+                                {key}
+                              </span>
+                              <span className="min-w-0 flex-1 overflow-x-auto py-0.5 pt-1 scrollbar-none">
+                                <MathText text={text} />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="max-w-xs">
+                        <label className="label" htmlFor="numeric-answer">Your answer (numerical value)</label>
+                        <input
+                          id="numeric-answer"
+                          className="input font-mono text-base sm:text-lg"
+                          inputMode="decimal"
+                          placeholder="e.g. 42"
+                          value={answer ?? ""}
+                          onChange={(e) => update({ answers: { ...state.answers, [current.id]: e.target.value } })}
+                        />
+                        <p className="mt-1.5 text-[11px] muted">
+                          Enter the value as per NTA instructions (nearest integer).
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
 
-                <div
-                  className="sticky bottom-0 -mx-4 mt-6 flex flex-wrap items-center gap-2 border-t px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:-mx-6 sm:px-6"
-                  style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
-                >
+          {current && (
+            <div
+              className="shrink-0 border-t px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:px-6"
+              style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
+            >
+              <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2">
                   <button
                     className="btn btn-secondary btn-sm min-h-[38px]"
                     onClick={() => update({ marked: { ...state.marked, [current.id]: !isMarked } })}
@@ -409,21 +417,21 @@ export default function MockRunPage() {
                   >
                     Clear
                   </button>
-                  <div className="ml-auto flex gap-2">
-                    <button className="btn btn-secondary btn-sm min-h-[38px]" onClick={() => goto(currentIndex - 1)} disabled={currentIndex === 0}>
-                      <Icon name="arrowLeft" size={14} /> Prev
-                    </button>
-                    <button
-                      className="btn btn-primary btn-sm min-h-[38px]"
-                      onClick={() => goto(Math.min(state.questions.length - 1, currentIndex + 1))}
-                    >
-                      Save & Next <Icon name="arrowRight" size={14} />
-                    </button>
-                  </div>
                 </div>
-              </>
-            )}
-          </div>
+                <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+                  <button className="btn btn-secondary btn-sm min-h-[38px]" onClick={() => goto(currentIndex - 1)} disabled={currentIndex === 0}>
+                    <Icon name="arrowLeft" size={14} /> Prev
+                  </button>
+                  <button
+                    className="btn btn-primary btn-sm min-h-[38px]"
+                    onClick={() => goto(Math.min(state.questions.length - 1, currentIndex + 1))}
+                  >
+                    Save & Next <Icon name="arrowRight" size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Palette */}

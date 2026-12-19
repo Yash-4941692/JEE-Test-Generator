@@ -184,7 +184,7 @@ export default function PaperPage() {
           <Icon name="arrowLeft" size={14} /> Back to generator
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold tracking-tight">{paper.title}</h1>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <span className="badge badge-primary">{MODE_LABEL[paper.mode] ?? paper.mode}</span>

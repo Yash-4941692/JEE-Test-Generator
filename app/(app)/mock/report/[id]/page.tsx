@@ -179,7 +179,7 @@ export default function MockReportPage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <section className="card p-5 lg:col-span-2">
+        <section className="card min-w-0 p-5 lg:col-span-2">
           <SectionHeader title="Subject-wise marks" subtitle="Score vs maximum, by subject" />
           <BarChart
             labels={subjectBar.map((s) => s.subject.replace("Mathematics", "Maths"))}
@@ -199,7 +199,7 @@ export default function MockReportPage() {
           </div>
         </section>
 
-        <section className="card p-5 lg:col-span-3">
+        <section className="card min-w-0 p-5 lg:col-span-3">
           <SectionHeader title="Score progression" subtitle={`Across your ${attempts.length} mock attempt${attempts.length === 1 ? "" : "s"}`} />
           {attempts.length < 2 ? (
             <div className="grid h-[230px] place-items-center text-center text-sm muted">
@@ -221,7 +221,7 @@ export default function MockReportPage() {
         </section>
       </div>
 
-      <section className="card p-5">
+      <section className="card min-w-0 p-5">
         <SectionHeader
           title="Chapter-wise accuracy"
           subtitle="Weakest chapters first — use these to pick your next revision target"
@@ -265,7 +265,7 @@ export default function MockReportPage() {
             <h2 className="text-lg font-semibold tracking-tight">Question-by-question review</h2>
             <p className="text-xs muted">Filter by outcome or subject, then open the worked solution.</p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap gap-2">
             <Tabs<StatusFilter>
               tabs={[
                 { id: "all", label: "All", badge: attempt.question_results.length },

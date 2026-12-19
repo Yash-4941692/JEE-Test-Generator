@@ -52,11 +52,11 @@ export function BrandLockup({
   className?: string;
 }) {
   return (
-    <span className={`flex items-center gap-2.5 ${className}`}>
-      <BrandMark size={size} />
+    <span className={`flex min-w-0 max-w-full items-center gap-2.5 ${className}`}>
+      <BrandMark size={size} className="shrink-0" />
       <span className="min-w-0 leading-tight">
-        <Wordmark className="block text-sm font-bold tracking-tight" />
-        {subtitle ? <span className="block text-[11px] muted">{subtitle}</span> : null}
+        <Wordmark className="block truncate text-sm font-bold tracking-tight" />
+        {subtitle ? <span className="block truncate text-[11px] muted">{subtitle}</span> : null}
       </span>
     </span>
   );

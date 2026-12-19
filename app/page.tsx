@@ -48,8 +48,8 @@ export default async function LandingPage() {
   return (
     <div className="min-h-dvh">
       <RedirectIfSignedIn />
-      <header className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-4 pt-[calc(1rem+env(safe-area-inset-top))] sm:px-5 sm:py-5">
-        <BrandLockup size={36} subtitle="JEE Main · Physics · Chemistry · Mathematics" />
+      <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 pt-[calc(1rem+env(safe-area-inset-top))] sm:px-5 sm:py-5">
+        <BrandLockup size={36} subtitle="JEE Main · Physics · Chemistry · Mathematics" className="min-w-0 flex-1" />
         <div className="flex shrink-0 items-center gap-1.5">
           <InstallAppButton compact />
           <Link href="/analytics" className="btn btn-ghost btn-sm hidden sm:inline-flex">

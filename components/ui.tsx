@@ -197,16 +197,16 @@ export function Stat({
     brand: "var(--primary)",
   };
   return (
-    <div className="card p-4">
+    <div className="card min-w-0 p-4">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[11px] font-bold uppercase tracking-wider muted">{label}</p>
+        <p className="min-w-0 truncate text-[11px] font-bold uppercase tracking-wider muted">{label}</p>
         {icon && (
-          <span className="grid h-7 w-7 place-items-center rounded-lg" style={{ backgroundColor: "var(--surface-2)", color: toneColor[tone] }}>
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg" style={{ backgroundColor: "var(--surface-2)", color: toneColor[tone] }}>
             <Icon name={icon} size={15} />
           </span>
         )}
       </div>
-      <p className="mt-2 text-2xl font-bold tabular" style={{ color: toneColor[tone] }}>
+      <p className="mt-2 break-words text-2xl font-bold tabular" style={{ color: toneColor[tone] }}>
         {value}
       </p>
       {hint && <p className="mt-0.5 text-xs muted">{hint}</p>}
@@ -252,7 +252,7 @@ export function Tabs<T extends string>({
 }) {
   return (
     <div
-      className={cn("flex gap-1 overflow-x-auto rounded-xl border p-1 scrollbar-thin", className)}
+      className={cn("flex max-w-full gap-1 overflow-x-auto rounded-xl border p-1 scrollbar-thin", className)}
       style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}
       role="tablist"
     >

@@ -342,13 +342,13 @@ export function AiSolution({
   }
 
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <MathText text={text} as="div" />
 
       {isAdmin && stored && !official ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <input
-            className="input w-56"
+            className="input w-full sm:w-56"
             placeholder="What should change? (optional)"
             value={note}
             disabled={rewriting}
