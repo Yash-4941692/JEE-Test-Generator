@@ -1,4 +1,9 @@
-import { attachDisplayPunctuation, collapseOverEscaped, wrapStrayMath } from "./math-segments";
+import {
+  attachDisplayPunctuation,
+  collapseOverEscaped,
+  recoverJsonControlEscapes,
+  wrapStrayMath,
+} from "./math-segments";
 
 /**
  * Cleans up the way imported questions are actually written before they reach
@@ -320,7 +325,7 @@ function normalizeInline(text: string): string {
 
 /** Normalises a statement, option or solution for display. Safe on any input. */
 export function normalizeMarkup(input: string): string {
-  const text = input ?? "";
+  const text = recoverJsonControlEscapes(input ?? "");
   if (!text) return "";
 
   return attachDisplayPunctuation(normalizeInline(collapseOverEscaped(text)));

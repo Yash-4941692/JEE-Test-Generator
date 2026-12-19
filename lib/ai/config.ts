@@ -64,7 +64,7 @@ const SPECS: ProviderSpec[] = [
     label: "Google Gemini",
     kind: "gemini",
     baseUrl: "https://generativelanguage.googleapis.com",
-    models: ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"],
+    models: ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"],
     keyVars: ["GEMINI_API_KEY"],
   },
   {

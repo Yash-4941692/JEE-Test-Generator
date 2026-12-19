@@ -300,18 +300,23 @@ a,
   text-align: left;
 }
 
-/* KaTeX floors every rule — fraction bars, overlines, radicals — at 1 CSS pixel
-   (`min-height: 1px`). At print size 1px is about 0.75pt, roughly twice the
-   stroke weight of 10.5pt serif text, so the bar dominates the small
-   script-size digits above and below it and a division reads as a heavy dash
-   lying on the page. Drop the floor and let the rule scale with the type the
-   way every other stroke on the page does. */
+/* KaTeX draws fraction bars, overlines, and underlines as CSS borders with
+   `min-height: 1px`. Blink/Chromium snaps any non-zero CSS border below `1px`
+   up to `1px` (`0.75pt`), roughly twice the stroke weight of 10.5pt serif text,
+   so `\frac{\alpha}{100}` reads as a heavy black dash. Painting the rule as a
+   `currentColor` box instead of a border renders a true ~0.036em hairline on
+   screen and in vector PDF export. */
 .katex .frac-line,
 .katex .overline-line,
 .katex .underline-line,
+.katex .katex-hline,
 .katex .sqrt-line {
   min-height: 0 !important;
-  border-bottom-width: 0.05em !important;
+  height: 0.036em !important;
+  border-bottom: 0 !important;
+  background-color: currentColor !important;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 
 /* ------------------------------------------------- printable documents */

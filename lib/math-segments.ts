@@ -19,6 +19,35 @@ export type MathSegment = { type: "text" | "math"; value: string; display?: bool
 
 export const MATH_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\$[^$\n]+?\$|\\\([\s\S]+?\\\))/g;
 
+const TAB_TEX_RE = /\t(?=[A-Za-z{])/g;
+const INLINE_NL_TEX_RE = /(\$[^$\n]*)\n(?=(?:eq|abla|olimits|atural|cancel)\b)/g;
+const MATH_NL_TEX_RE = /\n(?=(?:eq|u|abla|olimits|ot|atural|cancel)\b)/g;
+
+/**
+ * Recovers LaTeX commands whose leading backslash was decoded as a JSON control
+ * character when a model emitted single-escaped `\text` (`\t` + `ext`),
+ * `\times` (`\t` + `imes`), `\theta` (`\t` + `heta`), `\frac` (`\f` + `rac`),
+ * `\beta` (`\b` + `eta`), `\right` (`\r` + `ight`), or `\neq` (`\n` + `eq`).
+ * Also normalises triple-dollar typos (`$$x = 1$$$`) to `$$`.
+ */
+export function recoverJsonControlEscapes(input: string): string {
+  let text = (input ?? "").replace(/\r\n/g, "\n");
+  if (!text) return text;
+
+  text = text
+    .replace(/\u000c/g, "\\f")
+    .replace(/\u0008/g, "\\b")
+    .replace(/\r/g, "\\r")
+    .replace(TAB_TEX_RE, "\\t")
+    .replace(/\t/g, " ");
+
+  text = text.replace(INLINE_NL_TEX_RE, "$1\\n");
+  const re = new RegExp(MATH_RE.source, "g");
+  text = text.replace(re, (match) => match.replace(MATH_NL_TEX_RE, "\\n"));
+  text = text.replace(/(?<!\$)\${3}(?!\$)/g, () => "$$");
+  return text;
+}
+
 export function splitMath(input: string): MathSegment[] {
   const segments: MathSegment[] = [];
   let lastIndex = 0;

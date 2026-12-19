@@ -1,5 +1,30 @@
 import katex from "katex";
-import { attachDisplayPunctuation, KATEX_MACROS, collapseOverEscaped, splitMath, wrapStrayMath } from "./math-segments";
+import {
+  attachDisplayPunctuation,
+  KATEX_MACROS,
+  collapseOverEscaped,
+  recoverJsonControlEscapes,
+  splitMath,
+  wrapStrayMath,
+} from "./math-segments";
+
+const GARBLE_CHECKS: Array<[RegExp, string]> = [
+  [/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ufffd]/, "corrupted control character"],
+  [/[\u0400-\u04ff\u0600-\u06ff\u10a0-\u10ff\u4e00-\u9fff\uac00-\ud7af]/, "unexpected non-English script"],
+  [/\u0395/, "corrupted unit character"],
+  [/(?:^|[^\\a-zA-Z])(?:ext|extrm|extbf)\{/, "corrupted \\text command"],
+  [/\\tau\\tau/, "corrupted constant notation"],
+  [/\\times\s*\\times/, "repeated \\times"],
+  [/\\neq\s*\\neq/, "repeated \\neq"],
+  [/(?:^|[^\\a-zA-Z])(?:Omegamathrm|,Omega\b|,mathrm\{)/, "corrupted \\Omega or \\mathrm"],
+];
+
+export function solutionGarbleProblem(text: string): string | null {
+  for (const [re, reason] of GARBLE_CHECKS) {
+    if (re.test(text)) return reason;
+  }
+  return null;
+}
 
 /**
  * Structural checks on solution LaTeX.
@@ -17,6 +42,10 @@ export function latexProblem(text: string): string | null {
   if (/\\(?:tag|label)\{/.test(text)) return "\\tag/\\label are not supported by KaTeX";
   if (/(^|\n)\s*#{1,6}\s/.test(text)) return "markdown heading";
   if (/\*\*/.test(text)) return "markdown bold";
+  if (/(?<!\$)\${3}(?!\$)/.test(text)) return "triple $ delimiter";
+
+  const garble = solutionGarbleProblem(text);
+  if (garble) return garble;
 
   // No pictures: diagrams belong to the question, and a solution that points at
   // an image we do not have shows a broken-image frame instead of working.
@@ -157,18 +186,17 @@ export function solutionCompletenessProblem(
  * withheld is simply a solution.
  */
 export function cleanSolutionText(input: string): string {
-  let text = (input ?? "").replace(/\r\n/g, "\n").trim();
+  // Recover LaTeX commands whose first letter was decoded as a JSON control
+  // character (`\t` -> `\text`/`\times`/`\theta`, `\f` -> `\frac`, `\b` ->
+  // `\beta`/`\begin`, `\r` -> `\right`/`\rightarrow`, `\n` -> `\neq`/`\nu`)
+  // and normalise stray `$$$` typos before splitting or wrapping maths.
+  let text = recoverJsonControlEscapes(input).trim();
   if (!text) return text;
 
-  // Recover LaTeX commands whose first letter was decoded as a JSON control
-  // character when a model emitted `\frac` (`\f` = U+000C), `\beta` (`\b` =
-  // U+0008), or `\rightarrow` (`\r` = U+000D) without double-escaping.
-  text = text.replace(/\u000c/g, "\\f").replace(/\u0008/g, "\\b").replace(/\r/g, "\\r");
-
   // Models occasionally emit `\\nCondition` in JSON expecting a newline before
-  // a prose sentence; turning `\\n` followed by uppercase/whitespace into `\n`
+  // a prose sentence; turning `\\n` followed by a letter/whitespace/$ into `\n`
   // prevents `collapseOverEscaped` from producing an invalid `\nCondition` command.
-  text = text.replace(/\\\\n(?=[A-Z\s])/g, "\n");
+  text = text.replace(/\\\\n(?=[A-Za-z\s$])/g, "\n");
 
   // Delimiters the renderer understands.
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_m, inner: string) => `$${inner.trim()}$`);

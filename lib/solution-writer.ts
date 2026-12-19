@@ -2,7 +2,13 @@ import { Type } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateJson } from "./ai";
 import { answerMatches, isBonusAnswer, normalizeAnswer } from "./scoring";
-import { cleanSolutionText, digitSequence, solutionCompletenessProblem, solutionMarkupProblem } from "./solution-latex";
+import {
+  cleanSolutionText,
+  digitSequence,
+  solutionCompletenessProblem,
+  solutionGarbleProblem,
+  solutionMarkupProblem,
+} from "./solution-latex";
 import { signSolution } from "./solution-signature";
 import type { QuestionType } from "./types";
 import { createAdminClient } from "./supabase/admin";
@@ -83,7 +89,7 @@ export const MAX_ATTEMPTS = 2;
 export const MAX_CONCISE_CHARS = 1500;
 
 const SCRATCHPAD_RE =
-  /\b(?:wait,?\s+(?:let us|let's|no,|actually|i\s+need|using)|let\s+us\s+re-?(?:evaluate|verify|solve|check|add)|let's\s+re-?(?:evaluate|verify|solve|check|add)|let\s+us\s+double[- ]?check|wait\s*[—-])\b/i;
+  /\b(?:wait\s*:|wait,?\s+(?:let us|let's|no,|actually|i\s+need|using)|let\s+us\s+re-?(?:evaluate|verify|solve|check|add)|let's\s+re-?(?:evaluate|verify|solve|check|add)|let\s+us\s+double[- ]?check|wait\s*[—-])\b/i;
 
 const KEY_FORCING_RE =
   /\b(?:answer\s+key|key\s+says|official\s+(?:answer\s+)?key|printed\s+key|given\s+answer|using\s+correct\s+values|or\s+similar\s+gives|known\s+derivation|not\s+matching\s+the\s+options|does\s+not\s+match\s+any\s+option|doesn't\s+match\s+any\s+option|closest\s+option|assuming\s+a\s+typo|since\s+the\s+(?:official\s+)?answer\s+is|corresponding\s+to\s+the\s+given\s+options|(?:effective|required|correct)\s+\w+\s+for\s+option\s*\(?[A-D]\)?|looking\s+at\s+option\s*\(?[A-D]\)?|to\s+match\s+(?:the\s+)?option)\b/i;
@@ -116,7 +122,14 @@ export function needsCondense(text: string, limit = MAX_CONCISE_CHARS): boolean 
 export function needsStoredCondense(text: string, hasDiagrams = false): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  return hasDiagrams || isTaintedSolution(trimmed) || !trimmed.includes("\n") || trimmed.length > MAX_CONCISE_CHARS;
+  return (
+    hasDiagrams ||
+    isTaintedSolution(trimmed) ||
+    solutionGarbleProblem(trimmed) !== null ||
+    solutionMarkupProblem(trimmed) !== null ||
+    !trimmed.includes("\n") ||
+    trimmed.length > MAX_CONCISE_CHARS
+  );
 }
 
 export function isCondensedImprovement(original: string, candidate: string): boolean {
@@ -129,7 +142,8 @@ export function isCondensedImprovement(original: string, candidate: string): boo
 }
 
 const FORMAT_RULES = `OUTPUT FORMAT — the app renders your text with KaTeX, so it must be valid LaTeX and nothing else:
-- Inline maths in single $...$, display maths in $$...$$ on its own line.
+- Inline maths in single $...$, display maths in $$...$$ on its own line (never triple $$$).
+- Double-escape every LaTeX backslash inside JSON strings (e.g. \\\\mathrm{m}, \\\\text{ or }, \\\\times, \\\\theta, \\\\frac{}{}) so JSON parsing never strips \\t, \\f, \\b, \\r, or \\n. Prefer \\\\mathrm{...} over \\\\text{...} for units.
 - Every formula, however small, sits INSIDE those delimiters. Writing \\Delta U or U_{XY} in a bare sentence prints the backslash and the braces instead of the symbol — that is the single most common way a solution looks broken. If it has a letter with a subscript, or a Greek name, or an equals sign, delimit it.
 - Put each step on its own newline (\\n) so it reads cleanly line-by-line, never as one giant paragraph.
 - Be terse and direct like a printed coaching answer key: equations carry the work, not long English sentences.
@@ -288,6 +302,8 @@ function validateDraftPayload(
 ): string | null {
   const latex = cleanSolutionText(data?.solution_latex ?? "");
   if (!latex) return "solution_latex is empty";
+  const garble = solutionGarbleProblem(latex);
+  if (garble) return garble;
   if (hasKeyForcing(latex)) return "solution references the answer key or forces an answer";
   if (!opts?.allowScratchpad && hasScratchpadChatter(latex)) return "solution leaks scratchpad chatter";
   const incomplete = solutionCompletenessProblem(latex, {
