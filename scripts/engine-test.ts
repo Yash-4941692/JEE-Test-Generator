@@ -80,12 +80,19 @@ import {
   suggestChapters,
 } from "../lib/syllabus";
 import { normalizeMarkup } from "../lib/question-markup";
-import { attachDisplayPunctuation, collapseOverEscaped, splitMath, wrapStrayMath } from "../lib/math-segments";
+import {
+  attachDisplayPunctuation,
+  collapseOverEscaped,
+  recoverJsonControlEscapes,
+  splitMath,
+  wrapStrayMath,
+} from "../lib/math-segments";
 import {
   cleanSolutionText,
   katexProblem,
   latexProblem,
   solutionCompletenessProblem,
+  solutionGarbleProblem,
   solutionMarkupProblem,
 } from "../lib/solution-latex";
 import {
@@ -1337,6 +1344,52 @@ check(
     (segment) => segment.type === "math" || !/\\[A-Za-z]|[_^]\{/.test(segment.value),
   ),
   cleanSolutionText(bareFirstLaw),
+);
+
+check(
+  "JSON-stripped tab escapes in \\text, \\times, \\theta, \\to are recovered",
+  recoverJsonControlEscapes("$W = 1.5 \times 10^{-2} \text{ N}$, $\theta = 30^\\circ$, $x \to 0$") ===
+    "$W = 1.5 \\times 10^{-2} \\text{ N}$, $\\theta = 30^\\circ$, $x \\to 0$",
+  recoverJsonControlEscapes("$W = 1.5 \times 10^{-2} \text{ N}$, $\theta = 30^\\circ$, $x \to 0$"),
+);
+check(
+  "JSON-stripped \\f, \\b, \\r, and math \\n escapes are recovered and triple $$$ normalised",
+  recoverJsonControlEscapes("$$E = \frac{1}{2} mv^2$$$ with $\beta = 2$, $a \neq 0$, $\rightarrow 4$") ===
+    "$$E = \\frac{1}{2} mv^2$$ with $\\beta = 2$, $a \\neq 0$, $\\rightarrow 4$",
+  recoverJsonControlEscapes("$$E = \frac{1}{2} mv^2$$$ with $\beta = 2$, $a \neq 0$, $\rightarrow 4$"),
+);
+check(
+  "adjacent display blocks $$$$ stay separate",
+  recoverJsonControlEscapes("$$x = 1$$$$y = 2$$") === "$$x = 1$$$$y = 2$$",
+);
+check(
+  "cleanSolutionText recovers \\text from tab before saving and passes KaTeX",
+  (() => {
+    const cleaned = cleanSolutionText("Using $W = 1.5 \times 10^{-2} \text{ N}$, $$R = \frac{V}{I}$$$ Therefore, $R = 5 \text{ }\\Omega$.");
+    return !cleaned.includes("\t") && cleaned.includes("\\text{ N}") && !cleaned.includes("$$$") && solutionMarkupProblem(cleaned) === null;
+  })(),
+);
+check(
+  "normalizeMarkup recovers tab-corrupted \\text on already-stored questions and solutions",
+  normalizeMarkup("Volume is $40\text{ mL}$ and $\frac{1}{2}$.").includes("\\text{ mL}") &&
+    normalizeMarkup("Volume is $40\text{ mL}$ and $\frac{1}{2}$.").includes("\\frac{1}{2}"),
+);
+check(
+  "garble check catches C1 control chars, foreign scripts, corrupted \\tau\\tau, \\times\\times, and bare ext{",
+  solutionGarbleProblem("Charge $10\\text{ }\u0090\\text{ C}$.") !== null &&
+    solutionGarbleProblem("Thus,\u10d4\u10d1\u10d4\u10da\u10d8 the circuit simplifies.") !== null &&
+    solutionGarbleProblem("Force $F = \\frac{1}{4\\tau\\tau_0}$.") !== null &&
+    solutionGarbleProblem("$L = s \\times \\times 3$.") !== null &&
+    solutionGarbleProblem("$V = 10 ext{ V}$.") !== null &&
+    solutionGarbleProblem("Using $V = 10\\,\\mathrm{V}$, therefore $I = 2\\,\\mathrm{A}$.") === null,
+);
+check(
+  "Gemini prefers 3.5-flash and 2.5-flash ahead of 3.5-flash-lite",
+  (() => {
+    const gemini = providerConfigs({ GEMINI_API_KEY: "test", NODE_ENV: "test" }).find((p) => p.id === "gemini");
+    if (!gemini) return false;
+    return gemini.models.indexOf("gemini-2.5-flash") < gemini.models.indexOf("gemini-3.5-flash-lite");
+  })(),
 );
 
 const secret = "test-secret";

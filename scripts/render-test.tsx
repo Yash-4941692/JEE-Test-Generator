@@ -73,6 +73,11 @@ const cases: Case[] = [
 
   // ---- the exact question that exposed the broken `\vec` macro ------------
   {
+    name: "tab-corrupted \\text and \\times in JSON-decoded string still typeset cleanly",
+    text: "Force is $F = 1.5 \times 10^{-2} \text{ N}$ at angle $\theta = 30^\\circ$.",
+    mustContain: ["Force is", "1.5"],
+  },
+  {
     name: "vector rotation question: statement",
     text:
       "A vector $\\vec{A}$ is rotated by a small angle $\\Delta\\theta$ radian ($\\Delta\\theta \\ll 1$) to get a new vector $\\vec{B}$. In that case $|\\vec{B} - \\vec{A}|$ is :",
