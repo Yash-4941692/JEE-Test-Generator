@@ -81,6 +81,8 @@ export async function GET(request: Request) {
       p_id: String(sample.id),
       p_solution: text,
       p_token: secret,
+      p_provider: null,
+      p_model: null,
     });
 
     const outcome = probeError ? "unknown" : String(probe ?? "") === "refused" ? "token_mismatch" : "verified";
