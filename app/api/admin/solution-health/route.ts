@@ -64,7 +64,9 @@ export async function GET(request: Request) {
     const { data: rows, error: readError } = await client
       .from("questions")
       .select("id,solution_latex,solution_status")
+      .in("solution_status", ["ai_unverified", "ai_confirmed", "official"])
       .not("solution_latex", "is", null)
+      .neq("solution_latex", "")
       .order("created_at", { ascending: false })
       .limit(40);
     if (readError) return NextResponse.json({ error: readError.message }, { status: 500 });
