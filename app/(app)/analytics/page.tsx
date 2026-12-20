@@ -280,7 +280,7 @@ function MatrixCell({ value, max }: { value: number; max: number }) {
         className={cn("inline-block min-w-[38px] rounded px-1.5 py-1 text-[11px] font-semibold tabular")}
         style={{
           backgroundColor: value ? `color-mix(in srgb, var(--primary) ${Math.round(intensity * 100)}%, transparent)` : "var(--surface-2)",
-          color: value ? (intensity > 0.5 ? "#fff" : "var(--fg)") : "var(--muted)",
+          color: value ? (intensity > 0.5 ? "var(--primary-fg)" : "var(--fg)") : "var(--muted)",
         }}
       >
         {value || "·"}

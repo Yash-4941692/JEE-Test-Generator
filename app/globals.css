@@ -26,32 +26,55 @@
   --danger-soft: #fef2f2;
   --info: #0369a1;
   --info-soft: #f0f9ff;
+  --subject-physics-bg: #eef2ff;
+  --subject-physics-fg: #4338ca;
+  --subject-chemistry-bg: #ecfdf5;
+  --subject-chemistry-fg: #0f766e;
+  --subject-mathematics-bg: #fffbeb;
+  --subject-mathematics-fg: #b45309;
 }
 
 .dark {
   color-scheme: dark;
   --bg: #070b18;
-  --bg-grad: radial-gradient(1200px 600px at 10% -10%, #1e1b4b55 0%, transparent 60%),
+  --bg-grad: radial-gradient(1200px 600px at 10% -10%, #1e1b4b66 0%, transparent 60%),
     radial-gradient(900px 500px at 100% 0%, #0e749055 0%, transparent 55%);
   --surface: #0f1629;
-  --surface-2: #131c33;
-  --surface-3: #1a2440;
-  --border: #24304d;
-  --border-strong: #33405f;
-  --fg: #e8edf7;
-  --fg-soft: #c7d2e5;
-  --muted: #94a3b8;
-  --primary: #7c83ff;
-  --primary-fg: #0b1020;
-  --primary-soft: #1e2246;
+  --surface-2: #151f38;
+  --surface-3: #1e2a4a;
+  --border: #2a3859;
+  --border-strong: #3e507a;
+  --fg: #f1f5f9;
+  --fg-soft: #d8e1f0;
+  --muted: #aab9cf;
+  --primary: #8b93ff;
+  --primary-fg: #090d1a;
+  --primary-soft: #1f254f;
   --success: #34d399;
-  --success-soft: #06281f;
+  --success-soft: #072d23;
   --warn: #fbbf24;
-  --warn-soft: #2a1f05;
+  --warn-soft: #2e2105;
   --danger: #f87171;
-  --danger-soft: #2b0f12;
+  --danger-soft: #331115;
   --info: #7dd3fc;
-  --info-soft: #06232f;
+  --info-soft: #072736;
+  --subject-physics-bg: #171d3d;
+  --subject-physics-fg: #a5b4fc;
+  --subject-chemistry-bg: #082927;
+  --subject-chemistry-fg: #5eead4;
+  --subject-mathematics-bg: #2a1d06;
+  --subject-mathematics-fg: #fcd34d;
+}
+
+.dark select,
+.dark select option,
+.dark select optgroup {
+  background-color: var(--surface);
+  color: var(--fg);
+}
+
+.dark .card-hover:hover {
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.55);
 }
 
 * {
