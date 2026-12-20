@@ -176,7 +176,7 @@ export default function ChaptersPage() {
                         aria-pressed={checked}
                         className={cn(
                           "flex w-full items-start gap-3 border-b px-4 py-2.5 text-left transition-colors",
-                          available ? "hover:bg-[var(--surface-2)]" : "cursor-not-allowed opacity-70",
+                          available ? "hover:bg-[var(--surface-2)]" : "cursor-not-allowed opacity-85",
                         )}
                         style={{ borderColor: "var(--border)" }}
                       >

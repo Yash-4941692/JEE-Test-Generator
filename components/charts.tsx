@@ -20,14 +20,26 @@ import { useTheme } from "./theme-provider";
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Filler, Tooltip, Legend, RadialLinearScale);
 
 const PALETTE = ["#4f46e5", "#0d9488", "#d97706", "#db2777", "#0284c7"];
+const DARK_PALETTE_MAP: Record<string, string> = {
+  "#4f46e5": "#8b93ff",
+  "#0d9488": "#2dd4bf",
+  "#d97706": "#fbbf24",
+  "#db2777": "#f472b6",
+  "#0284c7": "#38bdf8",
+  "#cbd5e1": "#475569",
+};
 
 function useChartTheme() {
   const { theme } = useTheme();
   const dark = theme === "dark";
   return {
-    text: dark ? "#c7d2e5" : "#475569",
-    grid: dark ? "rgba(148,163,184,0.16)" : "rgba(100,116,139,0.16)",
-    tooltipBg: dark ? "#101728" : "#0f172a",
+    dark,
+    text: dark ? "#d8e1f0" : "#475569",
+    grid: dark ? "rgba(148,163,184,0.18)" : "rgba(100,116,139,0.16)",
+    tooltipBg: dark ? "#151f38" : "#0f172a",
+    tooltipBorder: dark ? "#2a3859" : "#1e293b",
+    pointBorder: dark ? "#0f1629" : "#ffffff",
+    resolveColor: (raw: string) => (dark ? (DARK_PALETTE_MAP[raw.toLowerCase()] ?? raw) : raw),
   };
 }
 
@@ -56,7 +68,7 @@ export function LineChart({
   const data = {
     labels,
     datasets: series.map((s, i) => {
-      const color = s.color ?? PALETTE[i % PALETTE.length];
+      const color = t.resolveColor(s.color ?? PALETTE[i % PALETTE.length]);
       return {
         label: s.label,
         data: s.data,
@@ -76,7 +88,7 @@ export function LineChart({
         pointRadius: 3.5,
         pointHoverRadius: 5,
         pointBackgroundColor: color,
-        pointBorderColor: "#fff",
+        pointBorderColor: t.pointBorder,
         pointBorderWidth: 1.5,
       };
     }),
@@ -93,6 +105,10 @@ export function LineChart({
       },
       tooltip: {
         backgroundColor: t.tooltipBg,
+        borderColor: t.tooltipBorder,
+        borderWidth: 1,
+        titleColor: "#f1f5f9",
+        bodyColor: "#e2e8f0",
         padding: 10,
         cornerRadius: 8,
         titleFont: { size: 12 },
@@ -145,7 +161,7 @@ export function BarChart({
     datasets: series.map((s, i) => ({
       label: s.label,
       data: s.data,
-      backgroundColor: s.color ?? PALETTE[i % PALETTE.length],
+      backgroundColor: t.resolveColor(s.color ?? PALETTE[i % PALETTE.length]),
       borderRadius: 5,
       borderSkipped: false as const,
       barPercentage: 0.72,
@@ -163,7 +179,15 @@ export function BarChart({
         position: "bottom",
         labels: { color: t.text, boxWidth: 10, boxHeight: 10, usePointStyle: true, font: { size: 11 } },
       },
-      tooltip: { backgroundColor: t.tooltipBg, padding: 10, cornerRadius: 8 },
+      tooltip: {
+        backgroundColor: t.tooltipBg,
+        borderColor: t.tooltipBorder,
+        borderWidth: 1,
+        titleColor: "#f1f5f9",
+        bodyColor: "#e2e8f0",
+        padding: 10,
+        cornerRadius: 8,
+      },
     },
     scales: {
       x: {

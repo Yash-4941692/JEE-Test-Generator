@@ -266,7 +266,7 @@ export function Tabs<T extends string>({
             onClick={() => onChange(tab.id)}
             className={cn(
               "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-all",
-              active ? "shadow-sm" : "muted hover:opacity-80",
+              active ? "shadow-sm" : "muted hover:text-[var(--fg)]",
             )}
             style={
               active
