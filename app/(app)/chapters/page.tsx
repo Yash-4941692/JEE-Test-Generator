@@ -49,7 +49,7 @@ export default function ChaptersPage() {
             published PYQs can be selected.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {saving ? (
             <span className="flex items-center gap-1.5 text-xs muted"><Spinner size={12} /> Saving…</span>
           ) : (
@@ -57,6 +57,9 @@ export default function ChaptersPage() {
               <Icon name="check" size={13} /> Saved
             </span>
           )}
+          <Link href="/mock" className="btn btn-secondary btn-sm">
+            Generate mock <Icon name="timer" size={14} />
+          </Link>
           <Link href="/generate" className="btn btn-primary btn-sm">
             Generate paper <Icon name="arrowRight" size={14} />
           </Link>
