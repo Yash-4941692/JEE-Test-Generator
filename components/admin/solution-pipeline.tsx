@@ -112,8 +112,8 @@ export function SolutionPipeline() {
     }
   };
 
-  const tick = useCallback(async () => {
-    const result = await runSolutionWorker({ action: "run", batch: BATCH });
+  const tick = useCallback(async (textOnly = false) => {
+    const result = await runSolutionWorker({ action: "run", batch: BATCH, ...(textOnly ? { textOnly: true } : {}) });
     if (result.stats) setStats(result.stats);
     if (result.restart) setRestart(result.restart);
     const processed = result.processed ?? [];
@@ -127,14 +127,19 @@ export function SolutionPipeline() {
         } · ${result.stats?.pending ?? "?"} queued`,
       );
     }
-    return { took: processed.length, partial: Boolean(result.partial), restart: result.restart };
+    return {
+      took: processed.length,
+      partial: Boolean(result.partial),
+      restart: result.restart,
+      stats: result.stats,
+    };
   }, []);
 
   async function workOnce() {
     setBusy("run");
     setError(null);
     try {
-      await tick();
+      await tick(false);
       await refresh();
     } catch (e) {
       if (e instanceof PipelineBusyError && e.restart) setRestart(e.restart);
@@ -155,14 +160,30 @@ export function SolutionPipeline() {
     setBusy("drain");
     setError(null);
     let consecutiveReadyBusy = 0;
+    let consecutiveErrors = 0;
+    let textOnlyNext = false;
     try {
-      // Keep asking for the next batch until the queue is empty, the admin stops,
-      // or every configured provider needs a long wait (> 90s).
-      for (let round = 0; round < 200 && drainRef.current; round += 1) {
+      // Keep draining until the queue is genuinely empty or the admin stops it.
+      while (drainRef.current && mounted.current) {
         try {
-          const outcome = await tick();
+          const outcome = await tick(textOnlyNext);
           consecutiveReadyBusy = 0;
+          consecutiveErrors = 0;
+          setError(null);
+          if (outcome.restart?.visionReadyNow) {
+            textOnlyNext = false;
+          }
           if (outcome.took === 0 && !outcome.partial) {
+            if (textOnlyNext && Number(outcome.stats?.pending ?? 0) > 0) {
+              textOnlyNext = false;
+              if (outcome.restart?.visionReadyNow) continue;
+              const targetAt = outcome.restart?.visionRestartAt;
+              if (targetAt && targetAt > Date.now()) {
+                say(`only diagrams left · waiting until ${formatRestartClock(targetAt)}`);
+                await sleepWhileDraining(targetAt - Date.now() + 1000);
+                continue;
+              }
+            }
             say("queue empty");
             break;
           }
@@ -170,41 +191,52 @@ export function SolutionPipeline() {
             const r = outcome.restart;
             if (!r.readyNow && r.restartAt) {
               const waitMs = r.restartAt - Date.now();
-              if (waitMs > 0 && waitMs <= 90_000) {
+              if (waitMs > 0) {
                 say(`waiting ${formatCountdown(r.restartAt)} for ${r.providerLabel ?? "provider"}`);
-                await sleepWhileDraining(waitMs + 500);
+                await sleepWhileDraining(waitMs + 1000);
                 continue;
               }
-              say(`paused until ${formatRestartClock(r.restartAt)} (${r.providerLabel ?? "limits"})`);
-              break;
             }
           }
         } catch (e) {
           if (e instanceof PipelineBusyError && e.restart) {
             const r = e.restart;
             setRestart(r);
-            if (r.readyNow && consecutiveReadyBusy < 2) {
+            if (r.readyNow && !e.onlyDiagramsLeft && consecutiveReadyBusy < 5) {
               consecutiveReadyBusy += 1;
+              consecutiveErrors = 0;
+              textOnlyNext = true;
+              say(`switching to text-only queue via ${r.providerLabel ?? "ready provider"}`);
+              await sleepWhileDraining(Math.min(5000, consecutiveReadyBusy * 1500));
               continue;
             }
+            textOnlyNext = false;
             const targetAt = r.readyNow ? r.visionRestartAt : r.restartAt;
             const targetLabel = r.readyNow ? r.visionProviderLabel : r.providerLabel;
             if (targetAt) {
               const waitMs = targetAt - Date.now();
-              if (waitMs > 0 && waitMs <= 90_000) {
-                say(`waiting ${formatCountdown(targetAt)} for ${targetLabel ?? "provider"}`);
-                await sleepWhileDraining(waitMs + 500);
+              if (waitMs > 0) {
+                say(`waiting until ${formatRestartClock(targetAt)} (${targetLabel ?? "rate limit"})`);
+                setError(
+                  r.readyNow
+                    ? `Only diagram questions remain; waiting automatically until ${formatRestartClock(targetAt)}.`
+                    : `Providers are resting; will resume automatically at ${formatRestartClock(targetAt)} (${targetLabel ?? "rate limit"}).`,
+                );
+                await sleepWhileDraining(waitMs + 1000);
                 consecutiveReadyBusy = 0;
+                consecutiveErrors = 0;
+                setError(null);
                 continue;
               }
-              say(`paused until ${formatRestartClock(targetAt)} (${targetLabel ?? "limits"})`);
-              setError(
-                r.readyNow
-                  ? `Only diagram questions remain and vision providers rest until ${formatRestartClock(targetAt)}.`
-                  : `Providers are resting until ${formatRestartClock(targetAt)} (${targetLabel ?? "rate limit"}).`,
-              );
-              break;
             }
+          }
+          consecutiveErrors += 1;
+          if (consecutiveErrors <= 5 && drainRef.current && mounted.current) {
+            const backoffMs = consecutiveErrors * 5000;
+            const msg = e instanceof Error ? e.message : "transient error";
+            say(`retrying in ${Math.round(backoffMs / 1000)}s (${msg})`);
+            await sleepWhileDraining(backoffMs);
+            continue;
           }
           throw e;
         }
