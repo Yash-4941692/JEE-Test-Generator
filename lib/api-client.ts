@@ -626,10 +626,12 @@ export type SolutionJobRow = {
 
 export class PipelineBusyError extends Error {
   restart?: RestartSummary;
-  constructor(message: string, restart?: RestartSummary) {
+  onlyDiagramsLeft?: boolean;
+  constructor(message: string, restart?: RestartSummary, onlyDiagramsLeft?: boolean) {
     super(message);
     this.name = "PipelineBusyError";
     this.restart = restart;
+    this.onlyDiagramsLeft = onlyDiagramsLeft;
   }
 }
 
@@ -640,6 +642,7 @@ export type SolutionWorkerResult = {
   retried?: number;
   partial?: boolean;
   restart?: RestartSummary;
+  onlyDiagramsLeft?: boolean;
   error?: string;
 };
 
@@ -652,6 +655,7 @@ export type SolutionWorkerResult = {
 export async function runSolutionWorker(input: {
   action?: "run" | "stats" | "retry_failed" | "pause" | "resume";
   batch?: number;
+  textOnly?: boolean;
 }): Promise<SolutionWorkerResult> {
   const headers = await authHeader();
   const res = await fetch("/api/solutions/worker", {
@@ -661,7 +665,11 @@ export async function runSolutionWorker(input: {
   });
   const json = (await res.json().catch(() => ({}))) as Partial<SolutionWorkerResult> & { error?: string };
   if (!res.ok) {
-    throw new PipelineBusyError(json.error ?? `The solution pipeline could not run (${res.status}).`, json.restart);
+    throw new PipelineBusyError(
+      json.error ?? `The solution pipeline could not run (${res.status}).`,
+      json.restart,
+      json.onlyDiagramsLeft,
+    );
   }
   return {
     stats: (json.stats ?? null) as SolutionWorkerStats | null,
@@ -670,6 +678,7 @@ export async function runSolutionWorker(input: {
     retried: json.retried,
     partial: json.partial,
     restart: json.restart,
+    onlyDiagramsLeft: json.onlyDiagramsLeft,
   };
 }
 

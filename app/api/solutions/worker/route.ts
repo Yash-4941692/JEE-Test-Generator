@@ -27,10 +27,13 @@ const QUESTION_COLUMNS =
 
 /** Two writers at a time: fast enough, and gentle with the model's per-minute quota. */
 const CONCURRENCY = 2;
+/** Stop starting new slices before Vercel's 120s function limit so the worker never 504s. */
+const SOFT_DEADLINE_MS = 65_000;
 
 type Action = "run" | "stats" | "retry_failed" | "pause" | "resume";
 
 export async function POST(request: Request) {
+  const startedAt = Date.now();
   const token = process.env.SOLUTION_TOKEN_SECRET;
 
   const provided = (request.headers.get("x-worker-token") ?? "").trim();
@@ -45,7 +48,7 @@ export async function POST(request: Request) {
   }
   if (!allowed) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
-  let body: { action?: Action; batch?: number } = {};
+  let body: { action?: Action; batch?: number; textOnly?: boolean } = {};
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -54,6 +57,7 @@ export async function POST(request: Request) {
 
   const action: Action = body.action ?? "run";
   const batch = Math.min(Math.max(Number(body.batch) || 6, 1), 12);
+  const forceTextOnly = Boolean(body.textOnly);
 
   const client = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
@@ -67,6 +71,7 @@ export async function POST(request: Request) {
     return data as Record<string, unknown> | null;
   };
 
+  let onlyDiagramsLeft = false;
   try {
     if (action === "stats") {
       const [{ data: recent }, stats, health] = await Promise.all([
@@ -106,7 +111,11 @@ export async function POST(request: Request) {
       processed: { id: string; status: string; note?: string }[];
       claimedCount: number;
       abortedError: Error | null;
+      deadlineHit: boolean;
     }> => {
+      if (Date.now() - startedAt >= SOFT_DEADLINE_MS) {
+        return { processed: [], claimedCount: 0, abortedError: null, deadlineHit: true };
+      }
       const { data: claimed, error: claimError } = await client.rpc("claim_solution_jobs", {
         p_token: token,
         p_limit: limit,
@@ -115,7 +124,7 @@ export async function POST(request: Request) {
       if (claimError) throw new Error(claimError.message);
 
       const ids = ((claimed ?? []) as { question_id: string }[]).map((row) => row.question_id);
-      if (!ids.length) return { processed: [], claimedCount: 0, abortedError: null };
+      if (!ids.length) return { processed: [], claimedCount: 0, abortedError: null, deadlineHit: false };
 
       const { data: rows, error: readError } = await createAdminClient().from("questions").select(QUESTION_COLUMNS).in("id", ids);
       if (readError) throw new Error(readError.message);
@@ -124,6 +133,13 @@ export async function POST(request: Request) {
       const processed: { id: string; status: string; note?: string }[] = [];
 
       for (let index = 0; index < ids.length; index += CONCURRENCY) {
+        if (index > 0 && Date.now() - startedAt >= SOFT_DEADLINE_MS) {
+          const releaseIds = ids.slice(index);
+          if (releaseIds.length) {
+            await client.rpc("release_solution_jobs", { p_token: token, p_ids: releaseIds });
+          }
+          return { processed, claimedCount: ids.length, abortedError: null, deadlineHit: true };
+        }
         const slice = ids.slice(index, index + CONCURRENCY);
         let quotaAbortError: Error | null = null;
         const results = await Promise.all(
@@ -161,26 +177,28 @@ export async function POST(request: Request) {
           if (releaseIds.length) {
             await client.rpc("release_solution_jobs", { p_token: token, p_ids: releaseIds });
           }
-          return { processed, claimedCount: ids.length, abortedError: quotaAbortError };
+          return { processed, claimedCount: ids.length, abortedError: quotaAbortError, deadlineHit: false };
         }
         processed.push(...results);
       }
 
-      return { processed, claimedCount: ids.length, abortedError: null };
+      return { processed, claimedCount: ids.length, abortedError: null, deadlineHit: false };
     };
 
     const initialHealth = await getAiHealthSummary({ fresh: true }).catch(() => null);
-    const preferTextOnly = Boolean(initialHealth && !initialHealth.restart.visionReadyNow && initialHealth.restart.readyNow);
+    const preferTextOnly =
+      forceTextOnly || Boolean(initialHealth && !initialHealth.restart.visionReadyNow && initialHealth.restart.readyNow);
     let usedDiagrams = !preferTextOnly;
 
     let outcome = await runBatch(usedDiagrams, batch);
     let combinedProcessed = [...outcome.processed];
     let claimedCount = outcome.claimedCount;
     let abortedError = outcome.abortedError;
+    let deadlineHit = outcome.deadlineHit;
 
     // If a diagram batch hit vision limits, immediately continue with text-only
-    // questions in the same tick whenever a text-only provider (e.g. Groq / SambaNova) is ready.
-    if (abortedError && usedDiagrams) {
+    // questions in the same tick whenever a text-only provider (e.g. Groq / Cloudflare) is ready.
+    if (abortedError && usedDiagrams && Date.now() - startedAt < SOFT_DEADLINE_MS) {
       await flushHealthWrites();
       const afterHealth = await getAiHealthSummary({ fresh: true }).catch(() => null);
       if (afterHealth?.restart.readyNow) {
@@ -190,6 +208,7 @@ export async function POST(request: Request) {
         combinedProcessed = [...combinedProcessed, ...textOutcome.processed];
         claimedCount = textOutcome.claimedCount;
         abortedError = textOutcome.abortedError;
+        deadlineHit = deadlineHit || textOutcome.deadlineHit;
       }
     }
 
@@ -201,6 +220,7 @@ export async function POST(request: Request) {
     }
 
     if (claimedCount === 0 && !usedDiagrams && combinedProcessed.length === 0 && Number(stats?.pending ?? 0) > 0) {
+      onlyDiagramsLeft = true;
       throw new AiBusyError(
         "Every vision-capable AI provider is busy or rate-limited for the remaining diagram questions right now.",
       );
@@ -208,7 +228,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       processed: combinedProcessed,
-      ...(abortedError ? { partial: true } : {}),
+      ...(abortedError || deadlineHit ? { partial: true } : {}),
       stats,
       ...(health ? { restart: health.restart } : {}),
     });
@@ -219,6 +239,7 @@ export async function POST(request: Request) {
       {
         error: error instanceof Error ? error.message : "The solution pipeline could not run.",
         retryable: true,
+        ...(onlyDiagramsLeft ? { onlyDiagramsLeft: true } : {}),
         ...(health ? { restart: health.restart } : {}),
       },
       { status: 503 },
