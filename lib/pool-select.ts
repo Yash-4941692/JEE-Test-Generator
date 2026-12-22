@@ -114,12 +114,13 @@ const PAGE = 1000;
  */
 const readableCache = new Map<string, boolean>();
 
-function readable(row: Row): boolean {
-  const cached = readableCache.get(row.id);
+function readable(row: Pick<Row, "id" | "statement_latex">): boolean {
+  const key = `${row.id}\0${row.statement_latex ?? ""}`;
+  const cached = readableCache.get(key);
   if (cached !== undefined) return cached;
   const ok = assessStatement(row.statement_latex).length === 0;
   if (readableCache.size > 60_000) readableCache.clear();
-  readableCache.set(row.id, ok);
+  readableCache.set(key, ok);
   return ok;
 }
 
@@ -307,13 +308,11 @@ export { mockAvailabilityFromCounts };
  * Real papers.
  *
  * The catalogue and the mock both come from one read of every 2025–2026 row's
- * date, shift and slot. The bank is small enough (a few thousand rows) that a
- * warm instance can hold the dates for five minutes; the statements themselves
- * are dropped the moment they have been checked.
+ * date, shift and slot. Readability per `(id, statement_latex)` is memoised in
+ * `readableCache`, so reading the ~2,800 metadata rows fresh on each request is
+ * fast while immediately reflecting newly added, edited, or deleted questions
+ * (no 5-minute stale 74/75 count after adding the 75th question).
  */
-const REAL_PAPER_CACHE_MS = 5 * 60_000;
-let realPaperCache: { at: number; rows: PaperRow[] } | null = null;
-
 interface RealPaperSourceRow {
   id: string;
   year: number;
@@ -325,11 +324,7 @@ interface RealPaperSourceRow {
   statement_latex: string | null;
 }
 
-export async function loadRealPaperRows(useCache = true): Promise<PaperRow[]> {
-  if (useCache && realPaperCache && Date.now() - realPaperCache.at < REAL_PAPER_CACHE_MS) {
-    return realPaperCache.rows;
-  }
-
+export async function loadRealPaperRows(): Promise<PaperRow[]> {
   const supabase = client();
   const rows: PaperRow[] = [];
   for (let from = 0; ; from += PAGE) {
@@ -346,7 +341,7 @@ export async function loadRealPaperRows(useCache = true): Promise<PaperRow[]> {
       // statement does not render, and the counts shown to the student use the
       // same filter, so "22 of 75" means 22 usable questions.
       if (!row.id || !row.subject || !row.type) continue;
-      if (assessStatement(row.statement_latex).length > 0) continue;
+      if (!readable({ id: row.id, statement_latex: row.statement_latex })) continue;
       rows.push({
         id: row.id,
         year: Number(row.year),
@@ -360,13 +355,12 @@ export async function loadRealPaperRows(useCache = true): Promise<PaperRow[]> {
     if (page.length < PAGE) break;
   }
 
-  realPaperCache = { at: Date.now(), rows };
   return rows;
 }
 
 /** Which 2025–2026 papers exist, and how much of each the bank holds. */
-export async function realPaperCatalogue(useCache = true): Promise<PaperCatalogue> {
-  return summarisePapers(await loadRealPaperRows(useCache));
+export async function realPaperCatalogue(): Promise<PaperCatalogue> {
+  return summarisePapers(await loadRealPaperRows());
 }
 
 /**
