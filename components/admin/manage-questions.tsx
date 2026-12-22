@@ -11,6 +11,7 @@ import type { Difficulty, Question, Subject } from "@/lib/types";
 import { Icon } from "@/components/icons";
 import { ConfirmModal, Modal, Notice, SectionHeader, Spinner, SubjectDot } from "@/components/ui";
 import { QuestionForm, type QuestionFormSeed } from "./question-form";
+import { QuestionPreviewModal } from "./question-preview";
 
 const PAGE_SIZE = 20;
 
@@ -40,6 +41,7 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
 
   const [formOpen, setFormOpen] = useState(false);
   const [seed, setSeed] = useState<QuestionFormSeed | undefined>();
+  const [previewTarget, setPreviewTarget] = useState<Question | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Question | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -397,6 +399,13 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
                     <div className="flex justify-end gap-1">
                       <button
                         className="btn btn-ghost btn-sm p-1.5"
+                        onClick={() => setPreviewTarget(q)}
+                        title="Preview as student (Paper / Mock)"
+                      >
+                        <Icon name="eye" size={14} />
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-sm p-1.5"
                         onClick={() => {
                           setSeed(q);
                           setFormOpen(true);
@@ -429,6 +438,8 @@ export function ManageQuestions({ onChanged }: { onChanged: () => void }) {
           <button className="btn btn-secondary btn-sm" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => p + 1)}>Next</button>
         </div>
       </div>
+
+      <QuestionPreviewModal question={previewTarget} onClose={() => setPreviewTarget(null)} />
 
       <QuestionForm
         open={formOpen}
