@@ -334,7 +334,7 @@ export function SolutionPipeline() {
         </Notice>
       )}
 
-      {restart && (!restart.readyNow || !restart.visionReadyNow) && (
+      {restart && (
         <div
           className="rounded-xl border px-3.5 py-2.5 text-xs"
           style={{ borderColor: "var(--border)", backgroundColor: "var(--surface-2)" }}
@@ -352,14 +352,22 @@ export function SolutionPipeline() {
                     ? `Restart at ${formatRestartClock(restart.restartAt, now)} (in ${formatCountdown(restart.restartAt, now)})`
                     : "Cooldown finished — ready to restart now"
                   : "Action needed before restarting"
-                : restart.visionRestartAt && restart.visionRestartAt > now
-                  ? `Writing text questions via ${restart.providerLabel} · Diagram questions wait until ${formatRestartClock(restart.visionRestartAt, now)} (${formatCountdown(restart.visionRestartAt, now)})`
-                  : `Writing text questions via ${restart.providerLabel} · Vision ready to retry`}
+                : restart.visionReadyNow
+                  ? "Ready for all questions (text & diagrams)"
+                  : restart.visionRestartAt && restart.visionRestartAt > now
+                    ? `Writing text questions via ${restart.providerLabel} · Diagram questions wait until ${formatRestartClock(restart.visionRestartAt, now)} (${formatCountdown(restart.visionRestartAt, now)})`
+                    : `Writing text questions via ${restart.providerLabel} · Diagram providers ready to retry`}
             </span>
             {!restart.readyNow && restart.providerLabel ? (
               <span className="badge badge-warn">
                 {restart.providerLabel}
                 {restart.reason ? ` · ${restart.reason}` : ""}
+              </span>
+            ) : restart.readyNow && restart.visionReadyNow ? (
+              <span className="badge badge-success">
+                {restart.visionProviderLabel
+                  ? `vision: ${restart.visionProviderLabel}${restart.providerLabel && restart.providerLabel !== restart.visionProviderLabel ? ` · text: ${restart.providerLabel}` : ""}`
+                  : "text & diagrams active"}
               </span>
             ) : restart.readyNow && restart.visionProviderLabel ? (
               <span className="badge">

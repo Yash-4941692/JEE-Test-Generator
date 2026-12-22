@@ -30,9 +30,12 @@ import {
 } from "../lib/exam-paper";
 import { describeSchema, validateAgainstSchema } from "../lib/ai/schema";
 import {
+  __resetArenaModelCache,
   filterAndOrderArenaModels,
   filterAndOrderNvidiaModels,
   filterAndOrderOpenRouterFreeModels,
+  filterAndOrderPollinationsModels,
+  filterAndOrderRequestyFreeModels,
   isChineseOrRouterArenaModel,
 } from "../lib/ai/arena";
 import { providerConfigs } from "../lib/ai/config";
@@ -1932,7 +1935,8 @@ function realPaper(
       classifyFailure({ status: 402, message: "paid_credits_required: Add funds" }) === "auth",
   );
 
-  // OpenRouter live `:free` discovery & NVIDIA NIM discovery + new free providers
+  // OpenRouter live `:free` discovery & NVIDIA NIM / Requesty / Pollinations discovery + vision
+  __resetArenaModelCache();
   const orderedOr = filterAndOrderOpenRouterFreeModels(
     [
       { id: "openrouter/free" },
@@ -1942,8 +1946,9 @@ function realPaper(
       { id: "baidu/ernie-5.5-flash:free" },
       { id: "openai/gpt-5-paid" },
       { id: "nvidia/nemotron-3-ultra-550b-a55b:free" },
-      { id: "nvidia/nemotron-3.5-super-vl:free" },
-      { id: "google/gemma-4-31b-it:free" },
+      { id: "nvidia/nemotron-3.5-super-vl:free", architecture: { input_modalities: ["text", "image"] } },
+      { id: "google/gemma-4-31b-it:free", architecture: { input_modalities: ["text", "image"] } },
+      { id: "recursive/flint-v1.1:free", architecture: { input_modalities: ["text", "image"] } },
       { id: "liquid/lfm-3-1.7b:free" },
       { id: "nvidia/nemotron-3.5-content-safety:free" },
     ],
@@ -1952,8 +1957,37 @@ function realPaper(
   check(
     "filterAndOrderOpenRouterFreeModels keeps only non-Chinese :free chat models and honors preferred pins",
     orderedOr.join("|") ===
-      "google/gemma-4-31b-it:free|nvidia/nemotron-3-ultra-550b-a55b:free|nvidia/nemotron-3.5-super-vl:free|liquid/lfm-3-1.7b:free",
+      "google/gemma-4-31b-it:free|nvidia/nemotron-3-ultra-550b-a55b:free|nvidia/nemotron-3.5-super-vl:free|recursive/flint-v1.1:free|liquid/lfm-3-1.7b:free",
     orderedOr.join("|"),
+  );
+  check(
+    "Live OpenRouter catalog input_modalities automatically registers custom vision slugs",
+    supportsVision("openrouter", "recursive/flint-v1.1:free") &&
+      !supportsVision("openrouter", "liquid/lfm-3-1.7b:free"),
+  );
+
+  const orderedRequesty = filterAndOrderRequestyFreeModels([
+    { id: "anthropic/claude-opus-5-5", input_price: 5, output_price: 25 },
+    { id: "deepseek/deepseek-v4", input_price: 0, output_price: 0 },
+    { id: "google/gemma-4-31b-it", input_price: 0, output_price: 0, supports_vision: true },
+    { id: "nvidia/nemotron-3-ultra-550b-a55b", input_price: 0, output_price: 0, supports_vision: false },
+  ]);
+  check(
+    "filterAndOrderRequestyFreeModels keeps only $0 non-Chinese models",
+    orderedRequesty.join("|") === "nvidia/nemotron-3-ultra-550b-a55b|google/gemma-4-31b-it",
+    orderedRequesty.join("|"),
+  );
+
+  const orderedPollinations = filterAndOrderPollinationsModels([
+    { id: "deepseek", supported_endpoints: ["/v1/chat/completions"] },
+    { id: "gemini", supported_endpoints: ["/v1/chat/completions"], architecture: { input_modalities: ["text", "image"] } },
+    { id: "openai", supported_endpoints: ["/v1/chat/completions"], architecture: { input_modalities: ["text", "image"] } },
+    { id: "flux", supported_endpoints: ["/v1/images/generations"] },
+  ]);
+  check(
+    "filterAndOrderPollinationsModels drops Chinese and non-chat models",
+    orderedPollinations.join("|") === "gemini|openai",
+    orderedPollinations.join("|"),
   );
 
   const orderedNv = filterAndOrderNvidiaModels([
@@ -1975,18 +2009,30 @@ function realPaper(
     COHERE_API_KEY: "cohere-trial",
     REQUESTY_API_KEY: "requesty-free",
     OVHCLOUD_ENABLED: "1",
+    POLLINATIONS_API_KEY: "poll-free",
+    CLOUDFLARE_API_TOKEN: "cf-tok",
+    CLOUDFLARE_ACCOUNT_ID: "cf-acct",
   } as unknown as NodeJS.ProcessEnv);
   check(
-    "providerConfigs activates Cohere, Requesty, and opt-in anonymous OVHcloud",
+    "providerConfigs activates Cohere, Requesty, opt-in OVHcloud, Pollinations, and Cloudflare",
     expandedConfigs.map((c) => `${c.id}:${c.apiKey}`).join("|") ===
-      "cohere:cohere-trial|requesty:requesty-free|ovhcloud:anonymous",
+      "cohere:cohere-trial|requesty:requesty-free|ovhcloud:anonymous|pollinations:poll-free|cloudflare:cf-tok",
     expandedConfigs.map((c) => `${c.id}:${c.apiKey}`).join("|"),
+  );
+  check(
+    "Cloudflare includes free vision Gemma 4 26B alongside Llama 4 Scout and Mistral Small 3.1",
+    Boolean(expandedConfigs.find((c) => c.id === "cloudflare")?.models.includes("@cf/google/gemma-4-26b-a4b-it")),
   );
 
   check(
-    "Expanded vision detection handles Gemma 4, Nemotron Omni, Mistral Small 3.1, and Command A Vision",
-    supportsVision("openrouter", "google/gemma-4-31b-it:free") &&
+    "Expanded vision detection handles Gemini vs Gemma-4 on AI Studio, Cloudflare Gemma-4, and Requesty",
+    supportsVision("gemini", "gemini-3.8-flash") &&
+      supportsVision("gemini", "gemini-4-hydrogen") &&
+      !supportsVision("gemini", "gemma-4-31b-it") &&
+      supportsVision("cloudflare", "@cf/google/gemma-4-26b-a4b-it") &&
+      supportsVision("openrouter", "google/gemma-4-31b-it:free") &&
       supportsVision("openrouter", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free") &&
+      !supportsVision("requesty", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning") &&
       supportsVision("cloudflare", "@cf/mistralai/mistral-small-3.1-24b-instruct") &&
       supportsVision("cohere", "command-a-vision-07-2025") &&
       !supportsVision("cloudflare", "@cf/openai/gpt-oss-120b"),

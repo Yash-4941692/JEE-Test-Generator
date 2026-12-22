@@ -86,7 +86,19 @@ const SPECS: ProviderSpec[] = [
     label: "Google Gemini",
     kind: "gemini",
     baseUrl: "https://generativelanguage.googleapis.com",
-    models: ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"],
+    // Each active free-tier model carries its own RPM/RPD quota bucket. All
+    // Gemini Flash/Hydrogen models handle diagrams; Gemma 4 is text-only on
+    // Google AI Studio (14,400 RPD) and excluded from Gemini vision calls.
+    models: [
+      "gemini-3.8-flash",
+      "gemini-3.6-flash",
+      "gemini-4-hydrogen",
+      "gemini-flash-latest",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+      "gemma-4-31b-it",
+      "gemma-4-26b-a4b-it",
+    ],
     keyVars: ["GEMINI_API_KEY"],
   },
   {
@@ -178,14 +190,25 @@ const SPECS: ProviderSpec[] = [
     kind: "openai",
     baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
     // EU-hosted open models with zero data retention; works anonymously at 2 RPM
-    // with OVHCLOUD_ENABLED=1 or with OVHCLOUD_API_KEY.
+    // with OVHCLOUD_ENABLED=1 or with OVHCLOUD_API_KEY. Mistral-Small-3.2 was
+    // retired in Nov 2026, so the remaining non-Chinese endpoints are text-only.
     models: [
       "gpt-oss-120b",
-      "Mistral-Small-3.2-24B-Instruct-2506",
+      "Meta-Llama-3_3-70B-Instruct",
+      "nemotron3-nano-30b",
       "gpt-oss-20b",
-      "Olala-v1.0-mini-7A1B",
     ],
     allowAnonymous: true,
+  },
+  {
+    id: "pollinations",
+    label: "Pollinations AI",
+    kind: "openai",
+    baseUrl: "https://gen.pollinations.ai/v1",
+    // OpenAI-compatible gateway with free Quest-earned balance (no card),
+    // routing vision & chat models; Chinese vendors filtered out in arena.ts.
+    models: ["gemini", "openai", "mistral"],
+    keyVars: ["POLLINATIONS_KEY"],
   },
   {
     id: "github",
@@ -231,11 +254,12 @@ const SPECS: ProviderSpec[] = [
     baseUrl: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
     // 10,000 Neurons a day on the free plan, resetting at 00:00 UTC, no card.
     // The account id is part of the URL, so both variables are needed.
-    // Prefer the 70B model on text-only questions (far stronger math and
-    // complete conclusions); vision calls automatically pick Llama 4 Scout / 3.2 Vision.
+    // Prefer the 70B/120B models on text-only questions; vision calls
+    // automatically pick Gemma 4 26B, Llama 4 Scout, Mistral Small 3.1, or Llama 3.2 Vision.
     models: [
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       "@cf/openai/gpt-oss-120b",
+      "@cf/google/gemma-4-26b-a4b-it",
       "@cf/meta/llama-4-scout-17b-16e-instruct",
       "@cf/mistralai/mistral-small-3.1-24b-instruct",
       "@cf/meta/llama-3.2-11b-vision-instruct",

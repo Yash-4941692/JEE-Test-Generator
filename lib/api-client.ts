@@ -334,6 +334,7 @@ export interface AiProviderStatus {
   id: string;
   label: string;
   configured: boolean;
+  supportsVision?: boolean;
   cooling: boolean;
   cooldownSeconds: number;
   coolingUntil?: number | null;

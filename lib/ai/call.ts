@@ -102,19 +102,44 @@ export async function callGemini(
     if (inline) parts.push({ inlineData: inline });
   }
   return withTimeout(async () => {
-    const response = await ai.models.generateContent({
-      model,
-      contents: [{ role: "user", parts }],
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        responseMimeType: "application/json",
-        responseSchema: args.schema as never,
-        temperature: args.temperature,
-        topP: args.topP,
-        maxOutputTokens: args.maxOutputTokens,
-      },
-    });
-    return response.text ?? "";
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [{ role: "user", parts }],
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION,
+          responseMimeType: "application/json",
+          responseSchema: args.schema as never,
+          temperature: args.temperature,
+          topP: args.topP,
+          maxOutputTokens: args.maxOutputTokens,
+        },
+      });
+      return response.text ?? "";
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      // Gemma models on Google AI Studio occasionally reject systemInstruction
+      // or structured responseSchema; retry plainly with instruction inline.
+      if (/^gemma-/i.test(model) && /\b400\b|INVALID_ARGUMENT|systemInstruction|responseSchema|responseMimeType|JSON mode/i.test(msg)) {
+        const plainParts: typeof parts = [
+          {
+            text: `${SYSTEM_INSTRUCTION}\n\nJSON contract:\n${describeSchema(args.schema)}\n\n${args.prompt}`,
+          },
+          ...parts.slice(1),
+        ];
+        const retry = await ai.models.generateContent({
+          model,
+          contents: [{ role: "user", parts: plainParts }],
+          config: {
+            temperature: args.temperature,
+            topP: args.topP,
+            maxOutputTokens: args.maxOutputTokens,
+          },
+        });
+        return retry.text ?? "";
+      }
+      throw error;
+    }
   });
 }
 

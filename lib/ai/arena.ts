@@ -15,6 +15,10 @@ export interface ArenaModelEntry {
   owned_by?: string;
   provider?: string;
   name?: string;
+  input_price?: number | string | null;
+  output_price?: number | string | null;
+  supports_vision?: boolean;
+  supported_endpoints?: string[];
   architecture?: {
     modality?: string;
     input_modalities?: string[];
@@ -157,6 +161,35 @@ export function filterAndOrderArenaModels(
   return dedupeKeepOrder([...cleanPreferred, ...uniqueDiscovered]);
 }
 
+const discoveredVisionByProvider = new Map<string, Set<string>>();
+
+function entrySupportsVision(entry: ArenaModelEntry): boolean | null {
+  if (typeof entry.supports_vision === "boolean") return entry.supports_vision;
+  const inputs = entry.architecture?.input_modalities;
+  if (Array.isArray(inputs) && inputs.length > 0) {
+    return inputs.some((m) => String(m).toLowerCase() === "image");
+  }
+  const modality = entry.architecture?.modality;
+  if (typeof modality === "string" && modality.includes("->")) {
+    return /\bimage\b/i.test(modality.split("->")[0] ?? "");
+  }
+  return null;
+}
+
+function recordVisionCapabilities(providerId: string, entries: ArenaModelEntry[]): void {
+  const visionSet = new Set<string>();
+  for (const entry of entries) {
+    if (!entry || typeof entry.id !== "string") continue;
+    if (entrySupportsVision(entry) === true) visionSet.add(entry.id.trim());
+  }
+  if (visionSet.size > 0) discoveredVisionByProvider.set(providerId, visionSet);
+}
+
+/** True when live `/models` metadata for `providerId` confirmed image input for `model`. */
+export function hasDiscoveredVisionSupport(providerId: string, model: string): boolean {
+  return discoveredVisionByProvider.get(providerId)?.has(model) ?? false;
+}
+
 export function filterAndOrderOpenRouterFreeModels(
   rawModels: ArenaModelEntry[],
   preferred: string[] = [],
@@ -165,15 +198,17 @@ export function filterAndOrderOpenRouterFreeModels(
     .map((m) => m.trim())
     .filter((m) => Boolean(m) && m.endsWith(":free") && !isChineseOrRouterArenaModel(m));
 
-  const discovered = rawModels
+  const validEntries = rawModels
     .filter((entry) => entry && typeof entry.id === "string" && entry.id.trim().endsWith(":free"))
     .filter((entry) => !isChineseOrRouterArenaModel(entry.id, entry))
     .filter((entry) => !NON_CHAT_PATTERN.test(entry.id))
     .filter((entry) => {
       const outs = entry.architecture?.output_modalities;
       return !Array.isArray(outs) || outs.length === 0 || outs.includes("text");
-    })
-    .map((entry) => entry.id.trim());
+    });
+
+  recordVisionCapabilities("openrouter", validEntries);
+  const discovered = validEntries.map((entry) => entry.id.trim());
 
   const uniqueDiscovered = [...new Set(discovered)].sort((a, b) => {
     const tierDiff = rankFreeOpenModel(a) - rankFreeOpenModel(b);
@@ -200,6 +235,64 @@ export function filterAndOrderNvidiaModels(
 
   const uniqueDiscovered = [...new Set(discovered)].sort((a, b) => {
     const tierDiff = rankFreeOpenModel(a) - rankFreeOpenModel(b);
+    if (tierDiff !== 0) return tierDiff;
+    return b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" });
+  });
+
+  return dedupeKeepOrder([...cleanPreferred, ...uniqueDiscovered]);
+}
+
+export function filterAndOrderRequestyFreeModels(
+  rawModels: ArenaModelEntry[],
+  preferred: string[] = [],
+): string[] {
+  const cleanPreferred = preferred
+    .map((m) => m.trim())
+    .filter((m) => Boolean(m) && !isChineseOrRouterArenaModel(m));
+
+  const validEntries = rawModels
+    .filter((entry) => entry && typeof entry.id === "string" && entry.id.trim().length > 0)
+    .filter((entry) => {
+      if (entry.input_price == null && entry.output_price == null) return true;
+      return Number(entry.input_price) === 0 && Number(entry.output_price) === 0;
+    })
+    .filter((entry) => !isChineseOrRouterArenaModel(entry.id, entry))
+    .filter((entry) => !NON_CHAT_PATTERN.test(entry.id));
+
+  recordVisionCapabilities("requesty", validEntries);
+  const discovered = validEntries.map((entry) => entry.id.trim());
+
+  const uniqueDiscovered = [...new Set(discovered)].sort((a, b) => {
+    const tierDiff = rankFreeOpenModel(a) - rankFreeOpenModel(b);
+    if (tierDiff !== 0) return tierDiff;
+    return b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" });
+  });
+
+  return dedupeKeepOrder([...cleanPreferred, ...uniqueDiscovered]);
+}
+
+export function filterAndOrderPollinationsModels(
+  rawModels: ArenaModelEntry[],
+  preferred: string[] = [],
+): string[] {
+  const cleanPreferred = preferred
+    .map((m) => m.trim())
+    .filter((m) => Boolean(m) && !isChineseOrRouterArenaModel(m));
+
+  const validEntries = rawModels
+    .filter((entry) => entry && typeof entry.id === "string" && entry.id.trim().length > 0)
+    .filter((entry) => !isChineseOrRouterArenaModel(entry.id, entry))
+    .filter((entry) => !NON_CHAT_PATTERN.test(entry.id))
+    .filter((entry) => {
+      const eps = entry.supported_endpoints;
+      return !Array.isArray(eps) || eps.length === 0 || eps.includes("/v1/chat/completions");
+    });
+
+  recordVisionCapabilities("pollinations", validEntries);
+  const discovered = validEntries.map((entry) => entry.id.trim());
+
+  const uniqueDiscovered = [...new Set(discovered)].sort((a, b) => {
+    const tierDiff = rankArenaModel(a) - rankArenaModel(b);
     if (tierDiff !== 0) return tierDiff;
     return b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" });
   });
@@ -236,6 +329,7 @@ export const getCachedDiscoveredModels = getCachedArenaModels;
 
 export function __resetArenaModelCache(): void {
   modelCache.clear();
+  discoveredVisionByProvider.clear();
 }
 
 function readPreferredModels(id: string, env: NodeJS.ProcessEnv = process.env): string[] {
@@ -342,6 +436,51 @@ export async function discoverNvidiaModels(
   return filterAndOrderNvidiaModels(config.models.map((id) => ({ id })), preferred);
 }
 
+export async function discoverRequestyFreeModels(
+  config: ProviderConfig,
+  options?: { force?: boolean; env?: NodeJS.ProcessEnv },
+): Promise<string[]> {
+  const preferred = readPreferredModels("requesty", options?.env);
+  if (!options?.force) {
+    const cached = getCachedDiscoveredModels(config);
+    if (cached) return filterAndOrderRequestyFreeModels(cached.map((id) => ({ id })), preferred);
+  }
+
+  // Requesty's /models endpoint is public and reports $0 input/output pricing.
+  const rawList = await fetchCatalogEntries(config, false);
+  if (rawList) {
+    const ordered = filterAndOrderRequestyFreeModels(rawList, preferred);
+    if (ordered.length) {
+      modelCache.set(cacheKey(config), { at: Date.now(), models: ordered });
+      return ordered;
+    }
+  }
+
+  return filterAndOrderRequestyFreeModels(config.models.map((id) => ({ id })), preferred);
+}
+
+export async function discoverPollinationsModels(
+  config: ProviderConfig,
+  options?: { force?: boolean; env?: NodeJS.ProcessEnv },
+): Promise<string[]> {
+  const preferred = readPreferredModels("pollinations", options?.env);
+  if (!options?.force) {
+    const cached = getCachedDiscoveredModels(config);
+    if (cached) return filterAndOrderPollinationsModels(cached.map((id) => ({ id })), preferred);
+  }
+
+  const rawList = await fetchCatalogEntries(config, true);
+  if (rawList) {
+    const ordered = filterAndOrderPollinationsModels(rawList, preferred);
+    if (ordered.length) {
+      modelCache.set(cacheKey(config), { at: Date.now(), models: ordered });
+      return ordered;
+    }
+  }
+
+  return filterAndOrderPollinationsModels(config.models.map((id) => ({ id })), preferred);
+}
+
 export async function discoverProviderModels(
   config: ProviderConfig,
   options?: { force?: boolean; env?: NodeJS.ProcessEnv },
@@ -349,5 +488,7 @@ export async function discoverProviderModels(
   if (config.id === "arena") return discoverArenaModels(config, options);
   if (config.id === "openrouter") return discoverOpenRouterFreeModels(config, options);
   if (config.id === "nvidia") return discoverNvidiaModels(config, options);
+  if (config.id === "requesty") return discoverRequestyFreeModels(config, options);
+  if (config.id === "pollinations") return discoverPollinationsModels(config, options);
   return undefined;
 }
