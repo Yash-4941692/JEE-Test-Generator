@@ -1,4 +1,8 @@
-import { discoverProviderModels, getCachedDiscoveredModels } from "./arena";
+import {
+  discoverProviderModels,
+  getCachedDiscoveredModels,
+  hasDiscoveredVisionSupport,
+} from "./arena";
 import { providerConfigs, type ProviderConfig } from "./config";
 import { flushHealthWrites, loadSharedHealth, rememberHealth, type SharedHealth } from "./health";
 import { ProviderError, callGemini, callOpenAiCompatible, type CallArgs } from "./call";
@@ -51,8 +55,15 @@ export interface GenerateArgs<T = unknown> {
 }
 
 export function supportsVision(providerId: string, model: string): boolean {
-  if (providerId === "gemini") return true;
+  if (hasDiscoveredVisionSupport(providerId, model)) return true;
+  if (providerId === "gemini") {
+    // Google AI Studio rejects image inputs on Gemma 4 (`400 INVALID_ARGUMENT`),
+    // while Gemini 3.x / 4.x models natively support images, PDFs, and diagrams.
+    return !/^gemma-/i.test(model);
+  }
   if (/\bgpt-oss\b/i.test(model)) return false;
+  if (providerId === "requesty" && /nemotron-3-nano-omni/i.test(model)) return false;
+  if (providerId === "pollinations" && /^(?:openai|gemini|mistral)$/i.test(model.trim())) return true;
   return /(-vl\b|vision|pixtral|gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-6|\bo1\b|\bo3\b|\bo4\b|chatgpt-|claude-|gemini|gemma-3|gemma-4|grok-2-vision|grok-3|grok-4|llama-4|scout|maverick|mistral-(?:large|medium)|mistral-small-3\.[12]|command-a-vision|nemotron.*omni|qwen.*vl|internvl|llava)/i.test(
     model,
   );

@@ -132,8 +132,15 @@ export function AiProvidersCard() {
                   {formatCountdown(status.restart.visionRestartAt, now)})
                 </span>
               </>
+            ) : !status.restart.visionReadyNow ? (
+              <>
+                <span className="badge badge-success">
+                  {status.restart.providerLabel ? `${status.restart.providerLabel} active (text)` : "text active"}
+                </span>
+                <span className="badge badge-warn">{status.restart.visionReason ?? "diagrams waiting"}</span>
+              </>
             ) : (
-              <span className="badge badge-success">ready now</span>
+              <span className="badge badge-success">ready for all (text &amp; diagrams)</span>
             )
           ) : null}
         </p>
@@ -164,6 +171,7 @@ export function AiProvidersCard() {
             <li key={provider.id} className="flex flex-wrap items-center gap-2 text-[11px]">
               <span className="badge" style={{ minWidth: 18, justifyContent: "center" }}>{index + 1}</span>
               <strong>{provider.label}</strong>
+              {provider.supportsVision ? <span className="badge">vision</span> : null}
               <span className="muted">{provider.model}</span>
               <span className="flex items-center gap-1" style={{ color: tone }}>
                 <span

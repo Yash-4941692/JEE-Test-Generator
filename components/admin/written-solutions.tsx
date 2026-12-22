@@ -50,6 +50,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   cohere: "Cohere",
   requesty: "Requesty",
   ovhcloud: "OVHcloud AI",
+  pollinations: "Pollinations AI",
   sambanova: "SambaNova",
   cloudflare: "Cloudflare Workers AI",
   manual: "Edited by hand",
