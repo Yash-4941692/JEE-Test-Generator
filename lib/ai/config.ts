@@ -50,6 +50,26 @@ interface ProviderSpec {
 
 const SPECS: ProviderSpec[] = [
   {
+    id: "arena",
+    label: "Arena API",
+    kind: "openai",
+    baseUrl: "https://api.arena.ai/v1",
+    // Live non-Chinese models are discovered automatically from GET /v1/models
+    // (`lib/ai/arena.ts`), filtering out Chinese vendors and `arena-auto`.
+    // This list is the fallback when /v1/models cannot be reached yet.
+    models: [
+      "claude-opus-5-5",
+      "claude-fable-5-2",
+      "claude-fable-5-1",
+      "gpt-6.3-astra",
+      "gpt-6.2-astra",
+      "gpt-6.2-sol",
+      "gemini-4-neon",
+      "gemini-4-hydrogen",
+      "gemini-4-carbon",
+    ],
+  },
+  {
     id: "groq",
     label: "Groq",
     kind: "openai",

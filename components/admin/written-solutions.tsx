@@ -37,6 +37,7 @@ const PAGE = 20;
 
 /** Friendly names for the provider ids that appear in the database. */
 const PROVIDER_LABEL: Record<string, string> = {
+  arena: "Arena API",
   gemini: "Google Gemini",
   groq: "Groq",
   openrouter: "OpenRouter",
