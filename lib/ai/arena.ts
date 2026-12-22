@@ -1,16 +1,13 @@
 import type { ProviderConfig } from "./config";
 
 /**
- * Model discovery & filtering for the Arena API (`https://api.arena.ai/v1`).
+ * Model discovery & non-Chinese filtering for multi-model AI gateways
+ * (`arena`, `openrouter`, `nvidia`).
  *
- * `GET /v1/models` returns every model enabled on the workspace's API key.
- * Because the owner wants **all non-Chinese models**, we:
- *   1. Fetch the live model list from `/v1/models` (cached per lambda for 10m).
- *   2. Exclude `arena-auto` / router aliases (which route opaquely and can pick
- *      Chinese models) and every known Chinese vendor / model family.
- *   3. Rank the remaining models so strong reasoning/STEM models (Claude, GPT,
- *      Gemini, Grok, Llama, Mistral, Nemotron…) are tried first while keeping
- *      every non-Chinese model in the fallback chain.
+ * Every dynamic catalog fetches `GET ${baseUrl}/models` (cached per lambda)
+ * and strips out opaque routers plus every known Chinese vendor/model family
+ * (`DeepSeek`, `Qwen`, `Kimi/Moonshot`, `GLM/Zhipu/Z.ai`, `MiniMax`,
+ * `Doubao/Seed/ByteDance`, `Ernie/Baidu`, `Yi/01.AI`, `StepFun`, `Hunyuan`, etc.).
  */
 
 export interface ArenaModelEntry {
@@ -18,9 +15,17 @@ export interface ArenaModelEntry {
   owned_by?: string;
   provider?: string;
   name?: string;
+  architecture?: {
+    modality?: string;
+    input_modalities?: string[];
+    output_modalities?: string[];
+  };
 }
 
-const ROUTER_PATTERN = /^(?:arena-auto|arena-router|auto)$|(?:\b|-|_)router(?:\b|-|_|$)/i;
+const ROUTER_PATTERN = /^(?:arena-auto|arena-router|openrouter\/free|auto)$|(?:\b|-|_|\/)router(?:\b|-|_|$)/i;
+
+const NON_CHAT_PATTERN =
+  /(?:toolcall|moderation|content-safety|guard\b|shield|embed|rerank|nvclip|\bparse\b|translate|\briva\b|\btts\b|\basr\b|whisper|lyria|flux\b|sdxl|diffusion|image-gen|audio-only|cosmos|paligemma|deplot|corrdiff|fourcast|protein|molmim|bionemo|trellis)/i;
 
 const CHINESE_VENDOR_OR_MODEL_PATTERN = new RegExp(
   [
@@ -120,6 +125,16 @@ export function rankArenaModel(id: string): number {
   return 4;
 }
 
+/** Lower number = higher priority for non-Chinese free/open catalogs (OpenRouter / NVIDIA). */
+export function rankFreeOpenModel(id: string): number {
+  const s = id.toLowerCase();
+  if (/nemotron-3-ultra|mistral-large-4|llama-3\.3-nemotron-super/.test(s)) return 0;
+  if (/nemotron-3\.5-super|gemma-4-31b|llama-4|llama-3\.3-70b|llama-3\.2-90b/.test(s)) return 1;
+  if (/gemma-4-26b|nemotron-3\.5-lightning|nemotron-3-super|nemotron-3-nano|mistral/.test(s)) return 2;
+  if (/muse-ember|flint|laguna|gemma-3|phi-4|gpt-oss/.test(s)) return 3;
+  return 4;
+}
+
 export function filterAndOrderArenaModels(
   rawModels: ArenaModelEntry[],
   preferred: string[] = [],
@@ -139,9 +154,63 @@ export function filterAndOrderArenaModels(
     return b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" });
   });
 
+  return dedupeKeepOrder([...cleanPreferred, ...uniqueDiscovered]);
+}
+
+export function filterAndOrderOpenRouterFreeModels(
+  rawModels: ArenaModelEntry[],
+  preferred: string[] = [],
+): string[] {
+  const cleanPreferred = preferred
+    .map((m) => m.trim())
+    .filter((m) => Boolean(m) && m.endsWith(":free") && !isChineseOrRouterArenaModel(m));
+
+  const discovered = rawModels
+    .filter((entry) => entry && typeof entry.id === "string" && entry.id.trim().endsWith(":free"))
+    .filter((entry) => !isChineseOrRouterArenaModel(entry.id, entry))
+    .filter((entry) => !NON_CHAT_PATTERN.test(entry.id))
+    .filter((entry) => {
+      const outs = entry.architecture?.output_modalities;
+      return !Array.isArray(outs) || outs.length === 0 || outs.includes("text");
+    })
+    .map((entry) => entry.id.trim());
+
+  const uniqueDiscovered = [...new Set(discovered)].sort((a, b) => {
+    const tierDiff = rankFreeOpenModel(a) - rankFreeOpenModel(b);
+    if (tierDiff !== 0) return tierDiff;
+    return b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" });
+  });
+
+  return dedupeKeepOrder([...cleanPreferred, ...uniqueDiscovered]);
+}
+
+export function filterAndOrderNvidiaModels(
+  rawModels: ArenaModelEntry[],
+  preferred: string[] = [],
+): string[] {
+  const cleanPreferred = preferred
+    .map((m) => m.trim())
+    .filter((m) => Boolean(m) && !isChineseOrRouterArenaModel(m));
+
+  const discovered = rawModels
+    .filter((entry) => entry && typeof entry.id === "string" && entry.id.trim().length > 0)
+    .filter((entry) => !isChineseOrRouterArenaModel(entry.id, entry))
+    .filter((entry) => !NON_CHAT_PATTERN.test(entry.id))
+    .map((entry) => entry.id.trim());
+
+  const uniqueDiscovered = [...new Set(discovered)].sort((a, b) => {
+    const tierDiff = rankFreeOpenModel(a) - rankFreeOpenModel(b);
+    if (tierDiff !== 0) return tierDiff;
+    return b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" });
+  });
+
+  return dedupeKeepOrder([...cleanPreferred, ...uniqueDiscovered]);
+}
+
+function dedupeKeepOrder(items: string[]): string[] {
   const merged: string[] = [];
   const seen = new Set<string>();
-  for (const id of [...cleanPreferred, ...uniqueDiscovered]) {
+  for (const id of items) {
     if (seen.has(id)) continue;
     seen.add(id);
     merged.push(id);
@@ -153,7 +222,7 @@ const DISCOVERY_TTL_MS = 10 * 60 * 1000;
 const modelCache = new Map<string, { at: number; models: string[] }>();
 
 function cacheKey(config: ProviderConfig): string {
-  return `${config.baseUrl}|${config.apiKey.slice(0, 12)}|${config.apiKey.length}`;
+  return `${config.id}|${config.baseUrl}|${config.apiKey.slice(0, 12)}|${config.apiKey.length}`;
 }
 
 export function getCachedArenaModels(config: ProviderConfig, now = Date.now()): string[] | null {
@@ -163,12 +232,14 @@ export function getCachedArenaModels(config: ProviderConfig, now = Date.now()): 
   return cached.models;
 }
 
+export const getCachedDiscoveredModels = getCachedArenaModels;
+
 export function __resetArenaModelCache(): void {
   modelCache.clear();
 }
 
-function readPreferredArenaModels(env: NodeJS.ProcessEnv = process.env): string[] {
-  const raw = (env.ARENA_MODEL ?? "").trim();
+function readPreferredModels(id: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = (env[`${id.toUpperCase()}_MODEL`] ?? "").trim();
   if (!raw) return [];
   return raw
     .split(",")
@@ -176,54 +247,107 @@ function readPreferredArenaModels(env: NodeJS.ProcessEnv = process.env): string[
     .filter(Boolean);
 }
 
-/**
- * Fetches `GET ${baseUrl}/models` from Arena API, removes all Chinese models
- * and opaque routers, and returns the ordered non-Chinese model IDs.
- * Falls back to `config.models` if discovery fails or returns empty.
- */
+async function fetchCatalogEntries(config: ProviderConfig, sendAuth = true): Promise<ArenaModelEntry[] | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const headers: Record<string, string> = { ...(config.headers ?? {}) };
+    if (sendAuth && config.apiKey && config.apiKey !== "anonymous") {
+      headers.Authorization = `Bearer ${config.apiKey}`;
+    }
+    const response = await fetch(`${config.baseUrl}/models`, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const json = (await response.json().catch(() => null)) as {
+      data?: ArenaModelEntry[];
+      models?: ArenaModelEntry[];
+    } | null;
+    if (Array.isArray(json?.data)) return json.data;
+    if (Array.isArray(json?.models)) return json.models;
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function discoverArenaModels(
   config: ProviderConfig,
   options?: { force?: boolean; env?: NodeJS.ProcessEnv },
 ): Promise<string[]> {
-  const preferred = readPreferredArenaModels(options?.env);
+  const preferred = readPreferredModels("arena", options?.env);
   if (!options?.force) {
     const cached = getCachedArenaModels(config);
     if (cached) return filterAndOrderArenaModels(cached.map((id) => ({ id })), preferred);
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8_000);
-  try {
-    const response = await fetch(`${config.baseUrl}/models`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`,
-        ...(config.headers ?? {}),
-      },
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      return filterAndOrderArenaModels(config.models.map((id) => ({ id })), preferred);
-    }
-    const json = (await response.json().catch(() => null)) as {
-      data?: ArenaModelEntry[];
-      models?: ArenaModelEntry[];
-    } | null;
-    const rawList = Array.isArray(json?.data)
-      ? json.data
-      : Array.isArray(json?.models)
-        ? json.models
-        : [];
+  const rawList = await fetchCatalogEntries(config, true);
+  if (rawList) {
     const ordered = filterAndOrderArenaModels(rawList, preferred);
     if (ordered.length) {
       modelCache.set(cacheKey(config), { at: Date.now(), models: ordered });
       return ordered;
     }
-  } catch {
-    /* network/timeout errors fall back cleanly to built-in non-Chinese list */
-  } finally {
-    clearTimeout(timer);
   }
 
   return filterAndOrderArenaModels(config.models.map((id) => ({ id })), preferred);
+}
+
+export async function discoverOpenRouterFreeModels(
+  config: ProviderConfig,
+  options?: { force?: boolean; env?: NodeJS.ProcessEnv },
+): Promise<string[]> {
+  const preferred = readPreferredModels("openrouter", options?.env);
+  if (!options?.force) {
+    const cached = getCachedDiscoveredModels(config);
+    if (cached) return filterAndOrderOpenRouterFreeModels(cached.map((id) => ({ id })), preferred);
+  }
+
+  // OpenRouter's /models endpoint is public and includes pricing/modalities.
+  const rawList = await fetchCatalogEntries(config, false);
+  if (rawList) {
+    const ordered = filterAndOrderOpenRouterFreeModels(rawList, preferred);
+    if (ordered.length) {
+      modelCache.set(cacheKey(config), { at: Date.now(), models: ordered });
+      return ordered;
+    }
+  }
+
+  return filterAndOrderOpenRouterFreeModels(config.models.map((id) => ({ id })), preferred);
+}
+
+export async function discoverNvidiaModels(
+  config: ProviderConfig,
+  options?: { force?: boolean; env?: NodeJS.ProcessEnv },
+): Promise<string[]> {
+  const preferred = readPreferredModels("nvidia", options?.env);
+  if (!options?.force) {
+    const cached = getCachedDiscoveredModels(config);
+    if (cached) return filterAndOrderNvidiaModels(cached.map((id) => ({ id })), preferred);
+  }
+
+  const rawList = await fetchCatalogEntries(config, true);
+  if (rawList) {
+    const ordered = filterAndOrderNvidiaModels(rawList, preferred);
+    if (ordered.length) {
+      modelCache.set(cacheKey(config), { at: Date.now(), models: ordered });
+      return ordered;
+    }
+  }
+
+  return filterAndOrderNvidiaModels(config.models.map((id) => ({ id })), preferred);
+}
+
+export async function discoverProviderModels(
+  config: ProviderConfig,
+  options?: { force?: boolean; env?: NodeJS.ProcessEnv },
+): Promise<string[] | undefined> {
+  if (config.id === "arena") return discoverArenaModels(config, options);
+  if (config.id === "openrouter") return discoverOpenRouterFreeModels(config, options);
+  if (config.id === "nvidia") return discoverNvidiaModels(config, options);
+  return undefined;
 }

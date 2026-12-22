@@ -29,7 +29,12 @@ import {
   type PaperRow,
 } from "../lib/exam-paper";
 import { describeSchema, validateAgainstSchema } from "../lib/ai/schema";
-import { filterAndOrderArenaModels, isChineseOrRouterArenaModel } from "../lib/ai/arena";
+import {
+  filterAndOrderArenaModels,
+  filterAndOrderNvidiaModels,
+  filterAndOrderOpenRouterFreeModels,
+  isChineseOrRouterArenaModel,
+} from "../lib/ai/arena";
 import { providerConfigs } from "../lib/ai/config";
 import { classifyFailure, isDailyQuota, orderProviders } from "../lib/ai/index";
 import {
@@ -1925,6 +1930,66 @@ function realPaper(
     classifyFailure({ status: 403, message: "organization_model_restricted: Model disabled for workspace" }) === "model" &&
       classifyFailure({ status: 422, message: "model_not_allowed: Not allowed for key" }) === "model" &&
       classifyFailure({ status: 402, message: "paid_credits_required: Add funds" }) === "auth",
+  );
+
+  // OpenRouter live `:free` discovery & NVIDIA NIM discovery + new free providers
+  const orderedOr = filterAndOrderOpenRouterFreeModels(
+    [
+      { id: "openrouter/free" },
+      { id: "deepseek/deepseek-v4:free" },
+      { id: "qwen/qwen3.8-30b:free" },
+      { id: "z-ai/glm-5.3:free" },
+      { id: "baidu/ernie-5.5-flash:free" },
+      { id: "openai/gpt-5-paid" },
+      { id: "nvidia/nemotron-3-ultra-550b-a55b:free" },
+      { id: "nvidia/nemotron-3.5-super-vl:free" },
+      { id: "google/gemma-4-31b-it:free" },
+      { id: "liquid/lfm-3-1.7b:free" },
+      { id: "nvidia/nemotron-3.5-content-safety:free" },
+    ],
+    ["google/gemma-4-31b-it:free"],
+  );
+  check(
+    "filterAndOrderOpenRouterFreeModels keeps only non-Chinese :free chat models and honors preferred pins",
+    orderedOr.join("|") ===
+      "google/gemma-4-31b-it:free|nvidia/nemotron-3-ultra-550b-a55b:free|nvidia/nemotron-3.5-super-vl:free|liquid/lfm-3-1.7b:free",
+    orderedOr.join("|"),
+  );
+
+  const orderedNv = filterAndOrderNvidiaModels([
+    { id: "deepseek-ai/deepseek-r1" },
+    { id: "qwen/qwen3-235b" },
+    { id: "nvidia/nv-embedqa-e5-v5" },
+    { id: "nvidia/nemotron-3-ultra-550b-a55b" },
+    { id: "meta/llama-3.3-70b-instruct" },
+    { id: "google/gemma-4-31b-it" },
+  ]);
+  check(
+    "filterAndOrderNvidiaModels drops Chinese and non-chat models and ranks Nemotron Ultra first",
+    orderedNv.join("|") ===
+      "nvidia/nemotron-3-ultra-550b-a55b|meta/llama-3.3-70b-instruct|google/gemma-4-31b-it",
+    orderedNv.join("|"),
+  );
+
+  const expandedConfigs = providerConfigs({
+    COHERE_API_KEY: "cohere-trial",
+    REQUESTY_API_KEY: "requesty-free",
+    OVHCLOUD_ENABLED: "1",
+  } as unknown as NodeJS.ProcessEnv);
+  check(
+    "providerConfigs activates Cohere, Requesty, and opt-in anonymous OVHcloud",
+    expandedConfigs.map((c) => `${c.id}:${c.apiKey}`).join("|") ===
+      "cohere:cohere-trial|requesty:requesty-free|ovhcloud:anonymous",
+    expandedConfigs.map((c) => `${c.id}:${c.apiKey}`).join("|"),
+  );
+
+  check(
+    "Expanded vision detection handles Gemma 4, Nemotron Omni, Mistral Small 3.1, and Command A Vision",
+    supportsVision("openrouter", "google/gemma-4-31b-it:free") &&
+      supportsVision("openrouter", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free") &&
+      supportsVision("cloudflare", "@cf/mistralai/mistral-small-3.1-24b-instruct") &&
+      supportsVision("cohere", "command-a-vision-07-2025") &&
+      !supportsVision("cloudflare", "@cf/openai/gpt-oss-120b"),
   );
 
   // Restart-time estimation (`lib/ai/restart.ts`)

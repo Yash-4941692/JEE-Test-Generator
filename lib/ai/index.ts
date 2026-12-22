@@ -1,4 +1,4 @@
-import { discoverArenaModels, getCachedArenaModels } from "./arena";
+import { discoverProviderModels, getCachedDiscoveredModels } from "./arena";
 import { providerConfigs, type ProviderConfig } from "./config";
 import { flushHealthWrites, loadSharedHealth, rememberHealth, type SharedHealth } from "./health";
 import { ProviderError, callGemini, callOpenAiCompatible, type CallArgs } from "./call";
@@ -53,7 +53,7 @@ export interface GenerateArgs<T = unknown> {
 export function supportsVision(providerId: string, model: string): boolean {
   if (providerId === "gemini") return true;
   if (/\bgpt-oss\b/i.test(model)) return false;
-  return /(-vl\b|vision|pixtral|gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-6|\bo1\b|\bo3\b|\bo4\b|chatgpt-|claude-|gemini|gemma-3|gemma-4|grok-2-vision|grok-3|grok-4|llama-4|scout|maverick|mistral-(?:large|medium)|qwen.*vl|internvl|llava)/i.test(
+  return /(-vl\b|vision|pixtral|gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-6|\bo1\b|\bo3\b|\bo4\b|chatgpt-|claude-|gemini|gemma-3|gemma-4|grok-2-vision|grok-3|grok-4|llama-4|scout|maverick|mistral-(?:large|medium)|mistral-small-3\.[12]|command-a-vision|nemotron.*omni|qwen.*vl|internvl|llava)/i.test(
     model,
   );
 }
@@ -466,7 +466,7 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
 
   for (const config of ordered) {
     const hasImages = images.length > 0;
-    const discovered = config.id === "arena" ? await discoverArenaModels(config) : undefined;
+    const discovered = await discoverProviderModels(config);
     const candidateModels = modelsFor(config, hasImages, discovered).filter(
       (model) => !hasImages || supportsVision(config.id, model),
     );
@@ -654,8 +654,7 @@ export function providerStatus(): { providers: ProviderStatus[]; order: string[]
     const state = health.get(config.id);
     const cooldownUntil = state?.cooldownUntil ?? 0;
     const cooling = cooldownUntil > now;
-    const activeModels =
-      config.id === "arena" ? (getCachedArenaModels(config) ?? config.models) : config.models;
+    const activeModels = getCachedDiscoveredModels(config) ?? config.models;
     return {
       id: config.id,
       label: config.label,
@@ -690,10 +689,11 @@ export async function getAiHealthSummary(options?: { fresh?: boolean }): Promise
 }> {
   await flushHealthWrites();
   const configs = providerConfigs();
-  const arenaConfig = configs.find((c) => c.id === "arena");
-  if (arenaConfig && !getCachedArenaModels(arenaConfig)) {
-    await discoverArenaModels(arenaConfig);
-  }
+  await Promise.all(
+    configs.map((config) =>
+      getCachedDiscoveredModels(config) ? Promise.resolve() : discoverProviderModels(config),
+    ),
+  );
   const { providers: memoryProviders } = providerStatus();
   const shared = await loadSharedHealth({ fresh: options?.fresh ?? true });
   const now = Date.now();
@@ -793,8 +793,7 @@ export async function probeProviders(): Promise<ProbeResult[]> {
 
   const results = await Promise.all(
     providerConfigs().map(async (config): Promise<ProbeResult> => {
-      const discovered =
-        config.id === "arena" ? await discoverArenaModels(config, { force: true }) : undefined;
+      const discovered = await discoverProviderModels(config, { force: true });
       const models = modelsFor(config, false, discovered);
       if (!models.length) {
         return { id: config.id, label: config.label, model: "", ok: false, error: "No model configured." };

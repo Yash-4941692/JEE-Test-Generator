@@ -96,8 +96,9 @@ export function AiProvidersCard() {
   if (!status.configured) {
     return (
       <div className="card p-4 text-xs" style={{ color: "var(--warn)" }}>
-        No AI provider is configured. Add <code>ARENA_API_KEY</code> or <code>GEMINI_API_KEY</code> — or a free
-        key for Groq, Cloudflare or OpenRouter — in Vercel, then redeploy.
+        No AI provider is configured. Add <code>GROQ_API_KEY</code>, <code>GEMINI_API_KEY</code>,{" "}
+        <code>OPENROUTER_API_KEY</code>, <code>COHERE_API_KEY</code>, or <code>REQUESTY_API_KEY</code> in
+        Vercel, then redeploy.
       </div>
     );
   }
