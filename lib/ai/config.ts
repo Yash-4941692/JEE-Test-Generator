@@ -185,18 +185,38 @@ const SPECS: ProviderSpec[] = [
     ],
   },
   {
+    id: "cloudflare",
+    label: "Cloudflare Workers AI",
+    kind: "openai",
+    baseUrl: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+    // 10,000 Neurons a day on the free plan, resetting at 00:00 UTC, no card.
+    // The account id is part of the URL, so both variables are needed.
+    // Prefer the 70B/120B models on text-only questions; vision calls
+    // automatically pick Gemma 4 26B, Llama 4 Scout, Mistral Small 3.1, or Llama 3.2 Vision.
+    models: [
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "@cf/openai/gpt-oss-120b",
+      "@cf/google/gemma-4-26b-a4b-it",
+      "@cf/meta/llama-4-scout-17b-16e-instruct",
+      "@cf/mistralai/mistral-small-3.1-24b-instruct",
+      "@cf/meta/llama-3.2-11b-vision-instruct",
+      "@cf/openai/gpt-oss-20b",
+      "@cf/meta/llama-3.1-8b-instruct-fast",
+    ],
+    keyVars: ["CLOUDFLARE_API_TOKEN"],
+    headers: {},
+  },
+  {
     id: "ovhcloud",
     label: "OVHcloud AI",
     kind: "openai",
     baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
-    // EU-hosted open models with zero data retention; works anonymously at 2 RPM
-    // with OVHCLOUD_ENABLED=1 or with OVHCLOUD_API_KEY. Mistral-Small-3.2 was
-    // retired in Nov 2026, so the remaining non-Chinese endpoints are text-only.
+    // Opt-in EU-hosted fallback (`OVHCLOUD_ENABLED=1` or `OVHCLOUD_API_KEY`).
+    // Small 20B/30B models (`gpt-oss-20b`, `nemotron3-nano-30b`) produced broken
+    // LaTeX/algebra, so only 70B/120B models are listed here.
     models: [
       "gpt-oss-120b",
       "Meta-Llama-3_3-70B-Instruct",
-      "nemotron3-nano-30b",
-      "gpt-oss-20b",
     ],
     allowAnonymous: true,
   },
@@ -246,28 +266,6 @@ const SPECS: ProviderSpec[] = [
     ],
     sidelined:
       "SambaNova now answers 402 (A payment method is required) without a card on file. SAMBANOVA_ENABLED=1 to use it.",
-  },
-  {
-    id: "cloudflare",
-    label: "Cloudflare Workers AI",
-    kind: "openai",
-    baseUrl: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
-    // 10,000 Neurons a day on the free plan, resetting at 00:00 UTC, no card.
-    // The account id is part of the URL, so both variables are needed.
-    // Prefer the 70B/120B models on text-only questions; vision calls
-    // automatically pick Gemma 4 26B, Llama 4 Scout, Mistral Small 3.1, or Llama 3.2 Vision.
-    models: [
-      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-      "@cf/openai/gpt-oss-120b",
-      "@cf/google/gemma-4-26b-a4b-it",
-      "@cf/meta/llama-4-scout-17b-16e-instruct",
-      "@cf/mistralai/mistral-small-3.1-24b-instruct",
-      "@cf/meta/llama-3.2-11b-vision-instruct",
-      "@cf/openai/gpt-oss-20b",
-      "@cf/meta/llama-3.1-8b-instruct-fast",
-    ],
-    keyVars: ["CLOUDFLARE_API_TOKEN"],
-    headers: {},
   },
   {
     id: "together",

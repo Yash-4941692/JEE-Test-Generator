@@ -34,6 +34,11 @@ export function solutionGarbleProblem(text: string): string | null {
  * Everything a model might slip in that KaTeX cannot render — or that would try
  * to pull in an image — is caught here before the text reaches the browser.
  */
+const RAW_LATEX_IN_TEXT_RE =
+  /\\(?:frac|dfrac|tfrac|binom|sum|int|prod|sqrt|cdot|times|Rightarrow|rightarrow|implies|left|right|begin|end|theta|alpha|beta|gamma|Delta|Sigma|pi|infty|le|ge|neq|approx|mathrm|text)\b|\\;|\\\(|\\\)|\\\[|\\\]|[_^]\{/;
+
+const MARKDOWN_ITALIC_RE = /(?:^|[\s(])\*[A-Za-z][A-Za-z0-9]{0,12}\*(?:[\s.,;:!?)]|$)/;
+
 export function latexProblem(text: string): string | null {
   if (!text || text.trim().length < 20) return "empty";
   if (/```/.test(text)) return "code fence";
@@ -56,6 +61,17 @@ export function latexProblem(text: string): string | null {
   const dollars = (text.match(/(?<!\\)\$/g) ?? []).length;
   if (dollars % 2 !== 0) return "unbalanced $ delimiters";
   if ((text.match(/\$\$/g) ?? []).length % 2 !== 0) return "unbalanced $$ delimiters";
+
+  // Single `$...$` delimiters cannot cross newlines; an odd `$` count on any
+  // line outside display `$$...$$` / `\[...\]` leaves raw LaTeX unrendered.
+  const withoutDisplay = text
+    .replace(/\$\$[\s\S]+?\$\$/g, "\n")
+    .replace(/\\\[[\s\S]+?\\\]/g, "\n");
+  for (const line of withoutDisplay.split("\n")) {
+    if (((line.match(/(?<!\\)\$/g) ?? []).length) % 2 !== 0) {
+      return "multi-line or unbalanced $ delimiters";
+    }
+  }
   return null;
 }
 
@@ -76,7 +92,18 @@ export function digitSequence(text: string): string {
  */
 export function katexProblem(text: string): string | null {
   for (const segment of splitMath(text ?? "")) {
-    if (segment.type !== "math") continue;
+    if (segment.type === "text") {
+      if (RAW_LATEX_IN_TEXT_RE.test(segment.value)) {
+        return "unwrapped LaTeX outside math delimiters";
+      }
+      if (MARKDOWN_ITALIC_RE.test(segment.value)) {
+        return "markdown italics in solution text";
+      }
+      continue;
+    }
+    if (!segment.display && (segment.value.length > 240 || /\\\(|\\\)|\\\[|\\\]/.test(segment.value))) {
+      return "oversized or nested inline math";
+    }
     try {
       katex.renderToString(segment.value, {
         displayMode: Boolean(segment.display),
@@ -198,9 +225,13 @@ export function cleanSolutionText(input: string): string {
   // prevents `collapseOverEscaped` from producing an invalid `\nCondition` command.
   text = text.replace(/\\\\n(?=[A-Za-z\s$])/g, "\n");
 
-  // Delimiters the renderer understands.
+  // Delimiters the renderer understands (and unwrap `$\(...\)$` double-delimiters).
+  text = text.replace(/\$\\\(([^\n]+?)\\\)\$/g, (_m, inner: string) => `$${inner.trim()}$`);
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_m, inner: string) => `$${inner.trim()}$`);
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_m, inner: string) => `$$\n${inner.trim()}\n$$`);
+
+  // Strip Markdown hard-break trailing single backslashes at line ends (`foo.\`).
+  text = text.replace(/(?<!\\)\\[ \t]*(?=\n|$)/g, "");
 
   // Environments: KaTeX has aligned/gathered/cases, never align/equation.
   text = text.replace(/\\begin\{align\*?\}/g, "\\begin{aligned}");

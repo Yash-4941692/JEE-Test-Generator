@@ -2014,10 +2014,23 @@ function realPaper(
     CLOUDFLARE_ACCOUNT_ID: "cf-acct",
   } as unknown as NodeJS.ProcessEnv);
   check(
-    "providerConfigs activates Cohere, Requesty, opt-in OVHcloud, Pollinations, and Cloudflare",
+    "providerConfigs activates Cohere, Requesty, Cloudflare, opt-in OVHcloud, and Pollinations",
     expandedConfigs.map((c) => `${c.id}:${c.apiKey}`).join("|") ===
-      "cohere:cohere-trial|requesty:requesty-free|ovhcloud:anonymous|pollinations:poll-free|cloudflare:cf-tok",
+      "cohere:cohere-trial|requesty:requesty-free|cloudflare:cf-tok|ovhcloud:anonymous|pollinations:poll-free",
     expandedConfigs.map((c) => `${c.id}:${c.apiKey}`).join("|"),
+  );
+  check(
+    "OVHcloud drops weak 20B/30B models and puts Cloudflare ahead of OVHcloud",
+    (() => {
+      const ovh = expandedConfigs.find((c) => c.id === "ovhcloud");
+      return (
+        Boolean(ovh) &&
+        !ovh!.models.includes("gpt-oss-20b") &&
+        !ovh!.models.includes("nemotron3-nano-30b") &&
+        expandedConfigs.findIndex((c) => c.id === "cloudflare") <
+          expandedConfigs.findIndex((c) => c.id === "ovhcloud")
+      );
+    })(),
   );
   check(
     "Cloudflare includes free vision Gemma 4 26B alongside Llama 4 Scout and Mistral Small 3.1",
@@ -2378,6 +2391,50 @@ function realPaper(
   check(
     "Out-of-contract completeness rejection is classified as malformed",
     classifyFailure(new Error("Groq answered out of contract: incomplete solution")) === "malformed",
+  );
+
+  // ---- Multi-line single-$, raw LaTeX in text, *italic*, and trailing "\" guards ----
+  const matBin238Blunder = [
+    "Core concept: coefficient of *xn* in product is sum of contributions from each factor.",
+    "$\\(1-2x)^{18}=\\sum_{k=0}^{18}\\binom{18}{k}(-2)^k x^k\\)$.",
+    "Multiply by $(3-x)^{20}$:",
+    "$\\sum \\binom{20}{k}(-1)^k 3^{20-k} x^k$, so coefficient is $\\binom{20}{10} 3^{10}$",
+    "Next line closes a multi-line dollar $a + b = \\frac{272}{3}$.",
+  ].join("\n");
+  check(
+    "solutionMarkupProblem rejects MAT-BIN-238 style *italic* and $\\( ... \\)$ / multi-line $",
+    solutionMarkupProblem(matBin238Blunder) !== null,
+    solutionMarkupProblem(matBin238Blunder),
+  );
+
+  const multilineDollar = [
+    "Core concept: sum of coefficients.",
+    "$(1-2x)^{18} = \\binom{18}{0}",
+    "+ \\binom{18}{1}(-2x) = 1$",
+  ].join("\n");
+  check(
+    "latexProblem rejects multi-line single-$ even when total $ count is even",
+    latexProblem(multilineDollar) !== null,
+    latexProblem(multilineDollar),
+  );
+
+  check(
+    "katexProblem rejects unwrapped LaTeX commands in prose text segments",
+    katexProblem("Core concept: \\binom{18}{2} gives the coefficient.") !== null,
+  );
+  check(
+    "katexProblem rejects Markdown single-asterisk italics like *xn*",
+    katexProblem("Core concept: coefficient of *xn* is zero.") !== null,
+  );
+  check(
+    "katexProblem rejects stray \\( inside inline math like $\\(1-2x)^{18}=1$",
+    katexProblem("Step 1: $\\(1-2x)^{18}=1$ is broken.") !== null,
+  );
+  check(
+    "cleanSolutionText strips $\\(...\\)$ wrappers and trailing hard-break backslashes",
+    cleanSolutionText("Step 1: $\\((1-2x)^{18}=1\\)$ \\\nStep 2: $a=1$ \\") ===
+      "Step 1: $(1-2x)^{18}=1$\nStep 2: $a=1$",
+    cleanSolutionText("Step 1: $\\((1-2x)^{18}=1\\)$ \\\nStep 2: $a=1$ \\"),
   );
 
   // ---- Reusing user's saved real paper / mock instead of regenerating ------
