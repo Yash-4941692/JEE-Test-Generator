@@ -415,6 +415,7 @@ export interface RealPaperSelection {
 export async function fetchRealPapers(): Promise<RealPaperCatalogue> {
   const token = await sessionToken();
   const response = await fetch("/api/exam-papers", {
+    cache: "no-store",
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   });
   const payload = (await response.json().catch(() => ({}))) as RealPaperCatalogue & { error?: string };
