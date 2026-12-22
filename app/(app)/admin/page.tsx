@@ -11,6 +11,7 @@ import { Notice, Spinner, Stat } from "@/components/ui";
 import { FeedbackInbox } from "@/components/admin/feedback-inbox";
 import { TextQualityCard } from "@/components/admin/text-quality";
 import { ManageQuestions } from "@/components/admin/manage-questions";
+import { QuestionPreviewCard } from "@/components/admin/question-preview";
 import { SolutionPipeline } from "@/components/admin/solution-pipeline";
 import { AiProvidersCard } from "@/components/admin/ai-providers";
 import { WrittenSolutions } from "@/components/admin/written-solutions";
@@ -127,6 +128,8 @@ export default function AdminPage() {
       <SolutionStorageCard health={health} error={healthError} />
 
       <SolutionPipeline />
+
+      <QuestionPreviewCard />
 
       {/* What the pipeline actually wrote, readable, newest first, with the
           model that wrote each one — the owner's view of the new providers. */}
