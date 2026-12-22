@@ -1,3 +1,4 @@
+import { discoverArenaModels, getCachedArenaModels } from "./arena";
 import { providerConfigs, type ProviderConfig } from "./config";
 import { flushHealthWrites, loadSharedHealth, rememberHealth, type SharedHealth } from "./health";
 import { ProviderError, callGemini, callOpenAiCompatible, type CallArgs } from "./call";
@@ -51,7 +52,8 @@ export interface GenerateArgs<T = unknown> {
 
 export function supportsVision(providerId: string, model: string): boolean {
   if (providerId === "gemini") return true;
-  return /(-vl\b|vision|pixtral|gpt-4o|claude-3|claude-4|gemini|gemma-4|llama-4|scout|maverick|qwen.*vl|internvl|llava)/i.test(
+  if (/\bgpt-oss\b/i.test(model)) return false;
+  return /(-vl\b|vision|pixtral|gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-6|\bo1\b|\bo3\b|\bo4\b|chatgpt-|claude-|gemini|gemma-3|gemma-4|grok-2-vision|grok-3|grok-4|llama-4|scout|maverick|mistral-(?:large|medium)|qwen.*vl|internvl|llava)/i.test(
     model,
   );
 }
@@ -226,6 +228,9 @@ export function classifyFailure(error: unknown): FailureKind {
   if (/model agreement|submit the prompt\s*['‘"]?agree['’"]?/i.test(message)) {
     return "model";
   }
+  if (/organization_model_restricted|model_not_allowed|unsupported_model|invalid_model/i.test(message)) {
+    return "model";
+  }
   if (code === 401 || code === 403 || /\b401\b|\b403\b|invalid api key|unauthor|permission denied|forbidden/i.test(message)) {
     return "auth";
   }
@@ -356,14 +361,21 @@ export function orderProviders(
   });
 }
 
-function modelsFor(config: ProviderConfig, hasImages = false): string[] {
+function modelsFor(config: ProviderConfig, hasImages = false, overrideModels?: string[]): string[] {
   const retired = health.get(config.id)?.retiredModels ?? new Set<string>();
+  const baseModels = overrideModels?.length ? overrideModels : config.models;
   const remembered = workingModel.get(`${config.id}:${hasImages ? "vision" : "text"}`);
-  const preferred = remembered ? [remembered, ...config.models.filter((m) => m !== remembered)] : config.models;
+  const preferred = remembered ? [remembered, ...baseModels.filter((m) => m !== remembered)] : baseModels;
   const alive = preferred.filter((model) => !retired.has(model));
   // If every model is retired, try them all again: the list may have been wrong,
   // and refusing to ask at all is worse than one wasted call.
   return alive.length ? alive : preferred;
+}
+
+function isAccountLevelAuthError(message: string): boolean {
+  return /invalid api key|invalid_or_inactive_api_key|missing_or_invalid_bearer_token|unauthor|billing_no_api_budget|paid_credits_required|out_of_credits|insufficient_credits|organization_denied|organization_client_restricted/i.test(
+    message,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -454,7 +466,10 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
 
   for (const config of ordered) {
     const hasImages = images.length > 0;
-    const candidateModels = modelsFor(config, hasImages).filter((model) => !hasImages || supportsVision(config.id, model));
+    const discovered = config.id === "arena" ? await discoverArenaModels(config) : undefined;
+    const candidateModels = modelsFor(config, hasImages, discovered).filter(
+      (model) => !hasImages || supportsVision(config.id, model),
+    );
     // Text-only providers (such as Groq's GPT-OSS) cannot see question
     // diagrams; skip them cleanly without adding failure strikes.
     if (!candidateModels.length) continue;
@@ -512,8 +527,7 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
           }
           if (kind === "auth") {
             authError = error;
-            const accountAuth =
-              /invalid api key|unauthor|billing_no_api_budget/i.test(text(error)) || candidateModels.length <= 1;
+            const accountAuth = isAccountLevelAuthError(text(error)) || candidateModels.length <= 1;
             if (accountAuth) {
               cool(config.id, COOLDOWNS.auth, text(error));
               stopProvider = true;
@@ -640,18 +654,20 @@ export function providerStatus(): { providers: ProviderStatus[]; order: string[]
     const state = health.get(config.id);
     const cooldownUntil = state?.cooldownUntil ?? 0;
     const cooling = cooldownUntil > now;
+    const activeModels =
+      config.id === "arena" ? (getCachedArenaModels(config) ?? config.models) : config.models;
     return {
       id: config.id,
       label: config.label,
       configured: true,
-      supportsVision: config.models.some((model) => supportsVision(config.id, model)),
+      supportsVision: activeModels.some((model) => supportsVision(config.id, model)),
       cooling,
       cooldownSeconds: cooling ? Math.ceil((cooldownUntil - now) / 1000) : 0,
       coolingUntil: cooling ? cooldownUntil : null,
       model:
         workingModel.get(`${config.id}:text`) ??
         workingModel.get(`${config.id}:vision`) ??
-        config.models[0] ??
+        activeModels[0] ??
         null,
       lastOkAt: state?.lastOkAt ?? null,
       lastError: state?.lastError ?? null,
@@ -674,6 +690,10 @@ export async function getAiHealthSummary(options?: { fresh?: boolean }): Promise
 }> {
   await flushHealthWrites();
   const configs = providerConfigs();
+  const arenaConfig = configs.find((c) => c.id === "arena");
+  if (arenaConfig && !getCachedArenaModels(arenaConfig)) {
+    await discoverArenaModels(arenaConfig);
+  }
   const { providers: memoryProviders } = providerStatus();
   const shared = await loadSharedHealth({ fresh: options?.fresh ?? true });
   const now = Date.now();
@@ -773,7 +793,9 @@ export async function probeProviders(): Promise<ProbeResult[]> {
 
   const results = await Promise.all(
     providerConfigs().map(async (config): Promise<ProbeResult> => {
-      const models = modelsFor(config);
+      const discovered =
+        config.id === "arena" ? await discoverArenaModels(config, { force: true }) : undefined;
+      const models = modelsFor(config, false, discovered);
       if (!models.length) {
         return { id: config.id, label: config.label, model: "", ok: false, error: "No model configured." };
       }
@@ -791,7 +813,11 @@ export async function probeProviders(): Promise<ProbeResult[]> {
           const message = error instanceof Error ? error.message : String(error);
           errors.push(`${model}: ${kind}: ${message.replace(/\s+/g, " ").slice(0, 180)}`);
           if (kind === "quota") quotaWaits.push(quotaCooldownMs(error, config.id));
-          if (kind === "auth" || kind === "policy" || (kind === "quota" && isAccountWideQuota(error))) {
+          if (
+            (kind === "auth" && (isAccountLevelAuthError(message) || models.length <= 1)) ||
+            kind === "policy" ||
+            (kind === "quota" && isAccountWideQuota(error))
+          ) {
             if (kind === "quota") cool(config.id, quotaCooldownMs(error, config.id), message);
             else if (kind === "policy") cool(config.id, COOLDOWNS.policy, message);
             else cool(config.id, COOLDOWNS.auth, message);

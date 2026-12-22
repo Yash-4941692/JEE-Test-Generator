@@ -145,8 +145,15 @@ function extractChoiceText(json: unknown): string | null {
 
 function errorMessage(json: unknown, fallback: string): string {
   const body = json as ChatResponse | null;
-  const message = body?.error?.message;
-  return typeof message === "string" && message.trim() ? message : fallback;
+  const message = typeof body?.error?.message === "string" ? body.error.message.trim() : "";
+  const code =
+    typeof body?.error?.code === "string" || typeof body?.error?.code === "number"
+      ? String(body.error.code).trim()
+      : "";
+  if (message && code && !message.toLowerCase().includes(code.toLowerCase())) {
+    return `${code}: ${message}`;
+  }
+  return message || code || fallback;
 }
 
 export async function callOpenAiCompatible(

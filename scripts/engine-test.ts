@@ -29,6 +29,7 @@ import {
   type PaperRow,
 } from "../lib/exam-paper";
 import { describeSchema, validateAgainstSchema } from "../lib/ai/schema";
+import { filterAndOrderArenaModels, isChineseOrRouterArenaModel } from "../lib/ai/arena";
 import { providerConfigs } from "../lib/ai/config";
 import { classifyFailure, isDailyQuota, orderProviders } from "../lib/ai/index";
 import {
@@ -1841,6 +1842,89 @@ function realPaper(
   check(
     "OpenRouter free-models-per-day is recognized as account-wide daily quota",
     isAccountWideQuota(new Error("429 Rate limit exceeded: free-models-per-day")),
+  );
+
+  // Arena API (`lib/ai/arena.ts` & `lib/ai/config.ts`)
+  const arenaWithOthers = providerConfigs({
+    ARENA_API_KEY: "ak-test",
+    GROQ_API_KEY: "q",
+    GEMINI_API_KEY: "g",
+  } as unknown as NodeJS.ProcessEnv);
+  check(
+    "Arena API leads when ARENA_API_KEY is configured and uses https://api.arena.ai/v1",
+    arenaWithOthers[0]?.id === "arena" && arenaWithOthers[0]?.baseUrl === "https://api.arena.ai/v1",
+    arenaWithOthers.map((p) => `${p.id}@${p.baseUrl}`).join(","),
+  );
+  for (const excluded of [
+    "arena-auto",
+    "arena-router",
+    "coding-router-preview",
+    "deepseek-v4p1-flash-1214",
+    "kimi-k3p1-pro",
+    "qwen-3-max",
+    "glm-5",
+    "minimax-m2",
+    "doubao-pro-32k",
+    "bytedance/seed-1.6",
+    "ernie-4.5",
+    "yi-lightning",
+    "step-2-16k",
+    "hunyuan-turbo",
+  ]) {
+    check(`Arena filter excludes router/Chinese model ${excluded}`, isChineseOrRouterArenaModel(excluded));
+  }
+  check(
+    "Arena filter excludes opaque ID when owned_by is a Chinese vendor",
+    isChineseOrRouterArenaModel("custom-model-v1", { owned_by: "deepseek" }),
+  );
+  for (const allowed of [
+    "claude-opus-5-5",
+    "claude-fable-5-2",
+    "gpt-6.3-astra",
+    "gpt-5.2",
+    "o3",
+    "gemini-4-neon",
+    "grok-4",
+    "llama-4-maverick",
+    "mistral-large-latest",
+    "nvidia/nemotron-3.5-super",
+  ]) {
+    check(`Arena filter keeps non-Chinese model ${allowed}`, !isChineseOrRouterArenaModel(allowed));
+  }
+  const orderedArena = filterAndOrderArenaModels(
+    [
+      { id: "arena-auto" },
+      { id: "deepseek-v4p1-flash-1214" },
+      { id: "kimi-k3p1-pro" },
+      { id: "qwen-3-max" },
+      { id: "glm-5" },
+      { id: "llama-4-maverick" },
+      { id: "gemini-4-neon" },
+      { id: "gpt-6.3-astra" },
+      { id: "claude-opus-5-5" },
+      { id: "claude-haiku-4-5" },
+    ],
+    ["gpt-6.3-astra", "deepseek-v4p1-flash-1214"],
+  );
+  check(
+    "filterAndOrderArenaModels drops Chinese/router models, honors non-Chinese preferred pins first, and ranks remaining models",
+    orderedArena.join("|") === "gpt-6.3-astra|claude-opus-5-5|gemini-4-neon|llama-4-maverick|claude-haiku-4-5",
+    orderedArena.join("|"),
+  );
+  check(
+    "Arena frontier models support diagram vision while GPT-OSS stays text-only",
+    supportsVision("arena", "claude-opus-5-5") &&
+      supportsVision("arena", "claude-fable-5-2") &&
+      supportsVision("arena", "gpt-6.3-astra") &&
+      supportsVision("arena", "gemini-4-neon") &&
+      supportsVision("arena", "grok-4") &&
+      !supportsVision("arena", "gpt-oss-120b"),
+  );
+  check(
+    "Arena model restriction errors retire only the model while paid_credits_required classifies as auth",
+    classifyFailure({ status: 403, message: "organization_model_restricted: Model disabled for workspace" }) === "model" &&
+      classifyFailure({ status: 422, message: "model_not_allowed: Not allowed for key" }) === "model" &&
+      classifyFailure({ status: 402, message: "paid_credits_required: Add funds" }) === "auth",
   );
 
   // Restart-time estimation (`lib/ai/restart.ts`)
