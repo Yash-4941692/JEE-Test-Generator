@@ -39,6 +39,8 @@ interface ProviderSpec {
   /** Alternative env names accepted for the key, so existing setups keep working. */
   keyVars?: string[];
   headers?: Record<string, string>;
+  /** True when the provider also works without an API key if `<ID>_ENABLED=1` is set. */
+  allowAnonymous?: boolean;
   /**
    * Kept out of the chain even when a key is present, because its free tier is
    * gone or gone-quietly: Cerebras is a one-off trial with a card, Mistral wants a
@@ -93,19 +95,18 @@ const SPECS: ProviderSpec[] = [
     kind: "openai",
     baseUrl: "https://openrouter.ai/api/v1",
     // OpenRouter is a marketplace, so the *models* are the choice that matters,
-    // not the company. The popular Chinese models (DeepSeek, Qwen, GLM, MiniMax)
-    // are deliberately not in the default chain; add them with
-    // OPENROUTER_MODEL="deepseek/…,qwen/…" if you ever want them.
-    // `:free` ids are pulled or repriced every few weeks — Llama 3.3 70B, Gemma 3
-    // and GPT-OSS all lost their free variants inside 2026 — so these are the
-    // non-Chinese ones OpenRouter still served at the end of 2026, best first.
-    // A dead id is only a wasted attempt: the router retires it for the instance
-    // and moves on. `openrouter/free` exists and would never rot, but it picks a
-    // free model at random, which can mean a Chinese host — not a default here.
-    // Check https://openrouter.ai/models?max_price=0 when they stop answering.
+    // not the company. All Chinese models (DeepSeek, Qwen, GLM, MiniMax, ERNIE,
+    // Kimi) and `openrouter/free` (which can pick a Chinese host) are filtered
+    // out both statically and in live `GET /api/v1/models` discovery.
     models: [
+      "nvidia/nemotron-3-ultra-550b-a55b:free",
       "nvidia/nemotron-3.5-super-vl:free",
+      "google/gemma-4-31b-it:free",
+      "google/gemma-4-26b-a4b-it:free",
+      "nvidia/nemotron-3.5-lightning:free",
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
       "meta/muse-ember-1.1:free",
+      "recursive/flint-v1.1:free",
       "liquid/lfm-3-1.7b:free",
     ],
     headers: { "HTTP-Referer": "https://fuxjee.vercel.app", "X-Title": "Fux your JEE" },
@@ -125,13 +126,66 @@ const SPECS: ProviderSpec[] = [
     kind: "openai",
     baseUrl: "https://integrate.api.nvidia.com/v1",
     // Free for members of NVIDIA's developer program with no card, for
-    // prototyping; includes a Llama 3.2 Vision model for diagrams.
+    // prototyping; live `/v1/models` discovery filters out all Chinese endpoints.
     models: [
-      "meta/llama-3.3-70b-instruct",
+      "nvidia/nemotron-3-ultra-550b-a55b",
+      "nvidia/nemotron-3.5-super-vl",
+      "mistralai/mistral-large-4-1t-a52b",
       "nvidia/llama-3.3-nemotron-super-49b-v5",
+      "meta/llama-3.3-70b-instruct",
       "meta/llama-3.2-90b-vision-instruct",
+      "google/gemma-4-31b-it",
     ],
     keyVars: ["NVIDIA_NIM_API_KEY"],
+  },
+  {
+    id: "cohere",
+    label: "Cohere",
+    kind: "openai",
+    baseUrl: "https://api.cohere.ai/compatibility/v1",
+    // Free Trial API key (no card, 20 RPM, 1,000 calls/month); Command A
+    // Reasoning is also free up to rate limits.
+    models: [
+      "command-a-reasoning-08-2025",
+      "command-a-03-2025",
+      "command-a-vision-07-2025",
+      "command-r-plus-08-2024",
+      "command-r-08-2024",
+    ],
+    keyVars: ["COHERE_API_KEY"],
+  },
+  {
+    id: "requesty",
+    label: "Requesty",
+    kind: "openai",
+    baseUrl: "https://router.requesty.ai/v1",
+    // 200 free requests/day across $0 non-Chinese models with no credit card.
+    models: [
+      "nvidia/nemotron-3-ultra-550b-a55b",
+      "nvidia/nemotron-3-super-120b-a12b",
+      "google/gemma-4-31b-it",
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "mistral/leanstral-1-5",
+      "nvidia/muse-glimmer-30b",
+      "poolside/laguna-m.1",
+      "poolside/laguna-xs.2",
+    ],
+  },
+  {
+    id: "ovhcloud",
+    label: "OVHcloud AI",
+    kind: "openai",
+    baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+    // EU-hosted open models with zero data retention; works anonymously at 2 RPM
+    // with OVHCLOUD_ENABLED=1 or with OVHCLOUD_API_KEY.
+    models: [
+      "gpt-oss-120b",
+      "Mistral-Small-3.2-24B-Instruct-2506",
+      "gpt-oss-20b",
+      "Olala-v1.0-mini-7A1B",
+    ],
+    allowAnonymous: true,
   },
   {
     id: "github",
@@ -181,8 +235,11 @@ const SPECS: ProviderSpec[] = [
     // complete conclusions); vision calls automatically pick Llama 4 Scout / 3.2 Vision.
     models: [
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "@cf/openai/gpt-oss-120b",
       "@cf/meta/llama-4-scout-17b-16e-instruct",
+      "@cf/mistralai/mistral-small-3.1-24b-instruct",
       "@cf/meta/llama-3.2-11b-vision-instruct",
+      "@cf/openai/gpt-oss-20b",
       "@cf/meta/llama-3.1-8b-instruct-fast",
     ],
     keyVars: ["CLOUDFLARE_API_TOKEN"],
@@ -268,15 +325,18 @@ export function providerConfigs(env: NodeJS.ProcessEnv = process.env): ProviderC
     .filter(Boolean);
 
   for (const spec of SPECS) {
-    const apiKey = readKey(spec.id, spec.keyVars, env);
+    const enabledFlag = /^(1|true|yes|on)$/i.test((env[`${spec.id.toUpperCase()}_ENABLED`] ?? "").trim());
+    let apiKey = readKey(spec.id, spec.keyVars, env);
+    if (!apiKey && spec.allowAnonymous && (enabledFlag || rawOrder.includes(spec.id))) {
+      apiKey = "anonymous";
+    }
     if (!apiKey) continue;
 
     // A provider whose free tier has gone is not "one more fallback", it is a
     // wasted call on every request: kept out of the chain unless the owner says
     // so explicitly, either with `<ID>_ENABLED=1` or by naming it in the order.
     if (spec.sidelined) {
-      const enabled = /^(1|true|yes|on)$/i.test((env[`${spec.id.toUpperCase()}_ENABLED`] ?? "").trim());
-      if (!enabled && !rawOrder.includes(spec.id)) continue;
+      if (!enabledFlag && !rawOrder.includes(spec.id)) continue;
     }
 
     const template = (env[`${spec.id.toUpperCase()}_BASE_URL`] ?? "").trim() || spec.baseUrl;

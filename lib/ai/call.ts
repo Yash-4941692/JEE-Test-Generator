@@ -187,12 +187,16 @@ export async function callOpenAiCompatible(
   };
 
   return withTimeout(async (signal) => {
+    const authHeaders: Record<string, string> =
+      config.apiKey && config.apiKey !== "anonymous"
+        ? { Authorization: `Bearer ${config.apiKey}` }
+        : {};
     const post = (payload: unknown) =>
       fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${config.apiKey}`,
+          ...authHeaders,
           ...(config.headers ?? {}),
         },
         body: JSON.stringify(payload),
@@ -233,17 +237,21 @@ export async function callOpenAiCompatible(
       }
     }
 
-    // Some gateways reject `response_format` outright (or on vision calls), or
+    // Some gateways reject `response_format` outright (or on vision calls),
     // Groq fails strict JSON-mode validation (`json_validate_failed`) on LaTeX
-    // backslashes. Ask again plainly; `parseJson` validates the JSON object.
+    // backslashes, or gateways like Cohere reject `top_p` / `temperature`.
+    // Ask again plainly; `parseJson` validates the JSON object.
     if (response.status === 400 || response.status === 422) {
       const text = await response.clone().text().catch(() => "");
       if (
-        /response_format|json_object|json_schema|json mode|failed to validate json|json_validate_failed|structured|not supported.*(image|vision)|vision.*not supported/i.test(
+        /response_format|json_object|json_schema|json mode|failed to validate json|json_validate_failed|structured|not supported.*(image|vision)|vision.*not supported|\btop_p\b|\btemperature\b/i.test(
           text,
         )
       ) {
-        const { response_format: _ignored, ...plain } = body;
+        const plain: Record<string, unknown> = { ...body };
+        delete plain.response_format;
+        if (/\btop_p\b/i.test(text)) delete plain.top_p;
+        if (/\btemperature\b/i.test(text)) delete plain.temperature;
         response = await post(plain);
       }
     }
