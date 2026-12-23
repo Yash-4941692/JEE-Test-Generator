@@ -2600,6 +2600,18 @@ function realPaper(
       urls.includes(`${SITE_URL}/analytics`) &&
       !urls.some((u) => /\/admin|\/api\/|\/mock\/run|\/paper\//.test(u)),
   );
+
+  const icon48 = readFileSync("public/icons/icon-48.png");
+  const icon96 = readFileSync("public/icons/icon-96.png");
+  const faviconIco = readFileSync("public/favicon.ico");
+  check(
+    "Google Search favicon assets exist in 48px multiples and multi-size .ico",
+    icon48.readUInt32BE(16) === 48 &&
+      icon48.readUInt32BE(20) === 48 &&
+      icon96.readUInt32BE(16) === 96 &&
+      icon96.readUInt32BE(20) === 96 &&
+      faviconIco.length > 1000,
+  );
 }
 
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
