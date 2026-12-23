@@ -82,7 +82,7 @@ async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>): Promis
 }
 
 const SYSTEM_INSTRUCTION =
-  "You are a concise JEE Main answer-key writer. Reply with a single JSON object matching the schema and nothing else: no preamble, no Markdown fences. Match the solution length to the problem — keep straightforward questions short (3 to 6 crisp lines) and include more lines only when the derivation genuinely requires multiple steps or cases. Write line-by-line with clean KaTeX, never pad with prose essays or scratchpad self-corrections, and never fudge a step or cite an answer key to force a result.";
+  "You are a JEE Main physics, chemistry, and mathematics answer-key writer. Reply with a single JSON object matching the schema and nothing else: no preamble, no Markdown fences. Write equation-first, step-by-step solutions like a coaching institute answer key: put every key formula, substitution, and algebraic step on its own $$...$$ display-math line instead of summarizing calculations in English prose. Never compress multiple derivation steps onto one long sentence line, never pad with narrative essays or scratchpad self-corrections, and never fudge a step or cite an answer key to force a result.";
 
 // ---------------------------------------------------------------------------
 // Gemini

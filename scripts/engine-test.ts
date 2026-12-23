@@ -117,6 +117,7 @@ import {
   isTaintedSolution,
   needsCondense,
   needsStoredCondense,
+  solutionStyleProblem,
 } from "../lib/solution-writer";
 import { isAccountWideQuota, supportsVision } from "../lib/ai";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
@@ -1399,11 +1400,46 @@ check(
     solutionGarbleProblem("Using $V = 10\\,\\mathrm{V}$, therefore $I = 2\\,\\mathrm{A}$.") === null,
 );
 check(
-  "Gemini prefers 3.5-flash and 2.5-flash ahead of 3.5-flash-lite",
+  "Gemini prefers Flash and Gemma 4 31B/26B ahead of Flash Lite",
   (() => {
     const gemini = providerConfigs({ GEMINI_API_KEY: "test", NODE_ENV: "test" }).find((p) => p.id === "gemini");
     if (!gemini) return false;
-    return gemini.models.indexOf("gemini-2.5-flash") < gemini.models.indexOf("gemini-3.5-flash-lite");
+    const liteIdx = gemini.models.indexOf("gemini-3.5-flash-lite");
+    const lite31Idx = gemini.models.indexOf("gemini-3.1-flash-lite");
+    return (
+      liteIdx > 0 &&
+      lite31Idx > liteIdx &&
+      gemini.models.indexOf("gemini-3.8-flash") < liteIdx &&
+      gemini.models.indexOf("gemma-4-31b-it") < liteIdx &&
+      gemini.models.indexOf("gemma-4-26b-a4b-it") < liteIdx
+    );
+  })(),
+);
+check(
+  "solutionStyleProblem rejects prose-heavy / display-less drafts while allowing clean equation-first and qualitative drafts",
+  (() => {
+    const mathMcq = { subject: "Mathematics", type: "MCQ" as const };
+    const chemMcq = { subject: "Chemistry", type: "MCQ" as const };
+    const phyNum = { subject: "Physics", type: "NUMERICAL" as const };
+    const cramProse =
+      "Substituting $\\mu=-5$ into $\\frac{3\\lambda-2}{2\\mu+3} = \\frac{2\\lambda}{\\mu+2}$ gives $\\frac{3\\lambda-2}{-7} = \\frac{2\\lambda}{-3} \\Rightarrow -9\\lambda+6 = -14\\lambda \\Rightarrow 5\\lambda = -6 \\Rightarrow \\lambda = -1.2$.\nTherefore, option (A) is correct.";
+    const mathNoDisplay =
+      "Equating coordinates gives $7+t = 1+3s$.\nSolving for $s$ gives $s=2$.\nTherefore, option (B) is correct.";
+    const goodMath =
+      "Core concept: Intersection of two lines.\n$$7+t = 1+3s$$\n$$5 = -3+4s \\Rightarrow s = 2$$\n$$t = 3(2) - 6 = 0$$\nTherefore, option (B) is correct.";
+    const goodQualitativeChem =
+      "Core concept: $\\mathrm{SN1}$ reactions proceed via a planar carbocation.\nNucleophilic attack occurs equally from both faces, giving a racemic mixture.\nTherefore, option (C) is correct.";
+    const goodMultiLineDisplay =
+      "Core concept: System of linear equations.\n$$\n\\begin{aligned}\nx + y &= 5 \\\\\nx - y &= 1\n\\end{aligned}\n$$\nTherefore, the value of $x$ is $3$.";
+    return (
+      solutionStyleProblem(cramProse, mathMcq) !== null &&
+      solutionStyleProblem(mathNoDisplay, mathMcq) !== null &&
+      solutionStyleProblem(mathNoDisplay, phyNum) !== null &&
+      solutionStyleProblem(goodMath, mathMcq) === null &&
+      solutionStyleProblem(goodQualitativeChem, chemMcq) === null &&
+      solutionStyleProblem(goodMultiLineDisplay, phyNum) === null &&
+      !needsStoredCondense(mathNoDisplay, false)
+    );
   })(),
 );
 

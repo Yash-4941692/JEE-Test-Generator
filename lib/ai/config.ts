@@ -88,16 +88,18 @@ const SPECS: ProviderSpec[] = [
     baseUrl: "https://generativelanguage.googleapis.com",
     // Each active free-tier model carries its own RPM/RPD quota bucket. All
     // Gemini Flash/Hydrogen models handle diagrams; Gemma 4 is text-only on
-    // Google AI Studio (14,400 RPD) and excluded from Gemini vision calls.
+    // Google AI Studio (14,400 RPD) and excluded from Gemini vision calls. Put
+    // Gemma 4 ahead of Flash Lite on text questions so stronger 31B/26B models
+    // run before lightweight Flash Lite fallback.
     models: [
       "gemini-3.8-flash",
       "gemini-3.6-flash",
       "gemini-4-hydrogen",
       "gemini-flash-latest",
-      "gemini-3.5-flash-lite",
-      "gemini-3.1-flash-lite",
       "gemma-4-31b-it",
       "gemma-4-26b-a4b-it",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
     ],
     keyVars: ["GEMINI_API_KEY"],
   },

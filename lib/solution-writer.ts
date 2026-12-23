@@ -146,7 +146,7 @@ const FORMAT_RULES = `OUTPUT FORMAT — the app renders your text with KaTeX, so
 - Double-escape every LaTeX backslash inside JSON strings (e.g. \\\\mathrm{m}, \\\\text{ or }, \\\\times, \\\\theta, \\\\frac{}{}) so JSON parsing never strips \\t, \\f, \\b, \\r, or \\n. Prefer \\\\mathrm{...} over \\\\text{...} for units.
 - Every formula, however small, sits INSIDE those delimiters. Writing \\Delta U or U_{XY} in a bare sentence prints the backslash and the braces instead of the symbol — that is the single most common way a solution looks broken. If it has a letter with a subscript, or a Greek name, or an equals sign, delimit it.
 - Put each step on its own newline (\\n) so it reads cleanly line-by-line, never as one giant paragraph.
-- Be terse and direct like a printed coaching answer key: equations carry the work, not long English sentences.
+- Equations carry the work, not English paragraphs: write each formula, substitution, and simplification as its own $$...$$ display-math line instead of narrating algebra in prose (never write "Solving gives..." without showing the intermediate $$...$$ steps, and never pack 2+ equations inline onto one long sentence).
 - KaTeX-supported commands only: \\frac{}{}, \\sqrt{}, \\times, \\rightarrow, \\mathrm{...}, \\begin{aligned}...\\end{aligned}. Never \\begin{align}, never \\ce{...}, never \\over, never \\label or \\tag.
 - No Markdown (no #, **, backticks, tables, bullet lists with -), no HTML, no images.
 - Plain sentences outside the $ signs. Units in \\mathrm{...} inside maths.
@@ -195,9 +195,9 @@ function solvePrompt(q: SourceQuestion, previous?: { answer: string; wanted: str
 
 ${describe(q, Boolean(previous))}
 
-Solve the question honestly and match the solution length to the problem:
-1. Keep straightforward questions short and direct (3–6 crisp lines); use more lines only when a multi-step or multi-case derivation genuinely requires them.
-2. State the core concept or formula directly in one short line (do not restate the question), then show each key step on its own newline with display equations $$...$$ on their own lines. Skip narrating routine arithmetic.
+Solve the question honestly with clear, equation-first step-by-step working:
+1. State the core principle or formula directly in one short line (do not restate the question), then write every mathematical step — formula, substitution, and algebraic simplification — on its own newline using standalone display equations $$...$$.
+2. Keep text connectors brief (e.g. "Substitute the given values:", "Case 1:", "Simplifying:") and let the $$...$$ lines show the actual maths. Never replace algebraic steps with prose summaries like "Solving the system gives..." and never pack multiple steps into one long inline sentence.
 3. End solution_latex with one complete concluding sentence starting with "Therefore," that states the exact answer you derived (for example: "Therefore, the value of $x$ is $2$." or "Therefore, option (B) is correct."). Never stop at a bare "Therefore" and never leave an unfinished expression or dangling comma at the end.
 
 Do all scratch work before writing the JSON. Never put false starts, self-checks, thinking out loud ("Wait", "Let us re-evaluate"), or references to an answer key inside solution_latex.
@@ -221,7 +221,7 @@ function condensePrompt(q: SourceQuestion, draft: string, finalAnswer: string): 
 ${describe(q, false)}
 
 WHAT TO FIX:
-- Match the length to the problem: keep simple questions very short (3–6 lines), and for genuinely multi-step problems keep every necessary step while cutting filler prose, repeated formulas, and restated question text.
+- Keep every mathematical step, substitution, and equation intact as standalone $$...$$ display lines while cutting only filler prose, repeated statements, and restated question text. Never collapse display equations into prose summaries or single inline paragraphs.
 - Remove any scratchpad thoughts ("Wait", "Let us re-evaluate", "Checking") or key mentions.
 - Put each step on its own newline (\\n) with display equations $$...$$ on their own lines, and put trailing punctuation inside $$...$$ or after inline $...$ cleanly.
 - End with one complete concluding sentence starting with "Therefore," stating the final answer — never stop at a bare "Therefore" or an unfinished expression.
@@ -295,6 +295,52 @@ Are these the same answer, allowing for equivalent written forms (0.5 vs 1/2, 2�
   }
 }
 
+const INLINE_MATH_RE = /(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)/g;
+const MATH_OP_RE = /=|\\(?:Rightarrow|implies|frac|sqrt|int|sum)\b/g;
+
+/**
+ * Style guard applied only to newly written/rewritten drafts so lightweight
+ * models cannot cram derivations into prose walls or omit $$...$$ equations.
+ * Existing rows stored in Supabase are never checked with this.
+ */
+export function solutionStyleProblem(
+  latex: string,
+  q: Pick<SourceQuestion, "subject" | "type">,
+): string | null {
+  const trimmed = latex.trim();
+  if (!trimmed) return null;
+
+  const hasDisplayMath = /\$\$[\s\S]+?\$\$/.test(trimmed);
+  const proseOnly = trimmed.replace(/\$\$[\s\S]*?\$\$/g, "");
+  let inlineMathOps = 0;
+
+  for (const rawLine of proseOnly.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const inlineBlocks = [...line.matchAll(INLINE_MATH_RE)].map((m) => m[1]);
+    for (const block of inlineBlocks) {
+      inlineMathOps += block.match(MATH_OP_RE)?.length ?? 0;
+    }
+
+    if (line.length > 280) {
+      return "prose line is too long; break steps into short lines with $$...$$ display math";
+    }
+    if (
+      line.length > 210 &&
+      (inlineBlocks.length >= 2 || inlineBlocks.some((b) => /=|\\(?:Rightarrow|implies)\b/.test(b)))
+    ) {
+      return "crammed equations into a long prose line; put each step in $$...$$ display math";
+    }
+  }
+
+  if (!hasDisplayMath && (q.subject === "Mathematics" || q.type === "NUMERICAL" || inlineMathOps >= 3)) {
+    return "solution lacks $$...$$ display equations for its mathematical steps";
+  }
+
+  return null;
+}
+
 function validateDraftPayload(
   q: SourceQuestion,
   data: { solution_latex?: string; final_answer?: string },
@@ -312,6 +358,8 @@ function validateDraftPayload(
     isBonus: isBonusAnswer(q.correct_answer),
   });
   if (incomplete) return `incomplete solution (${incomplete})`;
+  const style = solutionStyleProblem(latex, q);
+  if (style) return style;
   return null;
 }
 
