@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/icons";
 import { BrandLockup } from "@/components/brand";
+import { pageMetadata } from "@/lib/site";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Credits",
   description:
     "Who built Fux your JEE, what it is built on, and the terms under which third-party material is used.",
-};
+  path: "/credits",
+});
 
 function Person({
   name,

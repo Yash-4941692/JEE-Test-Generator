@@ -4,20 +4,61 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
 import { ThemeProvider, themeBootstrapScript } from "@/components/theme-provider";
 import { PwaRegistrar } from "@/components/pwa-install";
+import {
+  SITE_DESCRIPTION,
+  SITE_KEYWORDS,
+  SITE_NAME,
+  SITE_OG_ALT,
+  SITE_TITLE,
+  SITE_URL,
+} from "@/lib/site";
+
+const googleVerification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://fuxjee.vercel.app"),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "Fux your JEE — JEE Main PYQ papers & full-length mocks",
-    template: "%s · Fux your JEE",
+    default: SITE_TITLE,
+    template: `%s · ${SITE_NAME}`,
   },
-  description:
-    "Generate authentic JEE Main previous-year-question papers, attempt NTA-pattern full-length mock tests, and analyse chapter-wise performance.",
-  applicationName: "Fux your JEE",
+  description: SITE_DESCRIPTION,
+  keywords: SITE_KEYWORDS,
+  applicationName: SITE_NAME,
+  authors: [{ name: "Yash Sharma" }],
+  creator: "Yash Sharma",
+  publisher: SITE_NAME,
+  category: "Education",
+  openGraph: {
+    type: "website",
+    locale: "en_IN",
+    url: SITE_URL,
+    siteName: SITE_NAME,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: SITE_OG_ALT }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: ["/opengraph-image"],
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+  ...(googleVerification ? { verification: { google: googleVerification } } : {}),
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Fux your JEE",
+    title: SITE_NAME,
   },
   formatDetection: {
     telephone: false,

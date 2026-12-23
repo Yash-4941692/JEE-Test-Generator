@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { pageMetadata } from "@/lib/site";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Privacy",
   description:
     "What Fux your JEE stores, what it never stores, and what briefly leaves the server when a worked solution is written.",
-};
+  path: "/privacy",
+});
 
 /**
  * The privacy page Google asks every OAuth client to have a link to.

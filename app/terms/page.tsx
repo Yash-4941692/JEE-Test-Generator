@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { pageMetadata } from "@/lib/site";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Terms",
   description: "The terms under which Fux your JEE can be used, and what it does not promise.",
-};
+  path: "/terms",
+});
 
 /**
  * The terms page Google asks every OAuth client to link to.
