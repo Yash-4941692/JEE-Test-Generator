@@ -1,12 +1,55 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getServerUserSafe } from "@/lib/supabase/server";
 import { Icon, type IconName } from "@/components/icons";
 import { BrandLockup } from "@/components/brand";
 import { TOTAL_UNITS } from "@/lib/syllabus";
+import { pageMetadata, SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site";
 import { ThemeToggle } from "@/components/theme-provider";
 import { RedirectIfSignedIn } from "@/components/redirect-if-signed-in";
 import { InstallAppButton } from "@/components/pwa-install";
+
+export const metadata: Metadata = pageMetadata({
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  path: "/",
+  absoluteTitle: true,
+});
+
+const STRUCTURED_DATA = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      name: SITE_NAME,
+      alternateName: "FuxJEE",
+      url: SITE_URL,
+      description: SITE_DESCRIPTION,
+      inLanguage: "en-IN",
+    },
+    {
+      "@type": "WebApplication",
+      name: SITE_NAME,
+      url: SITE_URL,
+      applicationCategory: "EducationalApplication",
+      operatingSystem: "Any",
+      browserRequirements: "Requires JavaScript",
+      isAccessibleForFree: true,
+      offers: {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "INR",
+      },
+      description: SITE_DESCRIPTION,
+      educationalUse: "Practice and mock test preparation for JEE Main",
+      audience: {
+        "@type": "EducationalAudience",
+        educationalRole: "student",
+      },
+    },
+  ],
+};
 
 const FEATURES: { icon: IconName; title: string; body: string }[] = [
   {
@@ -47,6 +90,10 @@ export default async function LandingPage() {
 
   return (
     <div className="min-h-dvh">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(STRUCTURED_DATA) }}
+      />
       <RedirectIfSignedIn />
       <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 pt-[calc(1rem+env(safe-area-inset-top))] sm:px-5 sm:py-5">
         <BrandLockup size={36} subtitle="JEE Main · Physics · Chemistry · Mathematics" className="min-w-0 flex-1" />
@@ -138,12 +185,29 @@ export default async function LandingPage() {
 
         <footer className="mt-12 flex flex-wrap items-center justify-between gap-3 border-t pt-6 text-xs muted">
           <p>JEE Main · Physics, Chemistry, Mathematics</p>
-          <p className="flex flex-wrap items-center gap-4">
-            <span>Questions are sourced from official papers. No fabricated content.</span>
+          <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-4">
+            <Link href="/chapters" className="link">
+              Syllabus
+            </Link>
+            <Link href="/generate" className="link">
+              Generator
+            </Link>
+            <Link href="/mock" className="link">
+              Sunday Mock
+            </Link>
+            <Link href="/analytics" className="link">
+              Coverage
+            </Link>
             <Link href="/credits" className="link font-semibold">
               Credits
             </Link>
-          </p>
+            <Link href="/privacy" className="link">
+              Privacy
+            </Link>
+            <Link href="/terms" className="link">
+              Terms
+            </Link>
+          </nav>
         </footer>
       </main>
     </div>

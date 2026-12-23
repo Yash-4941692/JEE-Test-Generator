@@ -121,6 +121,9 @@ import {
 } from "../lib/solution-writer";
 import { isAccountWideQuota, supportsVision } from "../lib/ai";
 import { signSolution, solutionSignatureValid } from "../lib/solution-signature";
+import robots from "../app/robots";
+import sitemap from "../app/sitemap";
+import { DISALLOWED_ROUTES, INDEXABLE_ROUTES, SITE_URL } from "../lib/site";
 import type { MockAttempt, Question, QuestionResult, Subject } from "../lib/types";
 
 const subjects: Subject[] = ["Physics", "Chemistry", "Mathematics"];
@@ -2573,6 +2576,31 @@ function realPaper(
   );
 }
 
+// ---- Google Search indexing: robots.txt & sitemap.xml --------------------
+{
+  const r = robots();
+  const rule = Array.isArray(r.rules) ? r.rules[0] : r.rules;
+  const disallowed = Array.isArray(rule?.disallow) ? rule.disallow : [];
+  check(
+    "robots.txt points to sitemap.xml, allows /, and blocks private/API routes",
+    r.sitemap === `${SITE_URL}/sitemap.xml` &&
+      rule?.allow === "/" &&
+      DISALLOWED_ROUTES.every((p) => disallowed.includes(p)),
+  );
+
+  const entries = sitemap();
+  const urls = entries.map((e) => e.url);
+  check(
+    "sitemap.xml covers every public indexable route and excludes private routes",
+    entries.length === INDEXABLE_ROUTES.length &&
+      urls.includes(SITE_URL) &&
+      urls.includes(`${SITE_URL}/chapters`) &&
+      urls.includes(`${SITE_URL}/mock`) &&
+      urls.includes(`${SITE_URL}/generate`) &&
+      urls.includes(`${SITE_URL}/analytics`) &&
+      !urls.some((u) => /\/admin|\/api\/|\/mock\/run|\/paper\//.test(u)),
+  );
+}
 
 console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

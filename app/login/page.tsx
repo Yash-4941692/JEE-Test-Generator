@@ -4,10 +4,16 @@ import { redirect } from "next/navigation";
 import { getServerUserSafe } from "@/lib/supabase/server";
 import { Icon } from "@/components/icons";
 import { BrandLockup } from "@/components/brand";
+import { pageMetadata } from "@/lib/site";
 import { LoginForm } from "./login-form";
 import { ThemeToggle } from "@/components/theme-provider";
 
-export const metadata = { title: "Sign in" };
+export const metadata = pageMetadata({
+  title: "Sign in",
+  description:
+    "Sign in with Google or email to sync your JEE Main chapters, generated papers, and mock test history.",
+  path: "/login",
+});
 
 export default async function LoginPage() {
   const user = await getServerUserSafe();
