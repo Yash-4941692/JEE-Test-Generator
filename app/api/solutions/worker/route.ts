@@ -75,6 +75,7 @@ export async function POST(request: Request) {
   };
 
   let onlyDiagramsLeft = false;
+  let visionLimited = false;
   try {
     if (action === "stats") {
       const [{ data: recent }, stats, health] = await Promise.all([
@@ -202,6 +203,9 @@ export async function POST(request: Request) {
     const preferTextOnly =
       forceTextOnly || Boolean(initialHealth && !initialHealth.restart.visionReadyNow && initialHealth.restart.readyNow);
     let usedDiagrams = !preferTextOnly;
+    if (preferTextOnly && initialHealth && !initialHealth.restart.visionReadyNow && initialHealth.restart.readyNow) {
+      visionLimited = true;
+    }
 
     let outcome = await runBatch(usedDiagrams, batch);
     let combinedProcessed = [...outcome.processed];
@@ -210,11 +214,12 @@ export async function POST(request: Request) {
     let deadlineHit = outcome.deadlineHit;
 
     // If a diagram batch hit vision limits, immediately continue with text-only
-    // questions in the same tick whenever a text-only provider (e.g. Groq / Cloudflare) is ready.
+    // questions in the same tick whenever vision is cooling and a text-only provider (e.g. Groq) is ready.
     if (abortedError && !deadlineHit && usedDiagrams && Date.now() - startedAt < SOFT_DEADLINE_MS) {
       await flushHealthWrites();
       const afterHealth = await getAiHealthSummary({ fresh: true }).catch(() => null);
-      if (afterHealth?.restart.readyNow) {
+      if (afterHealth && !afterHealth.restart.visionReadyNow && afterHealth.restart.readyNow) {
+        visionLimited = true;
         usedDiagrams = false;
         const remainingLimit = Math.max(1, batch - combinedProcessed.length);
         const textOutcome = await runBatch(false, remainingLimit);
@@ -247,12 +252,22 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     await flushHealthWrites();
+    const message = error instanceof Error ? error.message : "The solution pipeline could not run.";
+    const isAiAvailabilityError =
+      error instanceof AiBusyError || error instanceof AiDeadlineError || error instanceof AiConfigError;
+    if (!isAiAvailabilityError) {
+      return NextResponse.json({ error: message, retryable: true }, { status: 500 });
+    }
     const health = await getAiHealthSummary({ fresh: true }).catch(() => null);
+    if (health && !health.restart.visionReadyNow && health.restart.readyNow && !onlyDiagramsLeft) {
+      visionLimited = true;
+    }
     return NextResponse.json(
       {
-        error: error instanceof Error ? error.message : "The solution pipeline could not run.",
+        error: message,
         retryable: true,
         ...(onlyDiagramsLeft ? { onlyDiagramsLeft: true } : {}),
+        ...(visionLimited ? { visionLimited: true } : {}),
         ...(health ? { restart: health.restart } : {}),
       },
       { status: 503 },
