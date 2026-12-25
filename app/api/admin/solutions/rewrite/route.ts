@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { AiBusyError, AiDeadlineError } from "@/lib/ai";
 import { isAdminRequest } from "@/lib/api-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { rewriteSolutionFormatting, type SourceQuestion } from "@/lib/solution-writer";
@@ -78,10 +79,11 @@ export async function POST(request: Request) {
 
   let rewrite;
   try {
-    rewrite = await rewriteSolutionFormatting(question, note);
+    rewrite = await rewriteSolutionFormatting(question, note, { deadlineAt: Date.now() + 85_000 });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return NextResponse.json({ error: message }, { status: 502 });
+    const status = error instanceof AiBusyError || error instanceof AiDeadlineError ? 503 : 502;
+    return NextResponse.json({ error: message }, { status });
   }
   if (!rewrite) {
     return NextResponse.json(

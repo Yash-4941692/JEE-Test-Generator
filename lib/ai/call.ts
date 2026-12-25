@@ -19,6 +19,8 @@ export interface CallArgs {
   maxOutputTokens: number;
   /** Optional question diagram URLs or `data:image/...;base64,...` URIs. */
   images?: string[];
+  /** Optional epoch-ms deadline so a slow provider never pushes a serverless route into a 504. */
+  deadlineAt?: number;
 }
 
 function parseDataUri(url: string): { mimeType: string; data: string } | null {
@@ -36,6 +38,13 @@ export class ProviderError extends Error {
     this.name = "ProviderError";
     this.status = status;
     this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export class AiDeadlineError extends Error {
+  constructor(message = "AI request budget exhausted before a provider answered.") {
+    super(message);
+    this.name = "AiDeadlineError";
   }
 }
 
@@ -63,21 +72,43 @@ function parseHeaderDelayMs(headers: Headers): number | undefined {
 
 function timeoutMs(): number {
   const raw = Number(process.env.AI_TIMEOUT_MS ?? "");
-  return Number.isFinite(raw) && raw >= 5_000 ? raw : 75_000;
+  return Number.isFinite(raw) && raw >= 5_000 ? raw : 45_000;
 }
 
-async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, deadlineAt?: number): Promise<T> {
+  const remainingMs = deadlineAt !== undefined ? deadlineAt - Date.now() : Infinity;
+  if (remainingMs < 1_500) {
+    throw new AiDeadlineError();
+  }
+  const limitMs = Math.min(timeoutMs(), remainingMs);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs());
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      if (deadlineAt !== undefined && Date.now() >= deadlineAt - 250) {
+        reject(new AiDeadlineError());
+      } else {
+        reject(new ProviderError(`No answer within ${Math.round(limitMs / 1000)}s`, 504));
+      }
+    }, limitMs);
+  });
   try {
-    return await work(controller.signal);
+    const workPromise = work(controller.signal);
+    // Avoid unhandled rejection if the timeout wins the race and work settles later.
+    workPromise.catch(() => undefined);
+    return await Promise.race([workPromise, timeoutPromise]);
   } catch (error) {
+    if (error instanceof AiDeadlineError) throw error;
     if (controller.signal.aborted) {
-      throw new ProviderError(`No answer within ${Math.round(timeoutMs() / 1000)}s`, 504);
+      if (deadlineAt !== undefined && Date.now() >= deadlineAt - 250) {
+        throw new AiDeadlineError();
+      }
+      throw new ProviderError(`No answer within ${Math.round(limitMs / 1000)}s`, 504);
     }
     throw error;
   } finally {
-    clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -101,12 +132,13 @@ export async function callGemini(
     const inline = parseDataUri(image);
     if (inline) parts.push({ inlineData: inline });
   }
-  return withTimeout(async () => {
+  return withTimeout(async (signal) => {
     try {
       const response = await ai.models.generateContent({
         model,
         contents: [{ role: "user", parts }],
         config: {
+          abortSignal: signal,
           systemInstruction: SYSTEM_INSTRUCTION,
           responseMimeType: "application/json",
           responseSchema: args.schema as never,
@@ -131,6 +163,7 @@ export async function callGemini(
           model,
           contents: [{ role: "user", parts: plainParts }],
           config: {
+            abortSignal: signal,
             temperature: args.temperature,
             topP: args.topP,
             maxOutputTokens: args.maxOutputTokens,
@@ -140,7 +173,7 @@ export async function callGemini(
       }
       throw error;
     }
-  });
+  }, args.deadlineAt);
 }
 
 // ---------------------------------------------------------------------------
@@ -314,5 +347,5 @@ export async function callOpenAiCompatible(
       );
     }
     return content;
-  });
+  }, args.deadlineAt);
 }

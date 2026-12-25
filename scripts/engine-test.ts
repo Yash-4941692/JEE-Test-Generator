@@ -39,7 +39,8 @@ import {
   isChineseOrRouterArenaModel,
 } from "../lib/ai/arena";
 import { providerConfigs } from "../lib/ai/config";
-import { classifyFailure, isDailyQuota, orderProviders } from "../lib/ai/index";
+import { withTimeout } from "../lib/ai/call";
+import { AiDeadlineError, classifyFailure, generateJson, isDailyQuota, orderProviders } from "../lib/ai/index";
 import {
   estimateProviderRestart,
   formatCountdown,
@@ -2614,5 +2615,49 @@ function realPaper(
   );
 }
 
-console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
-process.exit(failures === 0 ? 0 : 1);
+async function runAsyncChecks() {
+  // ---- AI request deadline enforcement (prevents /api/solutions/worker 504) ---
+  {
+    let exhaustedRejected = false;
+    try {
+      await withTimeout(async () => "never", Date.now() + 500);
+    } catch (err) {
+      exhaustedRejected = err instanceof AiDeadlineError;
+    }
+    check("withTimeout immediately rejects with AiDeadlineError when <1.5s budget remains", exhaustedRejected);
+
+    let stalledAbortedByDeadline = false;
+    const start = Date.now();
+    try {
+      await withTimeout(
+        () => new Promise<string>((resolve) => setTimeout(() => resolve("too-late"), 5_000)),
+        start + 1_650,
+      );
+    } catch (err) {
+      stalledAbortedByDeadline = err instanceof AiDeadlineError && Date.now() - start < 2_500;
+    }
+    check("withTimeout aborts stalled SDK work at deadlineAt with AiDeadlineError", stalledAbortedByDeadline);
+
+    const prevKey = process.env.GROQ_API_KEY;
+    process.env.GROQ_API_KEY = "test-deadline-key";
+    let genRejectedDeadline = false;
+    try {
+      await generateJson({
+        prompt: "test",
+        schema: { type: "OBJECT" } as never,
+        deadlineAt: Date.now() + 500,
+      });
+    } catch (err) {
+      genRejectedDeadline = err instanceof AiDeadlineError;
+    } finally {
+      if (prevKey === undefined) delete process.env.GROQ_API_KEY;
+      else process.env.GROQ_API_KEY = prevKey;
+    }
+    check("generateJson aborts with AiDeadlineError before hitting providers when budget is spent", genRejectedDeadline);
+  }
+
+  console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+void runAsyncChecks();

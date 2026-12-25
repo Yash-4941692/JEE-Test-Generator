@@ -1,6 +1,6 @@
 import { Type } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { generateJson } from "./ai";
+import { AiDeadlineError, generateJson } from "./ai";
 import { answerMatches, isBonusAnswer, normalizeAnswer } from "./scoring";
 import {
   cleanSolutionText,
@@ -275,7 +275,7 @@ function answerAgrees(q: SourceQuestion, finalAnswer: string): boolean {
   return false;
 }
 
-async function judgeEquivalence(q: SourceQuestion, generated: string): Promise<boolean> {
+async function judgeEquivalence(q: SourceQuestion, generated: string, deadlineAt?: number): Promise<boolean> {
   try {
     const result = await generateJson<{ same_answer: boolean }>({
       prompt: `Two answers to the same ${q.type === "MCQ" ? "multiple-choice" : "numerical"} JEE Main question.
@@ -288,9 +288,11 @@ Are these the same answer, allowing for equivalent written forms (0.5 vs 1/2, 2â
       temperature: 0,
       topP: 0.8,
       maxOutputTokens: 512,
+      deadlineAt,
     });
     return Boolean(result.data?.same_answer);
-  } catch {
+  } catch (error) {
+    if (error instanceof AiDeadlineError) throw error;
     return false;
   }
 }
@@ -374,6 +376,7 @@ function validateDraftPayload(
 async function writeDraft(
   q: SourceQuestion,
   previous?: { answer: string; wanted: string },
+  deadlineAt?: number,
 ): Promise<{ latex: string; finalAnswer: string; provider: string; model: string } | null> {
   const images = questionImages(q);
   const first = await generateJson<{ solution_latex: string; final_answer: string }>({
@@ -387,6 +390,7 @@ async function writeDraft(
     // short solution. The ceiling costs nothing unless it is used.
     maxOutputTokens: 8192,
     images,
+    deadlineAt,
     validate: (data) => validateDraftPayload(q, data, { allowScratchpad: true }),
   });
 
@@ -399,7 +403,11 @@ async function writeDraft(
   // tighten it into clean exam-key lines before storing (never keep key-forced drafts).
   if (hasKeyForcing(latex)) return null;
 
-  if (needsCondense(latex) && (isBonusAnswer(q.correct_answer) || answerAgrees(q, finalAnswer))) {
+  if (
+    needsCondense(latex) &&
+    (isBonusAnswer(q.correct_answer) || answerAgrees(q, finalAnswer)) &&
+    (deadlineAt === undefined || deadlineAt - Date.now() > 16_000)
+  ) {
     try {
       const condensed = await generateJson<{ solution_latex: string; final_answer: string }>({
         prompt: condensePrompt(q, latex, finalAnswer),
@@ -408,6 +416,7 @@ async function writeDraft(
         topP: 0.85,
         maxOutputTokens: 4096,
         images,
+        deadlineAt,
         validate: (data) => validateDraftPayload(q, data),
       });
       const candidate = cleanSolutionText(condensed.data?.solution_latex ?? "");
@@ -418,7 +427,8 @@ async function writeDraft(
         finalAnswer = candidateAnswer;
         writer = { provider: condensed.provider, model: condensed.model };
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof AiDeadlineError) throw error;
       /* keep the original draft if condensing fails */
     }
   }
@@ -428,6 +438,9 @@ async function writeDraft(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const problem = solutionMarkupProblem(latex);
     if (!problem) break;
+    if (deadlineAt !== undefined && deadlineAt - Date.now() < 10_000) {
+      throw new AiDeadlineError();
+    }
     try {
       const repaired = await generateJson<{ solution_latex: string; final_answer: string }>({
         prompt: repairPrompt(q, latex, problem),
@@ -436,6 +449,7 @@ async function writeDraft(
         topP: 0.8,
         maxOutputTokens: 8192,
         images,
+        deadlineAt,
         validate: (data) => validateDraftPayload(q, data),
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
@@ -444,7 +458,8 @@ async function writeDraft(
       if (!candidate || digitSequence(candidate) !== digitSequence(latex)) break;
       latex = candidate;
       writer = { provider: repaired.provider, model: repaired.model };
-    } catch {
+    } catch (error) {
+      if (error instanceof AiDeadlineError) throw error;
       break;
     }
   }
@@ -510,10 +525,15 @@ ${FORMAT_RULES}
 Return JSON only: {"solution_latex": "...", "final_answer": "<the same final answer>"}.`;
 }
 
-export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): Promise<ReformattedSolution | null> {
+export async function rewriteSolutionFormatting(
+  q: SourceQuestion,
+  note = "",
+  options?: { deadlineAt?: number },
+): Promise<ReformattedSolution | null> {
   const draft = cleanSolutionText(q.solution_latex ?? "");
   if (!draft) return null;
 
+  const deadlineAt = options?.deadlineAt;
   const images = questionImages(q);
   const first = await generateJson<{ solution_latex: string; final_answer: string }>({
     prompt: reformatPrompt(q, draft, note),
@@ -522,6 +542,7 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
     topP: 0.9,
     maxOutputTokens: 8192,
     images,
+    deadlineAt,
     validate: (data) => validateDraftPayload(q, data),
   });
 
@@ -534,6 +555,7 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const problem = solutionMarkupProblem(latex);
     if (!problem) break;
+    if (deadlineAt !== undefined && deadlineAt - Date.now() < 10_000) break;
     try {
       const repaired = await generateJson<{ solution_latex: string; final_answer: string }>({
         prompt: repairPrompt(q, latex, problem),
@@ -542,6 +564,7 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
         topP: 0.8,
         maxOutputTokens: 8192,
         images,
+        deadlineAt,
         validate: (data) => validateDraftPayload(q, data),
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
@@ -549,7 +572,8 @@ export async function rewriteSolutionFormatting(q: SourceQuestion, note = ""): P
       latex = candidate;
       finalAnswer = (repaired.data?.final_answer ?? finalAnswer).trim();
       writer = { provider: repaired.provider, model: repaired.model };
-    } catch {
+    } catch (error) {
+      if (error instanceof AiDeadlineError) throw error;
       break;
     }
   }
@@ -593,7 +617,10 @@ export interface CondensedStoredResult {
  * Returns `null` when providers are unavailable so the caller leaves the row
  * unmarked and can retry later.
  */
-export async function condenseStoredSolution(q: SourceQuestion): Promise<CondensedStoredResult | null> {
+export async function condenseStoredSolution(
+  q: SourceQuestion,
+  options?: { deadlineAt?: number },
+): Promise<CondensedStoredResult | null> {
   const draft = cleanSolutionText(q.solution_latex ?? "");
   const images = questionImages(q);
   const hasDiagrams = images.length > 0;
@@ -601,23 +628,28 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
     return { outcome: "kept", latex: draft, provider: "", model: "" };
   }
 
+  const deadlineAt = options?.deadlineAt;
   const bonus = isBonusAnswer(q.correct_answer);
 
   // Tainted drafts or diagram questions previously solved without seeing the
   // diagram cannot be trusted by condensing the old text â€” re-solve honestly
   // from scratch with the image attached.
   if (isTaintedSolution(draft) || hasDiagrams) {
-    let solved = await writeDraft(q);
+    let solved = await writeDraft(q, undefined, deadlineAt);
     if (!solved) {
       return { outcome: "withhold", latex: "", provider: "", model: "" };
     }
     let verified =
-      bonus || answerAgrees(q, solved.finalAnswer) || (await judgeEquivalence(q, solved.finalAnswer));
+      bonus || answerAgrees(q, solved.finalAnswer) || (await judgeEquivalence(q, solved.finalAnswer, deadlineAt));
     if (!verified) {
-      const retry = await writeDraft(q, { answer: solved.finalAnswer, wanted: q.correct_answer });
+      if (deadlineAt !== undefined && deadlineAt - Date.now() < 14_000) {
+        throw new AiDeadlineError();
+      }
+      const retry = await writeDraft(q, { answer: solved.finalAnswer, wanted: q.correct_answer }, deadlineAt);
       if (retry) {
         solved = retry;
-        verified = bonus || answerAgrees(q, solved.finalAnswer) || (await judgeEquivalence(q, solved.finalAnswer));
+        verified =
+          bonus || answerAgrees(q, solved.finalAnswer) || (await judgeEquivalence(q, solved.finalAnswer, deadlineAt));
       }
     }
     if (
@@ -648,6 +680,7 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
     topP: 0.85,
     maxOutputTokens: 4096,
     images,
+    deadlineAt,
     validate: (data) => validateDraftPayload(q, data),
   });
 
@@ -659,6 +692,7 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const problem = solutionMarkupProblem(latex);
     if (!problem) break;
+    if (deadlineAt !== undefined && deadlineAt - Date.now() < 10_000) break;
     try {
       const repaired = await generateJson<{ solution_latex: string; final_answer: string }>({
         prompt: repairPrompt(q, latex, problem),
@@ -667,6 +701,7 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
         topP: 0.8,
         maxOutputTokens: 8192,
         images,
+        deadlineAt,
         validate: (data) => validateDraftPayload(q, data),
       });
       const candidate = cleanSolutionText(repaired.data?.solution_latex ?? "");
@@ -674,7 +709,8 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
       latex = candidate;
       finalAnswer = (repaired.data?.final_answer ?? finalAnswer).trim();
       writer = { provider: repaired.provider, model: repaired.model };
-    } catch {
+    } catch (error) {
+      if (error instanceof AiDeadlineError) throw error;
       break;
     }
   }
@@ -687,7 +723,7 @@ export async function condenseStoredSolution(q: SourceQuestion): Promise<Condens
     return null;
   }
 
-  const agrees = bonus || answerAgrees(q, finalAnswer) || (await judgeEquivalence(q, finalAnswer));
+  const agrees = bonus || answerAgrees(q, finalAnswer) || (await judgeEquivalence(q, finalAnswer, deadlineAt));
   if (!agrees) return null;
 
   if (!isCondensedImprovement(draft, latex)) {
@@ -750,7 +786,9 @@ export async function buildSolution(
   client: SupabaseClient,
   q: SourceQuestion,
   token: string | undefined,
+  options?: { deadlineAt?: number },
 ): Promise<GeneratedSolution> {
+  const deadlineAt = options?.deadlineAt;
   const cached = (q.solution_latex ?? "").trim();
   if (cached && (q.solution_status ?? "none") !== "none") {
     return {
@@ -775,7 +813,7 @@ export async function buildSolution(
     };
   }
 
-  let draft = await writeDraft(q);
+  let draft = await writeDraft(q, undefined, deadlineAt);
   if (!draft) {
     const note = "The solution writer returned nothing.";
     await recordJob(client, token, q.id, false, note);
@@ -786,15 +824,18 @@ export async function buildSolution(
   // the key. Everything else still applies, so a broken formula is still withheld.
   const bonus = isBonusAnswer(q.correct_answer);
   let verified = bonus || answerAgrees(q, draft.finalAnswer);
-  if (!verified) verified = await judgeEquivalence(q, draft.finalAnswer);
+  if (!verified) verified = await judgeEquivalence(q, draft.finalAnswer, deadlineAt);
 
   // One corrective attempt: tell the model what the printed key says and make it redo the work.
   if (!verified) {
-    const retry = await writeDraft(q, { answer: draft.finalAnswer, wanted: q.correct_answer });
+    if (deadlineAt !== undefined && deadlineAt - Date.now() < 14_000) {
+      throw new AiDeadlineError();
+    }
+    const retry = await writeDraft(q, { answer: draft.finalAnswer, wanted: q.correct_answer }, deadlineAt);
     if (retry) {
       draft = retry;
       verified = answerAgrees(q, draft.finalAnswer);
-      if (!verified) verified = await judgeEquivalence(q, draft.finalAnswer);
+      if (!verified) verified = await judgeEquivalence(q, draft.finalAnswer, deadlineAt);
     }
   }
 

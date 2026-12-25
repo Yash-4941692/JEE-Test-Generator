@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { AiBusyError, AiConfigError, flushHealthWrites, getAiHealthSummary } from "@/lib/ai";
+import { AiBusyError, AiConfigError, AiDeadlineError, flushHealthWrites, getAiHealthSummary } from "@/lib/ai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { buildSolution, type SourceQuestion } from "@/lib/solution-writer";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -27,13 +27,16 @@ const QUESTION_COLUMNS =
 
 /** Two writers at a time: fast enough, and gentle with the model's per-minute quota. */
 const CONCURRENCY = 2;
-/** Stop starting new slices before Vercel's 120s function limit so the worker never 504s. */
-const SOFT_DEADLINE_MS = 65_000;
+/** Stop starting new slices early so a second slice cannot overrun Vercel's 120s limit. */
+const SOFT_DEADLINE_MS = 45_000;
+/** Hard wall-clock budget passed into AI calls so one slow slice cleanly defers instead of 504ing. */
+const HARD_DEADLINE_MS = 85_000;
 
 type Action = "run" | "stats" | "retry_failed" | "pause" | "resume";
 
 export async function POST(request: Request) {
   const startedAt = Date.now();
+  const deadlineAt = startedAt + HARD_DEADLINE_MS;
   const token = process.env.SOLUTION_TOKEN_SECRET;
 
   const provided = (request.headers.get("x-worker-token") ?? "").trim();
@@ -142,6 +145,7 @@ export async function POST(request: Request) {
         }
         const slice = ids.slice(index, index + CONCURRENCY);
         let quotaAbortError: Error | null = null;
+        let deadlineAbortError: Error | null = null;
         const results = await Promise.all(
           slice.map(async (id) => {
             const question = byId.get(id);
@@ -155,9 +159,13 @@ export async function POST(request: Request) {
               return { id, status: "missing" };
             }
             try {
-              const result = await buildSolution(client, question, token);
+              const result = await buildSolution(client, question, token, { deadlineAt });
               return { id, status: result.status, note: result.note || undefined };
             } catch (error) {
+              if (error instanceof AiDeadlineError) {
+                deadlineAbortError = error;
+                return { id, status: "deferred" };
+              }
               if (error instanceof AiBusyError || error instanceof AiConfigError) {
                 quotaAbortError = error;
                 return { id, status: "deferred" };
@@ -168,7 +176,7 @@ export async function POST(request: Request) {
             }
           }),
         );
-        if (quotaAbortError) {
+        if (quotaAbortError || deadlineAbortError) {
           processed.push(...results.filter((r) => r.status !== "deferred"));
           const releaseIds = [
             ...results.filter((r) => r.status === "deferred").map((r) => r.id),
@@ -177,7 +185,12 @@ export async function POST(request: Request) {
           if (releaseIds.length) {
             await client.rpc("release_solution_jobs", { p_token: token, p_ids: releaseIds });
           }
-          return { processed, claimedCount: ids.length, abortedError: quotaAbortError, deadlineHit: false };
+          return {
+            processed,
+            claimedCount: ids.length,
+            abortedError: quotaAbortError ?? deadlineAbortError,
+            deadlineHit: Boolean(deadlineAbortError),
+          };
         }
         processed.push(...results);
       }
@@ -198,7 +211,7 @@ export async function POST(request: Request) {
 
     // If a diagram batch hit vision limits, immediately continue with text-only
     // questions in the same tick whenever a text-only provider (e.g. Groq / Cloudflare) is ready.
-    if (abortedError && usedDiagrams && Date.now() - startedAt < SOFT_DEADLINE_MS) {
+    if (abortedError && !deadlineHit && usedDiagrams && Date.now() - startedAt < SOFT_DEADLINE_MS) {
       await flushHealthWrites();
       const afterHealth = await getAiHealthSummary({ fresh: true }).catch(() => null);
       if (afterHealth?.restart.readyNow) {
