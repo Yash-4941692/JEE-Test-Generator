@@ -66,6 +66,8 @@ function Thanks({
   children,
   href,
   hrefLabel,
+  featured = false,
+  badge,
 }: {
   icon: IconName;
   name: string;
@@ -73,20 +75,47 @@ function Thanks({
   children: React.ReactNode;
   href: string;
   hrefLabel: string;
+  featured?: boolean;
+  badge?: string;
 }) {
   return (
-    <article className="card flex flex-col gap-3 p-5">
-      <div className="flex items-center gap-2.5">
-        <span
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-xl"
-          style={{ backgroundColor: "var(--surface-2)", color: "var(--primary)" }}
-        >
-          <Icon name={icon} size={16} />
-        </span>
-        <div>
-          <h3 className="font-semibold leading-tight">{name}</h3>
-          <p className="text-[11px] muted">{role}</p>
+    <article
+      className={`card flex flex-col gap-3 ${featured ? "sm:col-span-2 p-6" : "p-5"}`}
+      style={
+        featured
+          ? {
+              borderColor: "var(--primary)",
+              background: "linear-gradient(135deg, var(--primary-soft) 0%, var(--surface) 62%)",
+            }
+          : undefined
+      }
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <span
+            className={`grid shrink-0 place-items-center rounded-xl ${featured ? "h-11 w-11" : "h-9 w-9"}`}
+            style={{
+              backgroundColor: featured ? "var(--primary)" : "var(--surface-2)",
+              color: featured ? "#fff" : "var(--primary)",
+            }}
+          >
+            <Icon name={icon} size={featured ? 19 : 16} />
+          </span>
+          <div>
+            <h3 className={`${featured ? "text-base font-bold" : "font-semibold"} leading-tight`}>{name}</h3>
+            <p className="text-[11px] font-medium" style={featured ? { color: "var(--primary)" } : undefined}>
+              <span className={featured ? "" : "muted"}>{role}</span>
+            </p>
+          </div>
         </div>
+        {badge ? (
+          <span
+            className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em]"
+            style={{ backgroundColor: "var(--surface)", color: "var(--primary)", border: "1px solid var(--border)" }}
+          >
+            {badge}
+          </span>
+        ) : null}
       </div>
       <div className="text-sm leading-relaxed muted">{children}</div>
       <a
@@ -207,9 +236,47 @@ export default function CreditsPage() {
         <section className="mt-10">
           <h2 className="text-xl font-bold tracking-tight">With thanks</h2>
           <p className="mt-1 text-sm muted">
-            The AI inference platforms and educational sources that do real work inside this app.
+            The editorial platform, educational sources, and free AI inference providers that do real work inside this
+            app.
           </p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <Thanks
+              featured
+              badge="Primary Partner · Language & Policy"
+              icon="file"
+              name="Arena.ai"
+              role="Platform wording, Terms, Privacy Policy, Credits & UI languaging"
+              href="https://arena.ai/"
+              hrefLabel="arena.ai"
+            >
+              <p>
+                Arena.ai shaped the written voice of Fux your JEE from top to bottom — authoring and refining the Terms
+                of Service, Privacy Policy, Credits page, student-facing guidance, status messages, and plain-English
+                microcopy across every screen.
+              </p>
+              <p className="mt-2">
+                Clear, honest wording is half of a reliable study tool: every rule on marking, data privacy, AI
+                verification, and exam fairness is communicated with precision so students never have to guess how the
+                platform behaves.
+              </p>
+            </Thanks>
+            <Thanks
+              icon="image"
+              name="Examside"
+              role="Source of some missing question diagrams"
+              href="https://www.examside.com/"
+              hrefLabel="examside.com"
+            >
+              <p>
+                A few questions arrived from their source PDFs with the figure lost — the print shows a diagram, the
+                text layer has none. For those, the missing figure was taken from Examside&rsquo;s question pages
+                rather than redrawn or invented.
+              </p>
+              <p className="mt-2">
+                They are used for <strong>educational, non-commercial purposes under fair use</strong>, with
+                attribution here. Rights in those images remain with Examside and the original paper setters.
+              </p>
+            </Thanks>
             <Thanks
               icon="sparkles"
               name="Google Gemini"
@@ -244,37 +311,6 @@ export default function CreditsPage() {
             </Thanks>
             <Thanks
               icon="sparkles"
-              name="GitHub Models"
-              role="AI model gateway — text & diagram vision"
-              href="https://github.com/marketplace/models"
-              hrefLabel="github.com/marketplace/models"
-            >
-              <p>
-                GitHub Models provides free-tier access to multimodal models (including GPT-4o / GPT-4.1 and Llama Vision)
-                so both text and diagram questions stay supported when primary quotas reset.
-              </p>
-              <p className="mt-2">
-                Every response follows the same blind first-pass rules, length discipline, LaTeX gate, and answer-key
-                verification.
-              </p>
-            </Thanks>
-            <Thanks
-              icon="sparkles"
-              name="SambaNova"
-              role="Fast AI inference — text & diagram vision"
-              href="https://cloud.sambanova.ai/"
-              hrefLabel="cloud.sambanova.ai"
-            >
-              <p>
-                SambaNova supplies fast inference for Llama 3.3 and multimodal Llama 4 Maverick / Scout models, helping
-                handle both step-by-step text derivations and diagram-based physics, chemistry, and maths questions.
-              </p>
-              <p className="mt-2">
-                All outputs pass through the same anti-key-forcing, KaTeX, and official answer verification pipeline.
-              </p>
-            </Thanks>
-            <Thanks
-              icon="sparkles"
               name="Cloudflare Workers AI"
               role="Edge AI inference — text & diagram vision"
               href="https://developers.cloudflare.com/workers-ai/"
@@ -302,39 +338,6 @@ export default function CreditsPage() {
               <p className="mt-2">
                 Every response routed through OpenRouter follows the same schema, LaTeX quality gate, and printed
                 answer-key verification as the rest of the chain.
-              </p>
-            </Thanks>
-            <Thanks
-              icon="sparkles"
-              name="NVIDIA NIM"
-              role="Developer AI inference — optional text & vision"
-              href="https://build.nvidia.com/"
-              hrefLabel="build.nvidia.com"
-            >
-              <p>
-                Supported in the adaptive AI router for Llama 3.3, Nemotron, and Llama 3.2 Vision models whenever an
-                NVIDIA developer key is configured.
-              </p>
-              <p className="mt-2">
-                Held to the same blind derivation, KaTeX rendering, and official answer-key checks as every other
-                provider.
-              </p>
-            </Thanks>
-            <Thanks
-              icon="image"
-              name="Examside"
-              role="Source of some missing question diagrams"
-              href="https://www.examside.com/"
-              hrefLabel="examside.com"
-            >
-              <p>
-                A few questions arrived from their source PDFs with the figure lost — the print shows a diagram, the
-                text layer has none. For those, the missing figure was taken from Examside&rsquo;s question pages
-                rather than redrawn or invented.
-              </p>
-              <p className="mt-2">
-                They are used for <strong>educational, non-commercial purposes under fair use</strong>, with
-                attribution here. Rights in those images remain with Examside and the original paper setters.
               </p>
             </Thanks>
           </div>
@@ -415,8 +418,8 @@ export default function CreditsPage() {
           <p>
             <strong style={{ color: "var(--fg)" }}>Not affiliated.</strong> This is an independent study tool built by
             one student. It is not affiliated with, endorsed by, or connected to the National Testing Agency, JEE
-            Main, Examside, Google, Groq, GitHub, SambaNova, Cloudflare, OpenRouter, or NVIDIA. All names and marks
-            belong to their owners and are used only to describe what a thing is.
+            Main, Arena.ai, Examside, Google, Groq, Cloudflare, or OpenRouter. All names and marks belong to their
+            owners and are used only to describe what a thing is.
           </p>
         </section>
       </main>
