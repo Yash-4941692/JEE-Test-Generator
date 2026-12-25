@@ -202,7 +202,7 @@ export function SolutionPipeline() {
           if (e instanceof PipelineBusyError && e.restart) {
             const r = e.restart;
             setRestart(r);
-            if (r.readyNow && !e.onlyDiagramsLeft && consecutiveReadyBusy < 5) {
+            if (!textOnlyNext && !r.visionReadyNow && r.readyNow && !e.onlyDiagramsLeft && consecutiveReadyBusy < 2) {
               consecutiveReadyBusy += 1;
               consecutiveErrors = 0;
               textOnlyNext = true;
@@ -210,8 +210,10 @@ export function SolutionPipeline() {
               await sleepWhileDraining(Math.min(5000, consecutiveReadyBusy * 1500));
               continue;
             }
-            textOnlyNext = false;
-            const targetAt = r.readyNow ? r.visionRestartAt : r.restartAt;
+            if (r.visionReadyNow) {
+              textOnlyNext = false;
+            }
+            const targetAt = r.readyNow ? (e.onlyDiagramsLeft ? r.visionRestartAt : null) : r.restartAt;
             const targetLabel = r.readyNow ? r.visionProviderLabel : r.providerLabel;
             if (targetAt) {
               const waitMs = targetAt - Date.now();
