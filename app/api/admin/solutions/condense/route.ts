@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { AiBusyError, AiConfigError, getAiHealthSummary } from "@/lib/ai";
+import { AiBusyError, AiConfigError, AiDeadlineError, getAiHealthSummary } from "@/lib/ai";
 import { isAdminRequest } from "@/lib/api-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -112,6 +112,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const startedAt = Date.now();
+  const deadlineAt = startedAt + 85_000;
   if (!(await allowed(request))) {
     return NextResponse.json({ error: "Administrators only." }, { status: 403 });
   }
@@ -171,6 +173,7 @@ export async function POST(request: Request) {
     }> = [];
 
     for (let index = 0; index < picked.length; index += CONCURRENCY) {
+      if (index > 0 && Date.now() - startedAt >= 45_000) break;
       const slice = picked.slice(index, index + CONCURRENCY);
       let quotaAbortError: Error | null = null;
       const sliceResults = await Promise.all(
@@ -190,7 +193,7 @@ export async function POST(request: Request) {
           };
 
           try {
-            const condensed = await condenseStoredSolution(question);
+            const condensed = await condenseStoredSolution(question, { deadlineAt });
             if (!condensed) {
               return { id: question.id, outcome: "retry" as const, oldLen: oldText.length, newLen: oldText.length };
             }
@@ -244,7 +247,7 @@ export async function POST(request: Request) {
             await client.from("questions").update({ solution_condensed_at: now }).eq("id", question.id);
             return { id: question.id, outcome: "kept" as const, oldLen: oldText.length, newLen: oldText.length };
           } catch (error) {
-            if (error instanceof AiBusyError || error instanceof AiConfigError) {
+            if (error instanceof AiBusyError || error instanceof AiConfigError || error instanceof AiDeadlineError) {
               quotaAbortError = error;
             }
             return { id: question.id, outcome: "retry" as const, oldLen: oldText.length, newLen: oldText.length };
@@ -252,6 +255,10 @@ export async function POST(request: Request) {
         }),
       );
       if (quotaAbortError) {
+        if ((quotaAbortError as Error) instanceof AiDeadlineError && results.length > 0) {
+          results.push(...sliceResults.filter((item) => item.outcome !== "retry"));
+          break;
+        }
         const health = await getAiHealthSummary().catch(() => null);
         return NextResponse.json(
           {

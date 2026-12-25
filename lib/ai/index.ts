@@ -5,12 +5,12 @@ import {
 } from "./arena";
 import { providerConfigs, type ProviderConfig } from "./config";
 import { flushHealthWrites, loadSharedHealth, rememberHealth, type SharedHealth } from "./health";
-import { ProviderError, callGemini, callOpenAiCompatible, type CallArgs } from "./call";
+import { AiDeadlineError, ProviderError, callGemini, callOpenAiCompatible, type CallArgs } from "./call";
 import { estimateProviderRestart, nextUtcMidnight, parseRetryDelayMs, summarizeRestart, type RestartSummary } from "./restart";
 import type { JsonSchema } from "./schema";
 import { validateAgainstSchema } from "./schema";
 
-export { flushHealthWrites };
+export { AiDeadlineError, flushHealthWrites };
 
 /**
  * One door to every model.
@@ -52,6 +52,8 @@ export interface GenerateArgs<T = unknown> {
   images?: string[];
   /** Optional semantic/completeness check; returning a reason rejects the draft and moves to the next model/provider. */
   validate?: (data: T) => string | null;
+  /** Optional epoch-ms deadline; when exhausted, throws AiDeadlineError instead of hanging until gateway 504. */
+  deadlineAt?: number;
 }
 
 export function supportsVision(providerId: string, model: string): boolean {
@@ -404,7 +406,10 @@ function parseJson(textIn: string): unknown {
 async function askProvider(
   config: ProviderConfig,
   model: string,
-  args: Required<Omit<GenerateArgs, "images" | "validate">> & { images: string[] },
+  args: Required<Omit<GenerateArgs, "images" | "validate" | "deadlineAt">> & {
+    images: string[];
+    deadlineAt?: number;
+  },
 ): Promise<string> {
   const callArgs: CallArgs = {
     prompt: args.prompt,
@@ -413,6 +418,7 @@ async function askProvider(
     topP: args.topP,
     maxOutputTokens: args.maxOutputTokens,
     images: args.images,
+    deadlineAt: args.deadlineAt,
   };
   return config.kind === "gemini"
     ? callGemini(config, model, callArgs)
@@ -432,6 +438,15 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
     );
   }
 
+  const budgetRemaining = () => (args.deadlineAt !== undefined ? args.deadlineAt - Date.now() : Infinity);
+  const ensureBudget = async () => {
+    if (budgetRemaining() < 1_500) {
+      await flushHealthWrites();
+      throw new AiDeadlineError();
+    }
+  };
+  await ensureBudget();
+
   const images = (args.images ?? []).filter((img) => typeof img === "string" && img.trim().length > 0).slice(0, 4);
   const full = {
     prompt: args.prompt,
@@ -440,6 +455,7 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
     topP: args.topP ?? 0.95,
     maxOutputTokens: args.maxOutputTokens ?? 4096,
     images,
+    deadlineAt: args.deadlineAt,
   };
 
   const attempts: string[] = [];
@@ -476,6 +492,7 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
   );
 
   for (const config of ordered) {
+    await ensureBudget();
     const hasImages = images.length > 0;
     const discovered = await discoverProviderModels(config);
     const candidateModels = modelsFor(config, hasImages, discovered).filter(
@@ -490,7 +507,7 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
     const waitUntil = effectiveCooldown(config.id);
     if (waitUntil > nowMs) {
       const waitMs = waitUntil - nowMs;
-      if (waitMs <= 6_000 && !sleptShortCooldown) {
+      if (waitMs <= 6_000 && !sleptShortCooldown && budgetRemaining() > waitMs + 4_000) {
         sleptShortCooldown = true;
         await new Promise((resolve) => setTimeout(resolve, waitMs + 250));
         const local = health.get(config.id);
@@ -514,7 +531,9 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
     const modelQuotaWaits: number[] = [];
     for (const model of candidateModels) {
       if (stopProvider) break;
+      await ensureBudget();
       for (let attempt = 0; attempt < 2; attempt += 1) {
+        await ensureBudget();
         try {
           const raw = await askProvider(config, model, full);
           const data = parseJson(raw) as T;
@@ -527,6 +546,10 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
           answered = true;
           return { data, provider: config.id, providerLabel: config.label, model };
         } catch (error) {
+          if (error instanceof AiDeadlineError) {
+            await flushHealthWrites();
+            throw error;
+          }
           lastError = error;
           const kind = classifyFailure(error);
           const label = `${config.label} · ${model} · ${kind}`;
@@ -565,18 +588,19 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
             break; // try next model on per-model limits (e.g. gpt-oss-120b → gpt-oss-20b, or gemini-3.5-flash → flash-lite)
           }
           if (kind === "transient") {
-            if (!quotaError) cool(config.id, COOLDOWNS.transient, text(error));
+            const isModelTimeout = error instanceof ProviderError && error.status === 504;
+            if (!quotaError && !isModelTimeout) cool(config.id, COOLDOWNS.transient, text(error));
             sawBusy = true;
-            if (attempt === 0) {
+            if (!isModelTimeout && attempt === 0 && budgetRemaining() > 3_000) {
               await new Promise((resolve) => setTimeout(resolve, 800));
               continue;
             }
-            break; // next model
+            break; // next model (do not burn budget retrying a hung model)
           }
           if (kind === "malformed") {
             // Do not cool the whole provider or overwrite an earlier 429 quota error
             // when one model emits malformed JSON — just retry once or try next model.
-            if (attempt === 0) {
+            if (attempt === 0 && budgetRemaining() > 3_000) {
               await new Promise((resolve) => setTimeout(resolve, 400));
               continue;
             }

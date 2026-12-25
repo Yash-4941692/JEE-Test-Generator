@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { AiBusyError } from "@/lib/ai";
+import { AiBusyError, AiDeadlineError } from "@/lib/ai";
 import { authenticateRequest } from "@/lib/supabase/server";
 import { buildSolution, type GeneratedSolution, type SourceQuestion } from "@/lib/solution-writer";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -38,16 +38,21 @@ export async function POST(request: Request) {
   if (!rows.length) return NextResponse.json({ error: "Those questions no longer exist." }, { status: 404 });
 
   const token = process.env.SOLUTION_TOKEN_SECRET;
+  const deadlineAt = Date.now() + 85_000;
   const items: GeneratedSolution[] = [];
 
   try {
     for (const question of rows) {
-      items.push(await buildSolution(auth.client, question, token));
+      items.push(await buildSolution(auth.client, question, token, { deadlineAt }));
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "The solution service failed.";
     const status =
-      error instanceof AiBusyError ? 503 : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message) ? 401 : 502;
+      error instanceof AiBusyError || error instanceof AiDeadlineError
+        ? 503
+        : /api key|permission|unauthor|GEMINI_API_KEY/i.test(message)
+          ? 401
+          : 502;
     // Partial results are still useful: hand back whatever was written before the failure.
     return NextResponse.json({ items, error: message, retryable: status === 503 }, { status });
   }
