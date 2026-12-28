@@ -72,7 +72,7 @@ function parseHeaderDelayMs(headers: Headers): number | undefined {
 
 function timeoutMs(): number {
   const raw = Number(process.env.AI_TIMEOUT_MS ?? "");
-  return Number.isFinite(raw) && raw >= 5_000 ? raw : 45_000;
+  return Number.isFinite(raw) && raw >= 5_000 ? raw : 22_000;
 }
 
 export async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, deadlineAt?: number): Promise<T> {
