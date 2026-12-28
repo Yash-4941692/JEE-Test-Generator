@@ -342,8 +342,8 @@ export function AiSolution({
   }
 
   return (
-    <div className="min-w-0 space-y-1.5">
-      <MathText text={text} as="div" />
+    <div className="min-w-0 space-y-2">
+      <MathText text={text} as="div" className="ai-solution-body" />
 
       {isAdmin && stored && !official ? (
         <div className="flex flex-wrap items-center gap-1.5">

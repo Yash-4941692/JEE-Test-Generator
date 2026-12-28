@@ -117,20 +117,33 @@ export function MathText({
 
   return (
     <Tag className={className ? `math-text ${className}` : "math-text"}>
-      {segments.map((segment, i) =>
-        segment.type === "math" ? (
-          <span
-            key={i}
-            className={segment.display ? "block" : undefined}
-            suppressHydrationWarning
-            dangerouslySetInnerHTML={{ __html: renderTex(segment.value, Boolean(segment.display)) }}
-          />
-        ) : (
+      {segments.map((segment, i) => {
+        if (segment.type === "math") {
+          return (
+            <span
+              key={i}
+              className={segment.display ? "block" : undefined}
+              suppressHydrationWarning
+              dangerouslySetInnerHTML={{ __html: renderTex(segment.value, Boolean(segment.display)) }}
+            />
+          );
+        }
+
+        const prevIsDisplay = i > 0 && segments[i - 1]?.type === "math" && Boolean(segments[i - 1]?.display);
+        const nextIsDisplay =
+          i + 1 < segments.length && segments[i + 1]?.type === "math" && Boolean(segments[i + 1]?.display);
+
+        let value = segment.value;
+        if (prevIsDisplay) value = value.replace(/^[ \t]*(?:\r?\n)+/, "");
+        if (nextIsDisplay) value = value.replace(/(?:\r?\n)+[ \t]*$/, "");
+        if ((prevIsDisplay || nextIsDisplay) && !value.trim()) return null;
+
+        return (
           <span key={i} className="whitespace-pre-wrap">
-            <Prose value={segment.value} />
+            <Prose value={value} />
           </span>
-        ),
-      )}
+        );
+      })}
     </Tag>
   );
 }

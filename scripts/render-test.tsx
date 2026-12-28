@@ -189,6 +189,21 @@ for (const testCase of cases) {
     !/<\/span>\s*,/.test(displayPunctHtml) && displayPunctHtml.includes("katex-display"),
     displayPunctHtml,
   );
+
+  const adjacentDisplayHtml = renderToStaticMarkup(
+    React.createElement(MathText, {
+      text: "Core concept:\n\n$$x = 1$$\n$$y = 2$$\n\nTherefore, $x + y = 3$.",
+      as: "div",
+    }),
+  );
+  check(
+    "MathText strips redundant empty newline spans adjacent to display math blocks while keeping prose breaks",
+    !adjacentDisplayHtml.includes('<span class="whitespace-pre-wrap">\n</span>') &&
+      !adjacentDisplayHtml.includes('<span class="whitespace-pre-wrap">\n\n</span>') &&
+      adjacentDisplayHtml.includes("Core concept:") &&
+      adjacentDisplayHtml.includes("Therefore,"),
+    adjacentDisplayHtml,
+  );
 }
 
 // ---- every LaTeX command that appears anywhere in the question bank --------

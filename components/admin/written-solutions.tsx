@@ -339,7 +339,7 @@ export function WrittenSolutions() {
                     )}
                   </p>
                   {row.solution ? (
-                    <MathText text={row.solution} as="div" />
+                    <MathText text={row.solution} as="div" className="ai-solution-body" />
                   ) : (
                     <p className="text-xs muted">This row has no stored text.</p>
                   )}
