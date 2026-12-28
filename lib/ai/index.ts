@@ -491,7 +491,8 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
     (id) => Math.max(health.get(id)?.failures ?? 0, sharedStrikes(id)),
   );
 
-  for (const config of ordered) {
+  for (let providerIdx = 0; providerIdx < ordered.length; providerIdx += 1) {
+    const config = ordered[providerIdx];
     await ensureBudget();
     const hasImages = images.length > 0;
     const discovered = await discoverProviderModels(config);
@@ -524,18 +525,42 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
       }
     }
 
+    const readyAfterCount = ordered.slice(providerIdx + 1).filter((next) => {
+      if (effectiveCooldown(next.id) > Date.now()) return false;
+      if (!hasImages) return true;
+      const nextCached = getCachedDiscoveredModels(next) ?? next.models;
+      return nextCached.some((m) => supportsVision(next.id, m));
+    }).length;
+    const hasOtherReadyProviders = readyAfterCount > 0;
+    const providerDeadlineAt =
+      args.deadlineAt !== undefined && hasOtherReadyProviders
+        ? Math.min(
+            args.deadlineAt,
+            Date.now() + Math.max(20_000, Math.floor(budgetRemaining() / Math.min(readyAfterCount + 1, 2.5))),
+          )
+        : args.deadlineAt;
+    const modelsToTry = hasOtherReadyProviders ? candidateModels.slice(0, 4) : candidateModels;
+
     let answered = false;
     let stopProvider = false;
     let quotaError: unknown = null;
     let authError: unknown = null;
+    let timeoutsOnProvider = 0;
+    let timedOutViaBudget = false;
     const modelQuotaWaits: number[] = [];
-    for (const model of candidateModels) {
+    for (const model of modelsToTry) {
       if (stopProvider) break;
       await ensureBudget();
+      if (providerDeadlineAt !== undefined && providerDeadlineAt - Date.now() < 4_000 && hasOtherReadyProviders) {
+        timedOutViaBudget = true;
+        sawBusy = true;
+        cool(config.id, COOLDOWNS.transient, "Provider budget exhausted; falling back");
+        break;
+      }
       for (let attempt = 0; attempt < 2; attempt += 1) {
         await ensureBudget();
         try {
-          const raw = await askProvider(config, model, full);
+          const raw = await askProvider(config, model, { ...full, deadlineAt: providerDeadlineAt });
           const data = parseJson(raw) as T;
           const problem = validateAgainstSchema(data, full.schema);
           if (problem) throw new ProviderError(`${config.label} answered out of contract: ${problem}`);
@@ -547,6 +572,17 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
           return { data, provider: config.id, providerLabel: config.label, model };
         } catch (error) {
           if (error instanceof AiDeadlineError) {
+            cool(config.id, COOLDOWNS.transient, "Timed out before answering");
+            if (hasOtherReadyProviders && budgetRemaining() >= 4_000) {
+              sawBusy = true;
+              timedOutViaBudget = true;
+              lastError = error;
+              const label = `${config.label} · ${model} · timeout`;
+              if (!attempts.includes(label)) attempts.push(label);
+              stopProvider = true;
+              break;
+            }
+            noteProviderFailure(config.id, "Timed out before answering");
             await flushHealthWrites();
             throw error;
           }
@@ -589,7 +625,15 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
           }
           if (kind === "transient") {
             const isModelTimeout = error instanceof ProviderError && error.status === 504;
-            if (!quotaError && !isModelTimeout) cool(config.id, COOLDOWNS.transient, text(error));
+            if (isModelTimeout) {
+              timeoutsOnProvider += 1;
+              if (timeoutsOnProvider >= 2 || (hasOtherReadyProviders && providerDeadlineAt !== undefined && providerDeadlineAt - Date.now() < 8_000)) {
+                cool(config.id, COOLDOWNS.transient, text(error));
+                stopProvider = true;
+              }
+            } else if (!quotaError) {
+              cool(config.id, COOLDOWNS.transient, text(error));
+            }
             sawBusy = true;
             if (!isModelTimeout && attempt === 0 && budgetRemaining() > 3_000) {
               await new Promise((resolve) => setTimeout(resolve, 800));
@@ -617,7 +661,7 @@ export async function generateJson<T>(args: GenerateArgs<T>): Promise<GenerateRe
     }
     // Reached only when every model on this provider failed. One strike for the
     // provider, not one per model, and ten of them demote it behind the others.
-    const recordedError = quotaError ?? authError ?? lastError;
+    const recordedError = quotaError ?? authError ?? lastError ?? (timedOutViaBudget ? new Error("Provider timed out") : null);
     if (!answered && recordedError) noteProviderFailure(config.id, text(recordedError));
   }
 

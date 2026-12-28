@@ -40,7 +40,7 @@ import {
 } from "../lib/ai/arena";
 import { providerConfigs } from "../lib/ai/config";
 import { withTimeout } from "../lib/ai/call";
-import { AiDeadlineError, classifyFailure, generateJson, isDailyQuota, orderProviders } from "../lib/ai/index";
+import { __resetAiState, AiDeadlineError, classifyFailure, generateJson, isDailyQuota, orderProviders } from "../lib/ai/index";
 import {
   estimateProviderRestart,
   formatCountdown,
@@ -2668,6 +2668,64 @@ async function runAsyncChecks() {
       else process.env.GROQ_API_KEY = prevKey;
     }
     check("generateJson aborts with AiDeadlineError before hitting providers when budget is spent", genRejectedDeadline);
+
+    // When Provider 1 times out twice (504), cool it and fall back immediately to Provider 2 within budget.
+    __resetAiState();
+    const origFetch = globalThis.fetch;
+    const prevEnv = {
+      GROQ_API_KEY: process.env.GROQ_API_KEY,
+      CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
+      CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
+      AI_PROVIDER_ORDER: process.env.AI_PROVIDER_ORDER,
+    };
+    process.env.GROQ_API_KEY = "test-groq";
+    process.env.CLOUDFLARE_API_TOKEN = "test-cf-token";
+    process.env.CLOUDFLARE_ACCOUNT_ID = "test-cf-acct";
+    process.env.AI_PROVIDER_ORDER = "groq,cloudflare";
+
+    let groqCalls = 0;
+    let cfCalls = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.groq.com")) {
+        groqCalls += 1;
+        return new Response(JSON.stringify({ error: { message: "Gateway timeout" } }), {
+          status: 504,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      cfCalls += 1;
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: JSON.stringify({ solution_latex: "Step 1: $x=1$.\nTherefore, $x=1$.", final_answer: "1" }) } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    let fallbackOk = false;
+    try {
+      const res = await generateJson<{ solution_latex: string; final_answer: string }>({
+        prompt: "test",
+        schema: {
+          type: "OBJECT",
+          properties: { solution_latex: { type: "STRING" }, final_answer: { type: "STRING" } },
+          required: ["solution_latex", "final_answer"],
+        } as never,
+        deadlineAt: Date.now() + 30_000,
+      });
+      fallbackOk = res.provider === "cloudflare" && groqCalls === 2 && cfCalls === 1;
+    } finally {
+      globalThis.fetch = origFetch;
+      __resetAiState();
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+    check(
+      "generateJson cools a twice-timed-out provider and falls back to the next healthy provider within deadline",
+      fallbackOk,
+      { groqCalls, cfCalls },
+    );
   }
 
   console.log(failures === 0 ? "\nALL ENGINE TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
