@@ -1435,10 +1435,15 @@ check(
       "Core concept: $\\mathrm{SN1}$ reactions proceed via a planar carbocation.\nNucleophilic attack occurs equally from both faces, giving a racemic mixture.\nTherefore, option (C) is correct.";
     const goodMultiLineDisplay =
       "Core concept: System of linear equations.\n$$\n\\begin{aligned}\nx + y &= 5 \\\\\nx - y &= 1\n\\end{aligned}\n$$\nTherefore, the value of $x$ is $3$.";
+    const tooManyDisplayBlocks = Array.from({ length: 14 }, (_, i) => `$$x_${i} = ${i}$$`).join("\n");
+    const tooLongDraft = `Core concept:\n$$x = 1$$\n${"Step detail: simplify the expression cleanly.\n".repeat(32)}Therefore, option (A) is correct.`;
     return (
       solutionStyleProblem(cramProse, mathMcq) !== null &&
       solutionStyleProblem(mathNoDisplay, mathMcq) !== null &&
       solutionStyleProblem(mathNoDisplay, phyNum) !== null &&
+      solutionStyleProblem(tooManyDisplayBlocks, mathMcq) !== null &&
+      solutionStyleProblem(tooLongDraft, mathMcq) !== null &&
+      solutionStyleProblem(tooLongDraft, mathMcq, { allowVerbose: true }) === null &&
       solutionStyleProblem(goodMath, mathMcq) === null &&
       solutionStyleProblem(goodQualitativeChem, chemMcq) === null &&
       solutionStyleProblem(goodMultiLineDisplay, phyNum) === null &&
@@ -1865,7 +1870,16 @@ function realPaper(
     "Solving gives $0.5$.\nWait, the official answer key says 2, so using correct values gives 2.\nTherefore, the answer is 2.";
   check("single-paragraph stored solution needs cleanup", needsStoredCondense(singleParagraph));
   check("short multi-line stored solution does not need cleanup", !needsStoredCondense(multiLineShort));
-  check("genuinely multi-step <=1500 char multi-line solution is kept untouched", multiLineComplex.length > 500 && !needsStoredCondense(multiLineComplex));
+  check("genuinely multi-step <=950 char multi-line solution is kept untouched", multiLineComplex.length > 500 && !needsStoredCondense(multiLineComplex));
+  check(
+    "bloated solution with >10 separate display blocks triggers condensing",
+    needsCondense(Array.from({ length: 12 }, (_, i) => `$$x_${i} = ${i}$$`).join("\n")) &&
+      needsStoredCondense(Array.from({ length: 12 }, (_, i) => `$$x_${i} = ${i}$$`).join("\n")),
+  );
+  check(
+    "overly long >950 char solution triggers condensing",
+    needsCondense("Step detail.\n".repeat(90)) && needsStoredCondense("Step detail.\n".repeat(90)),
+  );
   check("key-forced solution is flagged as tainted and queued for re-solve", hasKeyForcing(keyForced) && isTaintedSolution(keyForced) && needsStoredCondense(keyForced));
   check("splitting a single-paragraph solution into short lines counts as an improvement", isCondensedImprovement(singleParagraph, multiLineShort));
   check("refusing scratchpad or key-forced leakage inside condensed output", !isCondensedImprovement(singleParagraph, keyForced));

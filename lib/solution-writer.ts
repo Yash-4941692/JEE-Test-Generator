@@ -85,8 +85,17 @@ const JUDGE_SCHEMA = {
 /** How many times the writer will fail on one question before it is left alone. */
 export const MAX_ATTEMPTS = 2;
 
-/** Solutions longer than this or leaking scratchpad chatter get tightened into exam-key form. */
-export const MAX_CONCISE_CHARS = 1500;
+/** Solutions longer than this or splitting trivial steps across too many display blocks get condensed into medium-length exam-key form. */
+export const MAX_CONCISE_CHARS = 950;
+export const MAX_DISPLAY_BLOCKS = 10;
+export const MAX_DRAFT_CHARS = 1350;
+export const MAX_DRAFT_DISPLAY_BLOCKS = 12;
+
+const DISPLAY_BLOCK_RE = /\$\$[\s\S]+?\$\$/g;
+
+export function countDisplayBlocks(text: string): number {
+  return text.match(DISPLAY_BLOCK_RE)?.length ?? 0;
+}
 
 const SCRATCHPAD_RE =
   /\b(?:wait\s*:|wait,?\s+(?:let us|let's|no,|actually|i\s+need|using)|let\s+us\s+re-?(?:evaluate|verify|solve|check|add)|let's\s+re-?(?:evaluate|verify|solve|check|add)|let\s+us\s+double[- ]?check|wait\s*[—-])\b/i;
@@ -107,17 +116,20 @@ export function isTaintedSolution(text: string): boolean {
 }
 
 export function needsCondense(text: string, limit = MAX_CONCISE_CHARS): boolean {
-  return text.length > limit || hasScratchpadChatter(text);
+  return (
+    text.length > limit ||
+    hasScratchpadChatter(text) ||
+    countDisplayBlocks(text) > MAX_DISPLAY_BLOCKS
+  );
 }
 
 /**
- * Stored Gemini solutions need cleanup when they:
+ * Stored solutions need cleanup when they:
  * - belong to a diagram question that was previously solved blind without its image,
  * - leak scratchpad chatter or force/cite the answer key (must be re-solved blind),
  * - are a single unbroken paragraph with zero line breaks, or
- * - exceed 1500 chars of padded prose.
- * Clean, multi-line solutions <= 1500 chars without diagrams are left untouched —
- * big problems that genuinely need full steps keep them.
+ * - exceed medium-length bounds (>950 chars or >10 separate display-math blocks).
+ * Clean, medium-length multi-line solutions without diagrams are left untouched.
  */
 export function needsStoredCondense(text: string, hasDiagrams = false): boolean {
   const trimmed = text.trim();
@@ -128,7 +140,8 @@ export function needsStoredCondense(text: string, hasDiagrams = false): boolean 
     solutionGarbleProblem(trimmed) !== null ||
     solutionMarkupProblem(trimmed) !== null ||
     !trimmed.includes("\n") ||
-    trimmed.length > MAX_CONCISE_CHARS
+    trimmed.length > MAX_CONCISE_CHARS ||
+    countDisplayBlocks(trimmed) > MAX_DISPLAY_BLOCKS
   );
 }
 
@@ -137,6 +150,7 @@ export function isCondensedImprovement(original: string, candidate: string): boo
   if (trimmed.length < 20 || isTaintedSolution(trimmed)) return false;
   return (
     trimmed.length < original.trim().length ||
+    countDisplayBlocks(trimmed) < countDisplayBlocks(original) ||
     (!original.includes("\n") && trimmed.includes("\n") && trimmed.length <= original.trim().length + 100)
   );
 }
@@ -145,8 +159,10 @@ const FORMAT_RULES = `OUTPUT FORMAT — the app renders your text with KaTeX, so
 - Inline maths in single $...$, display maths in $$...$$ on its own line (never triple $$$).
 - Double-escape every LaTeX backslash inside JSON strings (e.g. \\\\mathrm{m}, \\\\text{ or }, \\\\times, \\\\theta, \\\\frac{}{}) so JSON parsing never strips \\t, \\f, \\b, \\r, or \\n. Prefer \\\\mathrm{...} over \\\\text{...} for units.
 - Every formula, however small, sits INSIDE those delimiters. Writing \\Delta U or U_{XY} in a bare sentence prints the backslash and the braces instead of the symbol — that is the single most common way a solution looks broken. If it has a letter with a subscript, or a Greek name, or an equals sign, delimit it.
-- Put each step on its own newline (\\n) so it reads cleanly line-by-line, never as one giant paragraph.
-- Equations carry the work, not English paragraphs: write each formula, substitution, and simplification as its own $$...$$ display-math line instead of narrating algebra in prose (never write "Solving gives..." without showing the intermediate $$...$$ steps, and never pack 2+ equations inline onto one long sentence).
+- Aim for a MEDIUM-LENGTH solution (4 to 8 clear steps, roughly 350 to 900 characters total): complete enough that a student sees every key formula, substitution, and result, without bloating into 15+ lines of trivial micro-steps.
+- Combine 2–3 consecutive trivial arithmetic simplifications onto one chained $$...$$ equation (using = or \\implies) or one compact \\begin{aligned}...\\end{aligned} block instead of emitting a separate $$...$$ line for every single calculation.
+- Use clean spacing: separate distinct logical steps with a blank line (\\n\\n), and place a brief lead-in label on the line right before its $$...$$ equation.
+- Never cram multiple algebraic equations inline inside a long prose paragraph — display equations $$...$$ carry the working.
 - KaTeX-supported commands only: \\frac{}{}, \\sqrt{}, \\times, \\rightarrow, \\mathrm{...}, \\begin{aligned}...\\end{aligned}. Never \\begin{align}, never \\ce{...}, never \\over, never \\label or \\tag.
 - No Markdown (no #, **, backticks, tables, bullet lists with -), no HTML, no images.
 - Plain sentences outside the $ signs. Units in \\mathrm{...} inside maths.
@@ -191,14 +207,15 @@ function solvePrompt(q: SourceQuestion, previous?: { answer: string; wanted: str
     ? `\n\nTHIS IS A BONUS (WITHDRAWN) QUESTION. The paper awarded its marks to every candidate, so no option is the answer. Still write the solution the paper intended: the standard method, the numbers, and which option the working supports. End by saying plainly that the question was withdrawn and awarded to all — do not claim the key names an option.`
     : "";
 
-  return `You are a JEE Main physics/chemistry/mathematics teacher writing an answer-key solution.
+  return `You are a JEE Main physics/chemistry/mathematics teacher writing a clean, medium-length answer-key solution.
 
 ${describe(q, Boolean(previous))}
 
-Solve the question honestly with clear, equation-first step-by-step working:
-1. State the core principle or formula directly in one short line (do not restate the question), then write every mathematical step — formula, substitution, and algebraic simplification — on its own newline using standalone display equations $$...$$.
-2. Keep text connectors brief (e.g. "Substitute the given values:", "Case 1:", "Simplifying:") and let the $$...$$ lines show the actual maths. Never replace algebraic steps with prose summaries like "Solving the system gives..." and never pack multiple steps into one long inline sentence.
-3. End solution_latex with one complete concluding sentence starting with "Therefore," that states the exact answer you derived (for example: "Therefore, the value of $x$ is $2$." or "Therefore, option (B) is correct."). Never stop at a bare "Therefore" and never leave an unfinished expression or dangling comma at the end.
+Solve the question honestly with clear, equation-first step-by-step working at a crisp MEDIUM length (typically 4 to 8 steps, roughly 350 to 900 characters):
+1. State the core principle or formula directly in one short line (do not restate the question).
+2. Show every key formula, substitution, and intermediate relation using standalone display equations $$...$$. Keep text connectors brief (e.g. "Substitute the values:", "Case 1:", "Simplifying:") right above each equation, and separate distinct logical steps with a blank line (\\n\\n).
+3. Do NOT pad the solution into 15–30 micro-lines: combine 2–3 trivial arithmetic steps onto one chained $$...$$ equation (using = or \\implies) or one compact \\begin{aligned}...\\end{aligned} block. For counting or casework problems, group cases by symmetry or formula instead of enumerating dozens of pairs one by one.
+4. End solution_latex after a blank line with one complete concluding sentence starting with "Therefore," that states the exact answer you derived (for example: "Therefore, the value of $x$ is $2$." or "Therefore, option (B) is correct."). Never stop at a bare "Therefore" and never leave an unfinished expression or dangling comma at the end.
 
 Do all scratch work before writing the JSON. Never put false starts, self-checks, thinking out loud ("Wait", "Let us re-evaluate"), or references to an answer key inside solution_latex.
 
@@ -216,15 +233,16 @@ function condensePrompt(q: SourceQuestion, draft: string, finalAnswer: string): 
     : `Keep the exact final answer (${finalAnswer}).`;
   const jsonAnswer = bonus ? "<option letter or BONUS>" : finalAnswer;
 
-  return `You are a JEE Main answer-key editor. Clean up and tighten the draft solution below into crisp, line-by-line exam-key form.
+  return `You are a JEE Main answer-key editor. Tighten the draft solution below into a crisp, well-spaced MEDIUM-LENGTH exam-key solution (4 to 8 steps, roughly 350 to 900 characters).
 
 ${describe(q, false)}
 
 WHAT TO FIX:
-- Keep every mathematical step, substitution, and equation intact as standalone $$...$$ display lines while cutting only filler prose, repeated statements, and restated question text. Never collapse display equations into prose summaries or single inline paragraphs.
+- Keep every real mathematical step, substitution, and equation intact in $$...$$ display blocks, while cutting filler prose, repeated statements, restated question text, and trivial line-by-line micro-arithmetic.
+- Combine consecutive trivial simplifications onto a single chained $$...$$ line (= or \\implies) or a compact \\begin{aligned}...\\end{aligned} block so there are at most ~8–10 display blocks total. For casework, group symmetric/repeated cases instead of listing every single numerical pair.
 - Remove any scratchpad thoughts ("Wait", "Let us re-evaluate", "Checking") or key mentions.
-- Put each step on its own newline (\\n) with display equations $$...$$ on their own lines, and put trailing punctuation inside $$...$$ or after inline $...$ cleanly.
-- End with one complete concluding sentence starting with "Therefore," stating the final answer — never stop at a bare "Therefore" or an unfinished expression.
+- Use clean spacing: separate distinct logical steps with a blank line (\\n\\n), place display equations $$...$$ on their own lines, and keep trailing punctuation inside $$...$$ or right after inline $...$.
+- End after a blank line with one complete concluding sentence starting with "Therefore," stating the final answer — never stop at a bare "Therefore" or an unfinished expression.
 - ${keepLine}
 
 DRAFT TO CLEAN UP:
@@ -302,17 +320,20 @@ const MATH_OP_RE = /=|\\(?:Rightarrow|implies|frac|sqrt|int|sum)\b/g;
 
 /**
  * Style guard applied only to newly written/rewritten drafts so lightweight
- * models cannot cram derivations into prose walls or omit $$...$$ equations.
+ * models cannot cram derivations into prose walls, omit $$...$$ equations, or
+ * pad solutions with 15+ micro-steps / >1350 chars.
  * Existing rows stored in Supabase are never checked with this.
  */
 export function solutionStyleProblem(
   latex: string,
   q: Pick<SourceQuestion, "subject" | "type">,
+  opts?: { allowVerbose?: boolean },
 ): string | null {
   const trimmed = latex.trim();
   if (!trimmed) return null;
 
-  const hasDisplayMath = /\$\$[\s\S]+?\$\$/.test(trimmed);
+  const displayBlocks = countDisplayBlocks(trimmed);
+  const hasDisplayMath = displayBlocks > 0;
   const proseOnly = trimmed.replace(/\$\$[\s\S]*?\$\$/g, "");
   let inlineMathOps = 0;
 
@@ -340,13 +361,22 @@ export function solutionStyleProblem(
     return "solution lacks $$...$$ display equations for its mathematical steps";
   }
 
+  if (!opts?.allowVerbose) {
+    if (trimmed.length > MAX_DRAFT_CHARS) {
+      return "solution is too long; tighten into a medium-length 4–8 step solution (~350–900 chars)";
+    }
+    if (displayBlocks > MAX_DRAFT_DISPLAY_BLOCKS) {
+      return "too many separate $$...$$ lines; combine consecutive trivial arithmetic steps cleanly";
+    }
+  }
+
   return null;
 }
 
 function validateDraftPayload(
   q: SourceQuestion,
   data: { solution_latex?: string; final_answer?: string },
-  opts?: { allowScratchpad?: boolean },
+  opts?: { allowScratchpad?: boolean; allowVerboseBeforeCondense?: boolean },
 ): string | null {
   const latex = cleanSolutionText(data?.solution_latex ?? "");
   if (!latex) return "solution_latex is empty";
@@ -360,7 +390,7 @@ function validateDraftPayload(
     isBonus: isBonusAnswer(q.correct_answer),
   });
   if (incomplete) return `incomplete solution (${incomplete})`;
-  const style = solutionStyleProblem(latex, q);
+  const style = solutionStyleProblem(latex, q, { allowVerbose: opts?.allowVerboseBeforeCondense });
   if (style) return style;
   return null;
 }
@@ -391,7 +421,7 @@ async function writeDraft(
     maxOutputTokens: 8192,
     images,
     deadlineAt,
-    validate: (data) => validateDraftPayload(q, data, { allowScratchpad: true }),
+    validate: (data) => validateDraftPayload(q, data, { allowScratchpad: true, allowVerboseBeforeCondense: true }),
   });
 
   let latex = cleanSolutionText(first.data?.solution_latex ?? "");
@@ -400,7 +430,7 @@ async function writeDraft(
   if (!latex) return null;
 
   // If a reasoning model wrote a long wall of text or leaked scratchpad chatter,
-  // tighten it into clean exam-key lines before storing (never keep key-forced drafts).
+  // tighten it into clean medium-length exam-key lines before storing (never keep key-forced drafts).
   if (hasKeyForcing(latex)) return null;
 
   if (
@@ -422,7 +452,9 @@ async function writeDraft(
       const candidate = cleanSolutionText(condensed.data?.solution_latex ?? "");
       const candidateAnswer = (condensed.data?.final_answer ?? finalAnswer).trim();
       const answerKept = isBonusAnswer(q.correct_answer) || answerAgrees(q, candidateAnswer);
-      if (candidate && candidate.length < latex.length && !isTaintedSolution(candidate) && answerKept) {
+      const improved =
+        candidate.length < latex.length || countDisplayBlocks(candidate) < countDisplayBlocks(latex);
+      if (candidate && improved && !isTaintedSolution(candidate) && answerKept) {
         latex = candidate;
         finalAnswer = candidateAnswer;
         writer = { provider: condensed.provider, model: condensed.model };
@@ -515,7 +547,7 @@ ${describe(q, false)}
 
 ${instruction}
 
-WHAT IS WRONG WITH IT, IN GENERAL: every mathematical expression must sit inside $...$ (inline) or $$...$$ on its own line (display). A formula outside the delimiters is printed as literal backslashes and underscores. Units go in \\mathrm{} inside the maths. One step per line, no walls of text, no Markdown. Put trailing commas or periods inside $$...$$ or directly after inline $...$ without leaving punctuation orphaned on its own line. Keep or complete the concluding "Therefore, ..." line so the solution never stops at a bare "Therefore".
+WHAT IS WRONG WITH IT, IN GENERAL: every mathematical expression must sit inside $...$ (inline) or $$...$$ on its own line (display). A formula outside the delimiters is printed as literal backslashes and underscores. Units go in \\mathrm{} inside the maths. Keep it medium length (4 to 8 clear steps, ~350–900 chars) with blank lines (\\n\\n) between distinct logical steps, combining consecutive trivial arithmetic onto one chained $$...$$ or compact \\begin{aligned} block instead of 15+ micro-lines. No walls of text, no Markdown. Put trailing commas or periods inside $$...$$ or directly after inline $...$ without leaving punctuation orphaned on its own line. Keep or complete the concluding "Therefore, ..." line so the solution never stops at a bare "Therefore".
 
 SOLUTION TO REWRITE:
 ${draft}

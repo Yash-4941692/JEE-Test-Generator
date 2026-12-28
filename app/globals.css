@@ -299,6 +299,14 @@ a,
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.ai-solution-body {
+  font-size: 0.9rem;
+  line-height: 1.72;
+}
+.ai-solution-body .katex-display {
+  margin: 0.7em 0;
 }
 div.math-text,
 p.math-text {
@@ -317,7 +325,7 @@ p.math-text::-webkit-scrollbar {
   line-height: 1.55;
 }
 .katex-display {
-  margin: 0.35em 0;
+  margin: 0.65em 0;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
